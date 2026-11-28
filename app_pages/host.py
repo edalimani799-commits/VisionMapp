@@ -13,7 +13,9 @@ from utils.config import (
     TEACHERS_FILE, TEACHER_COLS, HELP_COLS, HELP_FILE,
     )
 from utils.storage import (
-    create_logins, load_data, load_demo_data, save_data,
+    NotAllowed, archive_survey, close_survey, create_logins, delete_survey, load_data,
+    load_demo_data, publish_survey, reopen_survey, restore_survey, save_data, survey_response_counts,
+    survey_state, update_survey,
 )
 
 
@@ -51,6 +53,113 @@ def login_tools(people, path, columns, who, key):
         if st.button("✅ I saved the list", key=f"saved_{key}"):
             st.session_state.pop(f"logins_{key}", None)
             st.rerun()
+
+
+BADGES = {"draft": "📝 Draft", "open": "✅ Open", "closed": "🔒 Closed", "archived": "🗄️ Archived"}
+
+
+def _do(action, ok_text):
+    """Runs a survey action and shows the result after the page reloads."""
+    try:
+        action()
+        st.session_state["survey_msg"] = ("ok", ok_text)
+    except NotAllowed as problem:
+        st.session_state["survey_msg"] = ("error", str(problem))
+    st.rerun()
+
+
+def _deadline_input(label, key, default_days=3):
+    day = st.date_input(label, value=datetime.now().date() + timedelta(days=default_days), key=key)
+    return f"{day} 23:59"
+
+
+def survey_card(row, state, answered):
+    """One survey in the Host's list, with the actions allowed in its current state."""
+    sid, title = row["survey_id"], row["title"]
+    with st.expander(f"{BADGES[state]} · {title} · {row['subject']} · {answered} response{'' if answered == 1 else 's'}",
+                     expanded=(state == "draft")):
+        st.markdown(
+            f"**Subject:** {row['subject']}  \n**Teacher:** {row['teacher'] or '–'}  \n"
+            f"**Topic:** {row['topic']}  \n**Classes:** {row['classes'] or '–'}  \n"
+            f"**Created:** {row['created']}  \n**Deadline:** {row['deadline'] or 'not set'}  \n"
+            f"**Responses:** {answered}")
+        q_list = [k for k in str(row["questions"]).split(",") if k in QUESTION_BANK]
+        st.markdown(f"**Questions ({len(q_list)}):**")
+        for n, key in enumerate(q_list, start=1):
+            st.write(f"{n}. {QUESTION_BANK[key]['text']}  ·  *{QUESTION_BANK[key]['type']}*")
+        if answered:
+            st.caption("🔒 Questions are locked because students have already answered. "
+                       "To change them, close this survey and create a new one.")
+
+        # ---- edit (only before the first response) ----
+        if state in ("draft", "open") and answered == 0:
+            with st.form(f"edit_{sid}"):
+                st.markdown("**✏️ Edit survey**")
+                e1, e2 = st.columns(2)
+                new_title = e1.text_input("Survey title", value=title)
+                new_topic = e2.text_input("Lesson topic", value=row["topic"])
+                old_classes = [c for c in str(row["classes"]).split(",") if c in CLASSES]
+                new_classes = st.multiselect("Send to classes", CLASSES, default=old_classes)
+                new_q = st.multiselect("Questions (max 10)", list(QUESTION_BANK.keys()),
+                                       default=q_list or DEFAULT_QUESTIONS,
+                                       format_func=lambda k: QUESTION_BANK[k]["text"])
+                old_day = (datetime.strptime(row["deadline"][:10], "%Y-%m-%d").date()
+                           if row["deadline"] and row["deadline"] > datetime.now().strftime("%Y-%m-%d %H:%M")
+                           else datetime.now().date() + timedelta(days=3))
+                new_day = st.date_input("Deadline (closes at 23:59)", value=old_day)
+                if st.form_submit_button("💾 Save changes"):
+                    new_q = ["understood"] + [k for k in new_q if k != "understood"]
+                    _do(lambda: update_survey(sid, new_title, new_topic, new_classes, new_q, f"{new_day} 23:59"),
+                        f"“{new_title}” was updated.")
+
+        # ---- actions for each state ----
+        if state == "draft":
+            st.warning("This survey has not been sent to students yet.")
+            needs_date = not row["deadline"] or row["deadline"] <= datetime.now().strftime("%Y-%m-%d %H:%M")
+            new_deadline = _deadline_input("Deadline (closes at 23:59)", f"pub_day_{sid}") if needs_date else None
+            if st.button("🚀 Publish survey", key=f"pub_{sid}"):
+                _do(lambda: publish_survey(sid, new_deadline), f"“{title}” is published. Students can answer it now.")
+        elif state == "open":
+            st.success("Open. Students can open this link:")
+            st.code(f"http://localhost:8501/?survey={sid}")
+            if st.button("🔒 Close survey now", key=f"close_{sid}"):
+                _do(lambda: close_survey(sid), f"“{title}” is closed. Answers already sent are kept.")
+        elif state == "closed":
+            st.info("🔒 Closed. Students can no longer answer or change their answers.")
+            c1, c2 = st.columns([2, 1])
+            with c1:
+                new_deadline = _deadline_input("New deadline for reopening", f"reopen_day_{sid}")
+            if c2.button("🔓 Reopen survey", key=f"reopen_{sid}"):
+                _do(lambda: reopen_survey(sid, new_deadline),
+                    f"“{title}” is open again. Only students who have not answered yet can answer.")
+        elif state == "archived":
+            st.info("🗄️ Archived. Its questions, responses and reports are kept.")
+            if st.button("♻️ Restore as draft", key=f"restore_{sid}"):
+                _do(lambda: restore_survey(sid),
+                    f"“{title}” is a draft again. Set a new deadline before publishing.")
+
+        if state != "archived":
+            if st.button("🗄️ Archive", key=f"archive_{sid}"):
+                _do(lambda: archive_survey(sid), f"“{title}” was archived. You can find it under archived surveys.")
+        else:
+            confirm_key = f"confirm_delete_{sid}"
+            if not st.session_state.get(confirm_key):
+                if st.button("🗑️ Delete permanently…", key=f"del_{sid}"):
+                    st.session_state[confirm_key] = True
+                    st.rerun()
+            else:
+                st.error(
+                    f"**Delete “{title}” permanently?** This cannot be undone.\n\n"
+                    f"**Will be deleted:** the survey, its questions, its {answered} responses, "
+                    "its reports and its AI analyses.\n\n"
+                    "**Will be kept:** all other surveys and their results, and all student and teacher accounts.")
+                d1, d2 = st.columns(2)
+                if d1.button("Delete Permanently", key=f"del_yes_{sid}"):
+                    st.session_state.pop(confirm_key, None)
+                    _do(lambda: delete_survey(sid), f"“{title}” was deleted permanently.")
+                if d2.button("Cancel", key=f"del_no_{sid}"):
+                    st.session_state.pop(confirm_key, None)
+                    st.rerun()
 
 
 def host_page():
@@ -162,8 +271,10 @@ def host_page():
         joined_before = last_period(done, "timestamp")["student"].nunique()
         part_now = round(joined_now / total * 100) if total else 0
         part_before = round(joined_before / total * 100) if total else 0
-        published = surveys[surveys["status"] == "published"]
-        drafts = surveys[surveys["status"] != "published"]
+        now_str = now.strftime("%Y-%m-%d %H:%M")
+        published = surveys[(surveys["status"] == "published")
+                            & ((surveys["deadline"] == "") | (surveys["deadline"] >= now_str))]
+        drafts = surveys[surveys["status"] == "draft"]
         open_helps = helps[helps["status"] == "open"]
         new_helps = len(this_period(helps, "date"))
 
@@ -562,6 +673,8 @@ def host_page():
                 ok = st.form_submit_button("Create survey")
 
             if ok:
+                # rule 84: every survey has the standard understanding question, as question 1
+                picked = ["understood"] + [k for k in picked if k != "understood"]
                 match = teachers[teachers["subject"] == subj]
                 if not title or not topic:
                     st.warning("Please fill in all fields.")
@@ -592,52 +705,24 @@ def host_page():
                     st.success("Draft created! Check the preview below and publish it when ready.")
 
         st.subheader("Your surveys")
+        st.caption("The question \"Did you understand today's lesson?\" is always included as question 1.")
+        if st.session_state.get("survey_msg"):
+            kind, text = st.session_state.pop("survey_msg")
+            (st.success if kind == "ok" else st.error)(text)
+
         surveys = load_data(SURVEYS_FILE, SURVEY_COLS)
         now_s = datetime.now().strftime("%Y-%m-%d %H:%M")
-        if surveys.empty:
-            st.info("No surveys yet.")
+        counts = survey_response_counts()
+        show_archived = st.checkbox("🗄️ Show archived surveys", key="show_archived")
+        if show_archived:
+            view = surveys[surveys["status"] == "archived"]
         else:
-            for _, row in surveys.iloc[::-1].iterrows():
-                is_draft = row["status"] != "published"
-                is_closed = not is_draft and row["deadline"] != "" and now_s > row["deadline"]
-                if is_draft:
-                    badge = "📝 Draft"
-                elif is_closed:
-                    badge = "🔒 Closed"
-                else:
-                    badge = "✅ Open"
-                with st.expander(f"{badge} · {row['title']} · {row['subject']}", expanded=is_draft):
-                    st.markdown(
-                        f"**Subject:** {row['subject']}  \n"
-                        f"**Teacher:** {row['teacher']}  \n"
-                        f"**Topic:** {row['topic']}  \n"
-                        f"**Classes:** {row['classes']}  \n"
-                        f"**Created:** {row['created']}  \n"
-                        f"**Deadline:** {row['deadline'] or 'No deadline'}"
-                    )
-                    q_list = [k for k in str(row["questions"]).split(",") if k in QUESTION_BANK]
-                    st.markdown(f"**Questions ({len(q_list)}):**")
-                    for n, key in enumerate(q_list, start=1):
-                        q = QUESTION_BANK[key]
-                        st.write(f"{n}. {q['text']}  ·  *{q['type']}*")
+            view = surveys[surveys["status"] != "archived"]
+        if view.empty:
+            st.info("No archived surveys." if show_archived else "No active surveys yet.")
+        for _, row in view.iloc[::-1].iterrows():
+            survey_card(row, survey_state(row, now_s), counts.get(row["survey_id"], 0))
 
-                    if is_draft:
-                        st.warning("This survey has not been sent to students yet.")
-                        if st.button("🚀 Submit & Share", key=f"pub_{row['survey_id']}"):
-                            all_s = load_data(SURVEYS_FILE, SURVEY_COLS)
-                            all_s.loc[all_s["survey_id"] == row["survey_id"], "status"] = "published"
-                            save_data(all_s, SURVEYS_FILE)
-                            st.rerun()
-                    elif is_closed:
-                        st.info("🔒 This survey is closed. Students can no longer answer or change their answers.")
-                    else:
-                        st.success("Open. Students can open this link:")
-                        st.code(f"http://localhost:8501/?survey={row['survey_id']}")
-                        if st.button("🔒 Close survey now", key=f"close_{row['survey_id']}"):
-                            all_s = load_data(SURVEYS_FILE, SURVEY_COLS)
-                            all_s.loc[all_s["survey_id"] == row["survey_id"], "deadline"] = now_s
-                            save_data(all_s, SURVEYS_FILE)
-                            st.rerun()
     # --- Reports ---
     with tab4:
         show_reports()

@@ -123,21 +123,30 @@ def show_reports():
     )
     st.plotly_chart(fig3)
 
-    # ----- Chart 4: green / red change per teacher -----
-    st.subheader("Progress by teacher (first 3 days vs last 3 days)")
+    # ----- Chart 4: progress by SUBJECT (never by teacher: no teacher ranking, rules 82 and 90) -----
+    st.subheader("Progress by subject (first 3 days vs last 3 days with answers)")
     dates = sorted(df["date"].unique())
-    early = df[df["date"].isin(dates[:3])].groupby("teacher")["is_yes"].mean()
-    late = df[df["date"].isin(dates[-3:])].groupby("teacher")["is_yes"].mean()
-    change = (late - early).dropna().reset_index()
-    change.columns = ["teacher", "change"]
-    change["change"] = change["change"].round(1)
+    if len(dates) < 6:
+        st.info("Not enough days with answers yet to compare (at least 6 needed).")
+        return
+    early = df[df["date"].isin(dates[:3])].groupby("subject")["is_yes"].agg(["mean", "count"])
+    late = df[df["date"].isin(dates[-3:])].groupby("subject")["is_yes"].agg(["mean", "count"])
+    both = early.join(late, lsuffix="_early", rsuffix="_late").dropna()
+    both = both[(both["count_early"] >= 5) & (both["count_late"] >= 5)]
+    if both.empty:
+        st.info("Not enough responses yet to compare subjects.")
+        return
+    change = (both["mean_late"] - both["mean_early"]).round(1).reset_index()
+    change.columns = ["subject", "change"]
     change["result"] = change["change"].apply(lambda x: "Improved" if x >= 0 else "Declined")
     fig4 = px.bar(
-        change, x="teacher", y="change", color="result", text="change",
+        change, x="subject", y="change", color="result", text="change",
         color_discrete_map={"Improved": GREEN, "Declined": RED},
-        labels={"change": "Change (percentage points)"},
+        labels={"change": "Change (percentage points)", "subject": "Subject"},
     )
     st.plotly_chart(fig4)
+    st.caption("Change in the share of students who understood completely. "
+               "This shows how learning is going in each subject. It is not a rating of any teacher.")
 
 
 

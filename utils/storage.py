@@ -2,7 +2,7 @@ import json
 import os
 import secrets
 import sqlite3
-from datetime import datetime
+from datetime import datetime, timedelta
 
 import pandas as pd
 
@@ -11,7 +11,7 @@ from utils.config import (
     CLASSES, COMPLETION_COLS, COMPLETIONS_FILE, HELP_FILE, QUESTION_BANK, RESPONSES_FILE,
     STUDENTS_FILE, STUDENT_COLS, SURVEYS_FILE, TEACHERS_FILE, TEACHER_COLS,
 )
-from utils.database import get_conn, init_db
+from utils.database import get_conn, init_db, log_action
 
 init_db()  # makes sure data/visionmap.db and all tables exist
 
@@ -24,6 +24,10 @@ class AlreadySubmitted(Exception):
 
 class SurveyNotAvailable(Exception):
     """Raised when a survey is closed, not published or not for this student's class."""
+
+
+class NotAllowed(Exception):
+    """Raised when a Host action is not allowed in the survey's current state."""
 
 
 # =====================================================================
@@ -401,3 +405,160 @@ def create_logins(df, path, columns, reset=False):
                            "username": username, "password": password})
     save_data(df, path)
     return pd.DataFrame(new_logins)
+
+
+# =====================================================================
+#  SURVEY MANAGEMENT (Host). Every action is checked here on the server
+#  and written to the audit log.
+# =====================================================================
+def _now_s():
+    return datetime.now().strftime("%Y-%m-%d %H:%M")
+
+
+def survey_state(row, now_s=None):
+    """draft / open / closed / archived (closed = published but the deadline has passed)."""
+    now_s = now_s or _now_s()
+    status = row["status"]
+    if status == "published":
+        return "closed" if row["deadline"] and now_s > row["deadline"] else "open"
+    return status if status in ("draft", "archived") else "draft"
+
+
+def survey_response_counts():
+    """{survey_id: number of students who submitted it}"""
+    conn = get_conn()
+    counts = {r["survey_id"]: r["n"] for r in conn.execute(
+        "SELECT survey_id, COUNT(*) AS n FROM completions WHERE survey_id IS NOT NULL GROUP BY survey_id")}
+    conn.close()
+    return counts
+
+
+def _survey(conn, survey_id):
+    row = conn.execute("SELECT * FROM surveys WHERE id = ?", (survey_id,)).fetchone()
+    if row is None:
+        raise NotAllowed("Survey not found.")
+    return row
+
+
+def _answers_count(conn, survey_id):
+    return conn.execute("SELECT COUNT(*) FROM completions WHERE survey_id = ?", (survey_id,)).fetchone()[0]
+
+
+def _check_future(deadline):
+    if not deadline or deadline <= _now_s():
+        raise NotAllowed("The deadline must be in the future.")
+
+
+def _run(action):
+    conn = get_conn()
+    try:
+        with conn:
+            return action(conn)
+    finally:
+        conn.close()
+
+
+def publish_survey(survey_id, new_deadline=None, actor="host"):
+    def action(conn):
+        if new_deadline:
+            conn.execute("UPDATE surveys SET deadline = ? WHERE id = ?", (new_deadline, survey_id))
+        sv = _survey(conn, survey_id)
+        if sv["status"] != "draft":
+            raise NotAllowed("Only draft surveys can be published.")
+        if not [q for q in (sv["questions"] or "").split(",") if q in QUESTION_BANK]:
+            raise NotAllowed("This survey has no questions. Edit it and add questions first.")
+        if not conn.execute("SELECT 1 FROM survey_classes WHERE survey_id = ?", (survey_id,)).fetchone():
+            raise NotAllowed("This survey is not sent to any class. Edit it and choose classes first.")
+        _check_future(sv["deadline"])
+        conn.execute("UPDATE surveys SET status = 'published', closed_at = NULL WHERE id = ?", (survey_id,))
+        log_action(conn, actor, "publish_survey", "survey", survey_id, sv["title"])
+    _run(action)
+
+
+def close_survey(survey_id, actor="host"):
+    def action(conn):
+        sv = _survey(conn, survey_id)
+        if survey_state(sv) != "open":
+            raise NotAllowed("Only open surveys can be closed.")
+        # the deadline is moved one minute into the past, so the survey counts as closed right away
+        past = (datetime.now() - timedelta(minutes=1)).strftime("%Y-%m-%d %H:%M")
+        conn.execute("UPDATE surveys SET deadline = ?, closed_at = ? WHERE id = ?", (past, _now_s(), survey_id))
+        log_action(conn, actor, "close_survey", "survey", survey_id, sv["title"])
+    _run(action)
+
+
+def reopen_survey(survey_id, new_deadline, actor="host"):
+    """Students who already answered stay Completed and cannot answer again (database rule)."""
+    def action(conn):
+        sv = _survey(conn, survey_id)
+        if survey_state(sv) != "closed":
+            raise NotAllowed("Only closed surveys can be reopened.")
+        _check_future(new_deadline)
+        conn.execute("UPDATE surveys SET deadline = ?, closed_at = NULL WHERE id = ?", (new_deadline, survey_id))
+        log_action(conn, actor, "reopen_survey", "survey", survey_id, f"{sv['title']} until {new_deadline}")
+    _run(action)
+
+
+def archive_survey(survey_id, actor="host"):
+    def action(conn):
+        sv = _survey(conn, survey_id)
+        if sv["status"] == "archived":
+            raise NotAllowed("This survey is already archived.")
+        conn.execute("UPDATE surveys SET status = 'archived' WHERE id = ?", (survey_id,))
+        log_action(conn, actor, "archive_survey", "survey", survey_id, sv["title"])
+    _run(action)
+
+
+def restore_survey(survey_id, actor="host"):
+    """A restored survey becomes a Draft without a deadline: the Host sets a new one before publishing."""
+    def action(conn):
+        sv = _survey(conn, survey_id)
+        if sv["status"] != "archived":
+            raise NotAllowed("Only archived surveys can be restored.")
+        conn.execute("UPDATE surveys SET status = 'draft', deadline = NULL, closed_at = NULL WHERE id = ?",
+                     (survey_id,))
+        log_action(conn, actor, "restore_survey", "survey", survey_id, sv["title"])
+    _run(action)
+
+
+def update_survey(survey_id, title, topic, classes, questions, deadline, actor="host"):
+    """Edit a survey. Only possible while NO student has answered it (after that it is locked)."""
+    def action(conn):
+        sv = _survey(conn, survey_id)
+        if sv["status"] == "archived":
+            raise NotAllowed("Restore this survey before editing it.")
+        if _answers_count(conn, survey_id) > 0:
+            raise NotAllowed("Students have already answered this survey, so it is locked. "
+                             "Close it and create a new survey to change the questions.")
+        if not title.strip() or not topic.strip():
+            raise NotAllowed("Please fill in the title and the topic.")
+        keys = [q for q in questions if q in QUESTION_BANK]
+        if not keys:
+            raise NotAllowed("Please choose at least one question.")
+        if len(keys) > 10:
+            raise NotAllowed("A survey can have at most 10 questions.")
+        if not classes:
+            raise NotAllowed("Please choose at least one class.")
+        _check_future(deadline)
+        conn.execute("UPDATE surveys SET title = ?, topic = ?, questions = ?, deadline = ? WHERE id = ?",
+                     (title.strip(), topic.strip(), ",".join(keys), deadline, survey_id))
+        conn.execute("DELETE FROM survey_classes WHERE survey_id = ?", (survey_id,))
+        for c in classes:
+            conn.execute("INSERT INTO survey_classes VALUES (?, ?)", (survey_id, _get_or_add(conn, "classes", c)))
+        log_action(conn, actor, "edit_survey", "survey", survey_id, title.strip())
+    _run(action)
+
+
+def delete_survey(survey_id, actor="host"):
+    """Permanently deletes an ARCHIVED survey with its responses, reports and AI analyses."""
+    def action(conn):
+        sv = _survey(conn, survey_id)
+        if sv["status"] != "archived":
+            raise NotAllowed("Only archived surveys can be deleted permanently.")
+        n = conn.execute("SELECT COUNT(*) FROM responses WHERE survey_id = ?", (survey_id,)).fetchone()[0]
+        conn.execute("DELETE FROM surveys WHERE id = ?", (survey_id,))  # responses, completions, AI: deleted too
+        conn.execute("INSERT INTO deletion_history (display_name, role, deleted_by) VALUES (?, 'survey', ?)",
+                     (sv["title"], actor))
+        log_action(conn, actor, "delete_survey", "survey", survey_id, f"{sv['title']} ({n} responses)")
+        return n
+    return _run(action)
