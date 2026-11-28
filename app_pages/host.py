@@ -15,8 +15,9 @@ from utils.config import (
 from utils.storage import (
     NotAllowed, archive_survey, close_survey, create_logins, delete_survey, load_data,
     load_demo_data, publish_survey, reopen_survey, restore_survey, save_data, survey_response_counts,
-    survey_state, update_survey,
+    latest_insights, save_insight, survey_responses, survey_state, update_survey,
 )
+from utils.ai import AIUnavailable, ai_ready, generate_insight, model_name
 
 
 def login_tools(people, path, columns, who, key):
@@ -73,7 +74,34 @@ def _deadline_input(label, key, default_days=3):
     return f"{day} 23:59"
 
 
-def survey_card(row, state, answered):
+def run_ai(row):
+    """Asks the AI for an analysis of one survey and saves it. Never breaks the page."""
+    try:
+        with st.spinner("🤖 The AI is reading the anonymous results..."):
+            text = generate_insight(survey_responses(row["survey_id"]), row["title"], row["subject"], row["topic"])
+        save_insight(row["survey_id"], model_name(), text)
+        return True, "🤖 AI insight created."
+    except AIUnavailable as problem:
+        return False, f"🤖 {problem}"
+
+
+def ai_box(row, answered, insight):
+    """Shows the saved AI insight of a survey and a button to create a new one."""
+    st.markdown("**🤖 AI insight**")
+    if insight:
+        st.markdown(insight["text"])
+        st.caption(f"Created {insight['created_at']} · {insight['model']} · Numbers are calculated by the app; "
+                   "the AI only explains them and can make mistakes.")
+    elif answered < 5:
+        st.caption("🔒 An AI analysis needs at least 5 responses (this protects student privacy).")
+    if answered >= 5 and st.button("🤖 Generate AI insight" if not insight else "🔄 Create a new AI insight",
+                                   key=f"ai_{row['survey_id']}"):
+        ok, text = run_ai(row)
+        st.session_state["survey_msg"] = ("ok" if ok else "error", text)
+        st.rerun()
+
+
+def survey_card(row, state, answered, insight=None):
     """One survey in the Host's list, with the actions allowed in its current state."""
     sid, title = row["survey_id"], row["title"]
     with st.expander(f"{BADGES[state]} · {title} · {row['subject']} · {answered} response{'' if answered == 1 else 's'}",
@@ -123,7 +151,16 @@ def survey_card(row, state, answered):
             st.success("Open. Students can open this link:")
             st.code(f"http://localhost:8501/?survey={sid}")
             if st.button("🔒 Close survey now", key=f"close_{sid}"):
-                _do(lambda: close_survey(sid), f"“{title}” is closed. Answers already sent are kept.")
+                try:
+                    close_survey(sid)
+                    text = f"“{title}” is closed. Answers already sent are kept."
+                    if answered >= 5 and ai_ready():  # A3: the AI analysis runs when a survey closes
+                        ok, ai_text = run_ai(row)
+                        text += " " + ai_text
+                    st.session_state["survey_msg"] = ("ok", text)
+                except NotAllowed as problem:
+                    st.session_state["survey_msg"] = ("error", str(problem))
+                st.rerun()
         elif state == "closed":
             st.info("🔒 Closed. Students can no longer answer or change their answers.")
             c1, c2 = st.columns([2, 1])
@@ -137,6 +174,11 @@ def survey_card(row, state, answered):
             if st.button("♻️ Restore as draft", key=f"restore_{sid}"):
                 _do(lambda: restore_survey(sid),
                     f"“{title}” is a draft again. Set a new deadline before publishing.")
+
+        if state in ("open", "closed"):
+            st.divider()
+            ai_box(row, answered, insight)
+            st.divider()
 
         if state != "archived":
             if st.button("🗄️ Archive", key=f"archive_{sid}"):
@@ -713,6 +755,7 @@ def host_page():
         surveys = load_data(SURVEYS_FILE, SURVEY_COLS)
         now_s = datetime.now().strftime("%Y-%m-%d %H:%M")
         counts = survey_response_counts()
+        insights = latest_insights()
         show_archived = st.checkbox("🗄️ Show archived surveys", key="show_archived")
         if show_archived:
             view = surveys[surveys["status"] == "archived"]
@@ -721,7 +764,8 @@ def host_page():
         if view.empty:
             st.info("No archived surveys." if show_archived else "No active surveys yet.")
         for _, row in view.iloc[::-1].iterrows():
-            survey_card(row, survey_state(row, now_s), counts.get(row["survey_id"], 0))
+            survey_card(row, survey_state(row, now_s), counts.get(row["survey_id"], 0),
+                        insights.get(row["survey_id"]))
 
     # --- Reports ---
     with tab4:

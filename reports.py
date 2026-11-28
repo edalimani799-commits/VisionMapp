@@ -271,7 +271,7 @@ def clean(text):
     return text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
 
 
-def teacher_pdf(teacher, subject, class_name, data):
+def teacher_pdf(teacher, subject, class_name, data, ai_insights=None):
     """Builds the teacher's PDF report and returns it as bytes."""
     from io import BytesIO
     from reportlab.lib import colors
@@ -310,9 +310,20 @@ def teacher_pdf(teacher, subject, class_name, data):
     # ---- summary and AI conclusion ----
     story.append(Paragraph("Smart Summary", styles["Heading2"]))
     story.append(Paragraph(clean(smart_summary(data)), styles["Normal"]))
-    story.append(Paragraph("AI Conclusion", styles["Heading2"]))
+    story.append(Paragraph("Smart Tips (calculated by the app)", styles["Heading2"]))
     for tip in ai_conclusion(data):
         story.append(Paragraph("- " + clean(tip), styles["Normal"]))
+
+    # ---- saved AI insights (A4) ----
+    if ai_insights:
+        story.append(Paragraph("AI Insights", styles["Heading2"]))
+        for title, info in ai_insights:
+            story.append(Paragraph(clean(f"Survey: {title} ({info['created_at'][:10]})"), styles["Heading4"]))
+            for line in str(info["text"]).splitlines():
+                if line.strip():
+                    story.append(Paragraph(clean(line), styles["Normal"]))
+        story.append(Paragraph("Numbers are calculated by the app. The AI only explains them and can make mistakes.",
+                               styles["Italic"]))
 
     # ---- results by class (small classes hidden) ----
     story.append(Paragraph("Results by class", styles["Heading2"]))

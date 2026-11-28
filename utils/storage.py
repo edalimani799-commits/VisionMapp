@@ -562,3 +562,30 @@ def delete_survey(survey_id, actor="host"):
         log_action(conn, actor, "delete_survey", "survey", survey_id, f"{sv['title']} ({n} responses)")
         return n
     return _run(action)
+
+
+# =====================================================================
+#  AI INSIGHTS (saved, so the AI is not asked again on every page load)
+# =====================================================================
+def survey_responses(survey_id):
+    """All anonymous responses of one survey, as a table."""
+    data = load_data(RESPONSES_FILE, [])
+    return data[data["survey_id"] == survey_id]
+
+
+def save_insight(survey_id, model, text, actor="host"):
+    def action(conn):
+        _survey(conn, survey_id)
+        conn.execute("INSERT INTO ai_insights (survey_id, model, text) VALUES (?, ?, ?)", (survey_id, model, text))
+        log_action(conn, actor, "ai_insight", "survey", survey_id, model)
+    _run(action)
+
+
+def latest_insights():
+    """{survey_id: {"text", "model", "created_at"}} with the newest analysis of each survey."""
+    conn = get_conn()
+    rows = conn.execute(
+        "SELECT a.survey_id, a.text, a.model, a.created_at FROM ai_insights a "
+        "WHERE a.id = (SELECT MAX(b.id) FROM ai_insights b WHERE b.survey_id = a.survey_id)").fetchall()
+    conn.close()
+    return {r["survey_id"]: {"text": r["text"], "model": r["model"], "created_at": r["created_at"]} for r in rows}

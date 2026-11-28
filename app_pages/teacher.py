@@ -9,7 +9,8 @@ from utils.auth import check_password
 from utils.config import (
     CLASSES, RESPONSE_COLS, RESPONSES_FILE, TEACHERS_FILE, TEACHER_COLS,
 )
-from utils.storage import load_data, session_ok
+from utils.storage import latest_insights, load_data, session_ok
+from utils.config import SURVEYS_FILE, SURVEY_COLS
 
 def teacher_login():
     """Shows the teacher login form. Returns the logged-in teacher row, or None."""
@@ -89,7 +90,14 @@ def teacher_page():
     m2.metric("Partially understood", f"{partly}%")
     m3.metric("Did not understand", f"{no}%")
 
-    pdf = teacher_pdf(me, my_row["subject"], class_choice, mine)
+    # saved AI insights of this teacher's surveys (only surveys with at least 5 responses get one)
+    my_surveys = load_data(SURVEYS_FILE, SURVEY_COLS)
+    my_surveys = my_surveys[my_surveys["teacher"] == me]
+    saved = latest_insights()
+    my_insights = [(s["title"], saved[s["survey_id"]]) for _, s in my_surveys.iloc[::-1].iterrows()
+                   if s["survey_id"] in saved]
+
+    pdf = teacher_pdf(me, my_row["subject"], class_choice, mine, my_insights)
     st.download_button("📄 Download PDF report", pdf,
                        file_name=f"VisionMapp_{my_row['last_name']}_{class_choice}.pdf".replace(" ", "_"),
                        mime="application/pdf")
@@ -97,8 +105,18 @@ def teacher_page():
     st.info(smart_summary(mine))
     if class_choice == "All classes":
         class_breakdown(mine)
-    st.subheader("🤖 AI Conclusion")
+    st.subheader("🤖 AI Insights")
+    if not my_insights:
+        st.info("No AI analysis yet. The school creates one when a survey has at least 5 responses.")
+    else:
+        pick = st.selectbox("Survey", [t for t, _ in my_insights], key="ai_pick")
+        info = dict(my_insights)[pick]
+        st.markdown(info["text"])
+        st.caption(f"Created {info['created_at']} · Numbers are calculated by the app; "
+                   "the AI only explains them and can make mistakes.")
+
+    st.subheader("💡 Smart Tips")
     for tip in ai_conclusion(mine):
         st.markdown(f"- {tip}")
-    st.caption("Generated from real student answers. All numbers are calculated by the app.")
+    st.caption("Calculated by the app from real student answers.")
     mind_map(mine, my_row["subject"])
