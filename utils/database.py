@@ -1,0 +1,178 @@
+"""
+VisionMapp database (SQLite).
+
+SQLite keeps all data in ONE file: data/visionmap.db
+It comes with Python, so nothing extra needs to be installed.
+
+Privacy rule built into the tables:
+  - completions = WHO submitted a survey (no answers)
+  - responses   = WHAT was answered (no student, only the date)
+  There is no column that links a response to a student.
+"""
+import os
+import sqlite3
+
+DB_PATH = os.path.join("data", "visionmap.db")
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS classes (
+    id   INTEGER PRIMARY KEY,
+    name TEXT NOT NULL UNIQUE
+);
+
+CREATE TABLE IF NOT EXISTS subjects (
+    id   INTEGER PRIMARY KEY,
+    name TEXT NOT NULL UNIQUE
+);
+
+CREATE TABLE IF NOT EXISTS teachers (
+    id              INTEGER PRIMARY KEY,
+    first_name      TEXT NOT NULL,
+    last_name       TEXT NOT NULL,
+    email           TEXT,
+    subject_id      INTEGER REFERENCES subjects(id),
+    username        TEXT UNIQUE,
+    password_hash   TEXT,
+    active          INTEGER NOT NULL DEFAULT 1,
+    session_version INTEGER NOT NULL DEFAULT 1,   -- +1 when password changes: old logins end
+    created_at      TEXT NOT NULL DEFAULT (datetime('now', 'localtime'))
+);
+
+CREATE TABLE IF NOT EXISTS students (
+    id              INTEGER PRIMARY KEY,
+    first_name      TEXT NOT NULL,
+    last_name       TEXT NOT NULL,
+    class_id        INTEGER REFERENCES classes(id),
+    username        TEXT UNIQUE,
+    password_hash   TEXT,
+    active          INTEGER NOT NULL DEFAULT 1,
+    session_version INTEGER NOT NULL DEFAULT 1,
+    created_at      TEXT NOT NULL DEFAULT (datetime('now', 'localtime'))
+);
+
+-- which teacher teaches which subject in which class
+CREATE TABLE IF NOT EXISTS teacher_classes (
+    teacher_id INTEGER NOT NULL REFERENCES teachers(id) ON DELETE CASCADE,
+    class_id   INTEGER NOT NULL REFERENCES classes(id) ON DELETE CASCADE,
+    subject_id INTEGER NOT NULL REFERENCES subjects(id),
+    PRIMARY KEY (teacher_id, class_id, subject_id)
+);
+
+CREATE TABLE IF NOT EXISTS surveys (
+    id         TEXT PRIMARY KEY,
+    title      TEXT NOT NULL,
+    subject_id INTEGER REFERENCES subjects(id),
+    teacher_id INTEGER REFERENCES teachers(id) ON DELETE SET NULL,
+    topic      TEXT,
+    questions  TEXT,                      -- question keys, e.g. "understood,clarity"
+    status     TEXT NOT NULL DEFAULT 'draft'
+               CHECK (status IN ('draft', 'published', 'closed', 'archived')),
+    deadline   TEXT,                      -- "YYYY-MM-DD HH:MM"
+    created_at TEXT NOT NULL,
+    closed_at  TEXT
+);
+
+CREATE TABLE IF NOT EXISTS survey_classes (
+    survey_id TEXT    NOT NULL REFERENCES surveys(id) ON DELETE CASCADE,
+    class_id  INTEGER NOT NULL REFERENCES classes(id),
+    PRIMARY KEY (survey_id, class_id)
+);
+
+-- WHO submitted (no answers). One student can submit one survey only once.
+CREATE TABLE IF NOT EXISTS completions (
+    id           INTEGER PRIMARY KEY,
+    survey_id    TEXT    REFERENCES surveys(id) ON DELETE CASCADE,
+    student_id   INTEGER REFERENCES students(id) ON DELETE SET NULL,
+    class_id     INTEGER REFERENCES classes(id),
+    subject_id   INTEGER REFERENCES subjects(id),
+    submitted_at TEXT NOT NULL,
+    UNIQUE (survey_id, student_id)
+);
+
+-- WHAT was answered (no student column on purpose). answers = JSON text.
+CREATE TABLE IF NOT EXISTS responses (
+    id          INTEGER PRIMARY KEY,
+    survey_id   TEXT    REFERENCES surveys(id) ON DELETE CASCADE,
+    class_id    INTEGER REFERENCES classes(id),
+    subject_id  INTEGER REFERENCES subjects(id),
+    teacher_id  INTEGER REFERENCES teachers(id) ON DELETE SET NULL,
+    answered_on TEXT NOT NULL,            -- date only, no time
+    code_hash   TEXT UNIQUE,              -- hashed private answer code
+    answers     TEXT NOT NULL
+);
+
+-- students who ticked "I would like extra help" (name yes, answers no)
+CREATE TABLE IF NOT EXISTS help_requests (
+    id         INTEGER PRIMARY KEY,
+    student_id INTEGER NOT NULL REFERENCES students(id) ON DELETE CASCADE,
+    class_id   INTEGER REFERENCES classes(id),
+    subject_id INTEGER REFERENCES subjects(id),
+    survey_id  TEXT REFERENCES surveys(id) ON DELETE SET NULL,
+    created_on TEXT NOT NULL,
+    status     TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'handled'))
+);
+
+CREATE TABLE IF NOT EXISTS action_plans (
+    id         INTEGER PRIMARY KEY,
+    teacher_id INTEGER REFERENCES teachers(id) ON DELETE SET NULL,
+    survey_id  TEXT    REFERENCES surveys(id) ON DELETE CASCADE,
+    class_id   INTEGER REFERENCES classes(id),
+    text       TEXT NOT NULL,
+    created_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime'))
+);
+
+CREATE TABLE IF NOT EXISTS ai_insights (
+    id         INTEGER PRIMARY KEY,
+    survey_id  TEXT    REFERENCES surveys(id) ON DELETE CASCADE,
+    class_id   INTEGER REFERENCES classes(id),
+    model      TEXT,
+    text       TEXT NOT NULL,
+    created_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime'))
+);
+
+-- important Host actions (delete, close, reopen, reset passwords ...)
+CREATE TABLE IF NOT EXISTS audit_log (
+    id          INTEGER PRIMARY KEY,
+    actor       TEXT NOT NULL,
+    action      TEXT NOT NULL,
+    target_type TEXT,
+    target_id   TEXT,
+    details     TEXT,
+    created_at  TEXT NOT NULL DEFAULT (datetime('now', 'localtime'))
+);
+
+-- limited record of deleted accounts (name can be removed -> "Deleted Student")
+CREATE TABLE IF NOT EXISTS deletion_history (
+    id           INTEGER PRIMARY KEY,
+    display_name TEXT,
+    role         TEXT NOT NULL CHECK (role IN ('student', 'teacher', 'survey')),
+    deleted_by   TEXT NOT NULL,
+    deleted_at   TEXT NOT NULL DEFAULT (datetime('now', 'localtime'))
+);
+"""
+
+
+def get_conn(path=DB_PATH):
+    """Opens the database. Use it like:  with get_conn() as conn: ..."""
+    os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+    conn = sqlite3.connect(path, timeout=10)
+    conn.row_factory = sqlite3.Row            # rows can be read like row["name"]
+    conn.execute("PRAGMA foreign_keys = ON")  # makes ON DELETE rules work
+    conn.execute("PRAGMA busy_timeout = 5000")
+    return conn
+
+
+def init_db(path=DB_PATH):
+    """Creates all tables if they do not exist yet. Safe to run many times."""
+    conn = get_conn(path)
+    with conn:
+        conn.executescript(SCHEMA)
+    conn.close()
+
+
+def log_action(conn, actor, action, target_type="", target_id="", details=""):
+    """Writes one line to the audit log. Never put passwords or answers in details."""
+    conn.execute(
+        "INSERT INTO audit_log (actor, action, target_type, target_id, details) VALUES (?, ?, ?, ?, ?)",
+        (actor, action, target_type, str(target_id), details),
+    )
