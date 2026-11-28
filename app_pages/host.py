@@ -17,7 +17,7 @@ from utils.storage import (
     load_demo_data, publish_survey, reopen_survey, restore_survey, save_data, survey_response_counts,
     latest_insights, save_insight, survey_responses, survey_state, update_survey,
 )
-from utils.ai import AIUnavailable, ai_ready, generate_insight, model_name
+from utils.ai import AIUnavailable, ai_ready, generate_insight
 
 
 def login_tools(people, path, columns, who, key):
@@ -78,8 +78,9 @@ def run_ai(row):
     """Asks the AI for an analysis of one survey and saves it. Never breaks the page."""
     try:
         with st.spinner("🤖 The AI is reading the anonymous results..."):
-            text = generate_insight(survey_responses(row["survey_id"]), row["title"], row["subject"], row["topic"])
-        save_insight(row["survey_id"], model_name(), text)
+            text, used_model = generate_insight(survey_responses(row["survey_id"]), row["title"],
+                                                row["subject"], row["topic"])
+        save_insight(row["survey_id"], used_model, text)
         return True, "🤖 AI insight created."
     except AIUnavailable as problem:
         return False, f"🤖 {problem}"

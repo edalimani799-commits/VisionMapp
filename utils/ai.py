@@ -19,7 +19,9 @@ import pandas as pd
 import streamlit as st
 
 MIN_RESPONSES = 5
-DEFAULT_MODEL = "llama-3.3-70b-versatile"
+DEFAULT_MODEL = "openai/gpt-oss-120b"
+# tried in this order if a model is shut down (Groq retired the Llama 3 models in August 2026)
+FALLBACK_MODELS = ["openai/gpt-oss-120b", "openai/gpt-oss-20b"]
 GROQ_URL = "https://api.groq.com/openai/v1/chat/completions"
 TEXT_FIELDS = {"difficult_part": "Difficult parts", "repeat": "Explain again", "enjoyed": "Enjoyed most"}
 
@@ -86,38 +88,54 @@ def build_stats(data, title, subject, topic):
     return stats
 
 
+def _ask(key, model, messages):
+    """One request to Groq. Returns the text of the answer."""
+    body = {"model": model, "temperature": 0.3, "max_completion_tokens": 1500, "messages": messages}
+    if model.startswith("openai/gpt-oss"):
+        body.update({"reasoning_effort": "low", "include_reasoning": False})  # we only want the final answer
+    request = urllib.request.Request(
+        GROQ_URL, data=json.dumps(body).encode(), method="POST",
+        headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json",
+                 "User-Agent": "VisionMapp/1.0"})
+    with urllib.request.urlopen(request, timeout=45) as reply:
+        answer = json.loads(reply.read().decode())
+    text = (answer["choices"][0]["message"].get("content") or "").strip()
+    if not text:
+        raise ValueError("empty answer")
+    return text
+
+
 def generate_insight(data, title, subject, topic):
-    """Returns the AI's explanation as Markdown text, or raises AIUnavailable."""
+    """Returns (Markdown text, model name), or raises AIUnavailable."""
     if len(data) < MIN_RESPONSES:
         raise AIUnavailable(f"At least {MIN_RESPONSES} responses are needed for an AI analysis "
                             "(this protects student privacy).")
     key = _secret("GROQ_API_KEY")
     if not key:
         raise AIUnavailable("AI is not set up yet (no GROQ_API_KEY in secrets.toml).")
-    body = {
-        "model": model_name(),
-        "temperature": 0.3,
-        "max_tokens": 500,
-        "messages": [
-            {"role": "system", "content": SYSTEM_PROMPT},
-            {"role": "user", "content": "Survey data (JSON):\n" + json.dumps(build_stats(data, title, subject, topic))},
-        ],
-    }
-    request = urllib.request.Request(
-        GROQ_URL, data=json.dumps(body).encode(), method="POST",
-        headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json",
-                 "User-Agent": "VisionMapp/1.0"})
-    try:
-        with urllib.request.urlopen(request, timeout=30) as reply:
-            answer = json.loads(reply.read().decode())
-        return answer["choices"][0]["message"]["content"].strip()
-    except urllib.error.HTTPError as e:
-        if e.code == 429:
-            raise AIUnavailable("The free AI limit is reached for now. Please try again later.")
-        if e.code in (401, 403):
-            raise AIUnavailable("The AI key was not accepted. Please check GROQ_API_KEY in secrets.toml.")
-        raise AIUnavailable(f"The AI service answered with an error ({e.code}).")
-    except (urllib.error.URLError, TimeoutError, OSError):
-        raise AIUnavailable("The AI service cannot be reached. Check the internet connection.")
-    except (KeyError, IndexError, ValueError):
-        raise AIUnavailable("The AI service sent an unexpected answer.")
+    messages = [
+        {"role": "system", "content": SYSTEM_PROMPT},
+        {"role": "user", "content": "Survey data (JSON):\n" + json.dumps(build_stats(data, title, subject, topic))},
+    ]
+    models = [model_name()] + [m for m in FALLBACK_MODELS if m != model_name()]
+    for model in models:
+        try:
+            return _ask(key, model, messages), model
+        except urllib.error.HTTPError as e:
+            if e.code == 404:
+                continue  # this model was shut down: try the next one
+            if e.code == 429:
+                raise AIUnavailable("The free AI limit is reached for now. Please try again later.")
+            if e.code in (401, 403):
+                raise AIUnavailable("The AI key was not accepted. Please check GROQ_API_KEY in secrets.toml.")
+            try:  # Groq explains the problem in the answer (it never contains the key)
+                detail = json.loads(e.read().decode()).get("error", {}).get("message", "")[:200]
+            except Exception:
+                detail = ""
+            raise AIUnavailable(f"The AI service answered with an error ({e.code}). {detail}".strip())
+        except (urllib.error.URLError, TimeoutError, OSError):
+            raise AIUnavailable("The AI service cannot be reached. Check the internet connection.")
+        except (KeyError, IndexError, ValueError):
+            raise AIUnavailable("The AI service sent an unexpected answer. Please try again.")
+    raise AIUnavailable("None of the AI models is available right now. Set GROQ_MODEL in secrets.toml "
+                        "to a model listed on console.groq.com/docs/models.")

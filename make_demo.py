@@ -1,35 +1,37 @@
 """
-Creates DEMO answers for the VisionMapp competition prototype.
+Creates DEMO data for the VisionMapp competition prototype, directly in data/visionmap.db.
 Everything made here is sample data (the app shows a "Demo mode" warning).
 
-It uses the real students, teachers and published surveys from the data folder
-and follows the same privacy rules as the real app:
-  - responses.csv     -> the answers: no names, only the date (no time), rows shuffled
-  - completions.csv   -> who answered which survey: no answers
-  - help_requests.csv -> a few sample help requests: no answers
+Run it in the Terminal (inside the visionmapp folder):
+    python3 make_demo.py
+
+What it does:
+  - keeps all students, teachers and the Host's own surveys
+  - removes the old demo answers, completions, help requests and AI insights
+  - adds one "Weekly check" survey per subject for each of the last 4 school weeks (closed)
+  - lets the demo students answer those surveys AND the Host's published surveys
+
+The same privacy rules as the real app are used:
+  - completions = who answered which survey (no answers)
+  - responses   = what was answered (no name, only the date, random ids)
+  - help requests = only name, class, subject and date (no answers)
 """
-import os
+import json
 import random
+import secrets
 from datetime import datetime, timedelta
 
-import pandas as pd
+from utils.database import get_conn, init_db
 
 random.seed(42)
-DATA = "data"
+WEEKS = 4
+QUESTIONS = "understood,difficult_part,clarity,needs_example"
 
-students = pd.read_csv(f"{DATA}/students.csv", dtype=str).fillna("")
-teachers = pd.read_csv(f"{DATA}/teachers.csv", dtype=str).fillna("")
-if os.path.exists(f"{DATA}/surveys.csv"):
-    surveys = pd.read_csv(f"{DATA}/surveys.csv", dtype=str).fillna("")
-else:
-    surveys = pd.DataFrame(columns=["survey_id", "subject", "classes", "created", "status"])
-published = surveys[surveys["status"] == "published"]
-
-# one teacher per subject (the first one registered for that subject)
-TEACHER = {}
-for _, t in teachers.iterrows():
-    TEACHER.setdefault(t["subject"], f"{t['first_name']} {t['last_name']}")
-
+TOPICS = {
+    "Turkish": ["Paragraph structure", "Verb tenses", "Essay writing", "Punctuation"],
+    "Math": ["Fractions", "Quadratic equations", "Word problems", "Reading graphs"],
+    "English": ["Past perfect tense", "Phrasal verbs", "Reading comprehension", "Essay writing"],
+}
 DIFFICULT = {
     "Turkish": ["Paragraph questions", "Verb tenses", "Writing essays", "Punctuation rules"],
     "Math": ["Fractions", "Quadratic equations", "Word problems", "Reading graphs"],
@@ -42,72 +44,127 @@ TREND = {"Turkish": -0.012, "Math": 0.012, "English": 0.004}
 CLASS_SHIFT = {"1A": 0.05, "1B": -0.15, "2A": 0.0, "2B": 0.05}
 # how often each class answers surveys (1.0 = very often): makes the participation map realistic
 ENGAGE = {"1A": 1.0, "1B": 0.75, "2A": 0.9, "2B": 0.35}
-DAYS = 28  # about four weeks of lessons
 
-today = datetime.now().replace(hour=0, minute=0, second=0, microsecond=0)
-responses, completions = [], []
 
-for days_ago in range(DAYS, 0, -1):
-    day = today - timedelta(days=days_ago)
-    if day.weekday() >= 5:
-        continue  # no school at the weekend
-    day_s = day.strftime("%Y-%m-%d")
+def school_days(start, end):
+    """Monday-Friday days from start to end (both included)."""
+    day, days = start, []
+    while day <= end:
+        if day.weekday() < 5:
+            days.append(day)
+        day += timedelta(days=1)
+    return days
 
-    for subject, teacher in TEACHER.items():
-        # surveys of this subject that were already published on this day
-        open_surveys = published[(published["subject"] == subject) & (published["created"].str[:10] <= day_s)]
-        day_rate = random.uniform(0.55, 0.85)
-        for _, s in students.iterrows():
-            cls = s["class"]
-            if random.random() > day_rate * ENGAGE.get(cls, 0.8):
-                continue  # this student did not answer today
-            survey_id = ""
-            for _, sv in open_surveys.iterrows():
-                if cls in sv["classes"].split(","):
-                    survey_id = sv["survey_id"]
 
-            p_yes = BASE_YES.get(subject, 0.5) + TREND.get(subject, 0) * (DAYS - days_ago) + CLASS_SHIFT.get(cls, 0)
-            p_yes = min(max(p_yes, 0.1), 0.9)
-            p_no = (1 - p_yes) * 0.3
-            understood = random.choices(["Yes, completely", "Partly", "No"],
-                                        [p_yes, 1 - p_yes - p_no, p_no])[0]
-            clarity = min(max(round(random.gauss(2 + 3 * p_yes, 0.9)), 1), 5)
-            needs = "Yes" if random.random() < (1 - p_yes + 0.1) else "No"
-            difficult = ""
-            if understood != "Yes, completely":
-                difficult = random.choice(DIFFICULT.get(subject, ["General topic"]))
+def answer(subject, cls, days_from_start):
+    """One realistic set of answers for this subject, class and moment."""
+    p_yes = BASE_YES.get(subject, 0.5) + TREND.get(subject, 0) * days_from_start + CLASS_SHIFT.get(cls, 0)
+    p_yes = min(max(p_yes, 0.1), 0.9)
+    p_no = (1 - p_yes) * 0.3
+    understood = random.choices(["Yes, completely", "Partly", "No"], [p_yes, 1 - p_yes - p_no, p_no])[0]
+    answers = {
+        "understood": understood,
+        "clarity": str(min(max(round(random.gauss(2 + 3 * p_yes, 0.9)), 1), 5)),
+        "needs_example": "Yes" if random.random() < (1 - p_yes + 0.1) else "No",
+    }
+    if understood != "Yes, completely":
+        answers["difficult_part"] = random.choice(DIFFICULT.get(subject, ["General topic"]))
+    return answers
 
-            # 1) anonymous answer: no name, only the date
-            responses.append({
-                "timestamp": day_s, "class": cls, "student": "", "subject": subject,
-                "teacher": teacher, "understood": understood, "difficult_part": difficult,
-                "clarity": str(clarity), "needs_example": needs,
-            })
-            # 2) completion record: who answered, but no answers
-            moment = day.replace(hour=random.randint(9, 15), minute=random.randint(0, 59),
-                                 second=random.randint(0, 59))
-            completions.append({
-                "timestamp": moment.strftime("%Y-%m-%d %H:%M:%S"),
-                "student": f"{s['first_name']} {s['last_name']} ({cls})",
-                "class": cls, "subject": subject, "survey_id": survey_id,
-            })
 
-# shuffle the answers so their order cannot be matched with completions.csv
-answers = pd.DataFrame(responses).sample(frac=1, random_state=7)
-answers.to_csv(f"{DATA}/responses.csv", index=False)
-pd.DataFrame(completions).sort_values("timestamp").to_csv(f"{DATA}/completions.csv", index=False)
+def main():
+    init_db()
+    conn = get_conn()
+    today = datetime.now().replace(hour=0, minute=0, second=0, microsecond=0)
+    this_monday = today - timedelta(days=today.weekday())
+    first_day = this_monday - timedelta(weeks=WEEKS)
 
-# 3) a few sample help requests (no answers are stored here)
-helps = []
-recent = sorted({c["timestamp"][:10] for c in completions})[-5:]
-for n, (_, s) in enumerate(students.sample(3, random_state=3).iterrows()):
-    helps.append({
-        "date": random.choice(recent),
-        "student": f"{s['first_name']} {s['last_name']} ({s['class']})",
-        "class": s["class"], "subject": random.choice(list(TEACHER)),
-        "status": "handled" if n == 2 else "open",
-    })
-pd.DataFrame(helps).to_csv(f"{DATA}/help_requests.csv", index=False)
+    subject_id = {r["name"]: r["id"] for r in conn.execute("SELECT id, name FROM subjects")}
+    class_id = {r["name"]: r["id"] for r in conn.execute("SELECT id, name FROM classes")}
+    teacher_of = {}  # first teacher of each subject
+    for r in conn.execute("SELECT id, subject_id FROM teachers ORDER BY id"):
+        teacher_of.setdefault(r["subject_id"], r["id"])
+    students = conn.execute(
+        "SELECT st.id, c.name AS cls FROM students st JOIN classes c ON c.id = st.class_id "
+        "WHERE st.active = 1").fetchall()
+    if not students:
+        print("Stopped: there are no students yet. Add students in the Host Panel first.")
+        return
 
-print(f"Done! Created {len(answers)} demo answers, {len(completions)} completion records "
-      f"and {len(helps)} help requests.")
+    with conn:  # all or nothing
+        # ---- 1) remove old demo data (the Host's own surveys, students and teachers stay) ----
+        for table in ("ai_insights", "help_requests", "responses", "completions"):
+            conn.execute(f"DELETE FROM {table}")
+        conn.execute("DELETE FROM surveys WHERE id LIKE 'DEMO-%'")
+
+        # ---- 2) one closed "Weekly check" survey per subject for each past week ----
+        for week in range(WEEKS, 0, -1):
+            monday = this_monday - timedelta(weeks=week)
+            friday = monday + timedelta(days=4)
+            for subject in TOPICS:
+                if subject not in subject_id:
+                    continue
+                sid = f"DEMO-{monday:%Y%m%d}-{subject}"
+                conn.execute(
+                    "INSERT INTO surveys (id, title, subject_id, teacher_id, topic, questions, status, "
+                    "deadline, created_at) VALUES (?, ?, ?, ?, ?, ?, 'published', ?, ?)",
+                    (sid, f"Weekly check · {subject} · {monday:%d %b}", subject_id[subject],
+                     teacher_of.get(subject_id[subject]), TOPICS[subject][WEEKS - week], QUESTIONS,
+                     f"{friday:%Y-%m-%d} 23:59", f"{monday:%Y-%m-%d} 08:00"))
+                conn.executemany("INSERT INTO survey_classes VALUES (?, ?)",
+                                 [(sid, cid) for cid in class_id.values()])
+
+        # ---- 3) demo students answer every published survey (demo + the Host's own) ----
+        surveys = conn.execute(
+            "SELECT sv.id, sv.subject_id, sv.teacher_id, sv.created_at, sv.deadline, sb.name AS subject "
+            "FROM surveys sv JOIN subjects sb ON sb.id = sv.subject_id WHERE sv.status = 'published'").fetchall()
+        n_responses = n_completions = 0
+        recent = []
+        for sv in surveys:
+            classes = {r["class_id"] for r in conn.execute(
+                "SELECT class_id FROM survey_classes WHERE survey_id = ?", (sv["id"],))}
+            start = max(datetime.strptime(sv["created_at"][:10], "%Y-%m-%d"), first_day)
+            end = today - timedelta(days=1)
+            if sv["deadline"]:
+                end = min(end, datetime.strptime(sv["deadline"][:10], "%Y-%m-%d"))
+            days = school_days(start, end)
+            if not days:
+                continue
+            rate = random.uniform(0.6, 0.9)
+            for st in students:
+                if class_id[st["cls"]] not in classes or random.random() > rate * ENGAGE.get(st["cls"], 0.8):
+                    continue  # this student did not answer this survey
+                day = random.choice(days)
+                moment = day.replace(hour=random.randint(9, 15), minute=random.randint(0, 59),
+                                     second=random.randint(0, 59))
+                conn.execute(
+                    "INSERT INTO completions (survey_id, student_id, class_id, subject_id, submitted_at) "
+                    "VALUES (?, ?, ?, ?, ?)",
+                    (sv["id"], st["id"], class_id[st["cls"]], sv["subject_id"], f"{moment:%Y-%m-%d %H:%M:%S}"))
+                conn.execute(
+                    "INSERT INTO responses (id, survey_id, class_id, subject_id, teacher_id, answered_on, answers) "
+                    "VALUES (?, ?, ?, ?, ?, ?, ?)",
+                    (secrets.randbits(62), sv["id"], class_id[st["cls"]], sv["subject_id"], sv["teacher_id"],
+                     f"{day:%Y-%m-%d}", json.dumps(answer(sv["subject"], st["cls"], (day - first_day).days))))
+                n_completions += 1
+                n_responses += 1
+                if day >= today - timedelta(days=7):
+                    recent.append((st["id"], class_id[st["cls"]], sv["subject_id"], sv["id"], f"{day:%Y-%m-%d}"))
+
+        # ---- 4) a few sample help requests (no answers are stored here) ----
+        random.shuffle(recent)
+        for n, (stid, cid, sbid, sid, day) in enumerate(recent[:4]):
+            conn.execute(
+                "INSERT INTO help_requests (student_id, class_id, subject_id, survey_id, created_on, status) "
+                "VALUES (?, ?, ?, ?, ?, ?)", (stid, cid, sbid, sid, day, "handled" if n == 3 else "open"))
+
+        conn.execute("INSERT INTO audit_log (actor, action, details) VALUES ('system', 'make_demo', ?)",
+                     (f"{n_responses} demo responses",))
+
+    conn.close()
+    print(f"Done! Created {WEEKS * len(TOPICS)} weekly demo surveys, {n_responses} demo answers, "
+          f"{n_completions} completion records and {min(len(recent), 4)} help requests.")
+
+
+if __name__ == "__main__":
+    main()
