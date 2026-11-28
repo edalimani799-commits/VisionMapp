@@ -20,7 +20,8 @@ from utils.storage import (
 def login_tools(people, path, columns, who, key):
     """Creates missing logins or resets all logins. The list is shown once and downloaded,
     never saved as a file in the project folder."""
-    st.markdown(f"**{who.capitalize()} logins**")
+    one = who[:-1]  # "teachers" -> "teacher"
+    st.markdown(f"**{one.capitalize()} logins**")
     missing = len(people[people["username"] == ""])
     c1, c2 = st.columns(2)
     with c1:
@@ -32,9 +33,9 @@ def login_tools(people, path, columns, who, key):
                 st.session_state[f"logins_{key}"] = create_logins(people, path, columns)
                 st.rerun()
     with c2:
-        sure = st.checkbox(f"I understand: all old {who} passwords will stop working",
+        sure = st.checkbox(f"I understand: all old {one} passwords will stop working",
                            key=f"sure_{key}")
-        if st.button(f"🔄 Reset all {who} logins", key=f"reset_all_{key}", disabled=not sure):
+        if st.button(f"🔄 Reset all {one} logins", key=f"reset_all_{key}", disabled=not sure):
             st.session_state[f"logins_{key}"] = create_logins(people, path, columns, reset=True)
             st.rerun()
 

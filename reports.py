@@ -10,7 +10,7 @@ RED = "#E45B65"
 AMBER = "#F4A340"
 
 
-DEMO_MODE = True  # set to False when real student data is used 
+DEMO_MODE = True  # set to False when real student data is used
 
 
 def smart_summary(data):
