@@ -1,0 +1,282 @@
+import hashlib
+import secrets
+
+import streamlit as st
+import pandas as pd
+from datetime import datetime
+
+from utils.auth import check_password
+from utils.config import (
+    COMPLETION_COLS, COMPLETIONS_FILE, DEFAULT_QUESTIONS, HELP_COLS, HELP_FILE,
+    MAX_ANSWER_CHARS, QUESTION_BANK, RESPONSE_COLS, RESPONSES_FILE,
+    STUDENTS_FILE, STUDENT_COLS, SURVEY_COLS, SURVEYS_FILE,
+    TEACHERS_FILE, TEACHER_COLS,
+)
+from utils.storage import load_data, save_data
+
+
+# ---------- Answer codes ----------
+def make_code():
+    """A random private code like 4F9-A1C. Only the student sees it."""
+    raw = secrets.token_hex(3).upper()
+    return f"{raw[:3]}-{raw[3:]}"
+
+
+def code_hash(code):
+    """Codes are stored hashed, so nobody can read them from the file."""
+    clean = str(code).replace("-", "").replace(" ", "").strip().upper()
+    return hashlib.sha256(clean.encode()).hexdigest()
+
+
+def is_open(survey, now_s):
+    """A survey is open until its deadline (surveys without a deadline stay open)."""
+    return survey["deadline"] == "" or now_s <= survey["deadline"]
+
+
+def nice(deadline):
+    try:
+        return datetime.strptime(deadline, "%Y-%m-%d %H:%M").strftime("%d %b, %H:%M")
+    except ValueError:
+        return "no deadline"
+
+
+# ---------- Login ----------
+def student_login():
+    """Shows the login form. Returns the logged-in student row, or None."""
+    students = load_data(STUDENTS_FILE, STUDENT_COLS)
+
+    if st.session_state.get("student_user"):
+        me = students[students["username"] == st.session_state["student_user"]]
+        if not me.empty:
+            return me.iloc[0]
+        st.session_state.pop("student_user", None)
+
+    st.subheader("Student Login")
+    st.caption("Use the username and password given to you by your school.")
+    with st.form("student_login"):
+        username = st.text_input("Username")
+        password = st.text_input("Password", type="password")
+        ok = st.form_submit_button("Log in")
+
+    if ok:
+        me = students[students["username"] == username.strip().lower()]
+        if me.empty or not check_password(password, me.iloc[0]["password"]):
+            st.error("Wrong username or password.")
+        else:
+            st.session_state["student_user"] = me.iloc[0]["username"]
+            st.rerun()
+    return None
+
+
+# ---------- The survey form (used for new answers and for changing answers) ----------
+def survey_form(survey, form_key, old=None):
+    """Shows the questions. Returns (answers, wants_help) after a valid submit, otherwise None."""
+    q_keys = [k for k in str(survey["questions"]).split(",") if k in QUESTION_BANK]
+    if not q_keys:
+        q_keys = DEFAULT_QUESTIONS
+
+    answers = {}
+    with st.form(form_key):
+        for n, key in enumerate(q_keys, start=1):
+            q = QUESTION_BANK[key]
+            label = f"{n}. {q['text']}"
+            before = str(old.get(key, "")) if old is not None else ""
+            if q["type"] in ("choice", "yesno"):
+                options = q["options"] if q["type"] == "choice" else ["Yes", "No"]
+                start = options.index(before) if before in options else None
+                answers[key] = st.radio(label, options, index=start, key=f"{form_key}_{key}")
+            elif q["type"] == "scale":
+                start = int(before) if before.isdigit() else 3
+                answers[key] = str(st.slider(label, 1, 5, start, key=f"{form_key}_{key}"))
+            else:
+                answers[key] = st.text_area(label, value=before, max_chars=MAX_ANSWER_CHARS,
+                                            key=f"{form_key}_{key}")
+                st.caption(f"Maximum {MAX_ANSWER_CHARS} characters.")
+        wants_help = False
+        if old is None:
+            wants_help = st.checkbox("🆘 I would like extra help. The school may contact me.")
+        sent = st.form_submit_button("Submit" if old is None else "Save changes")
+
+    if not sent:
+        return None
+    missing = [k for k in q_keys if QUESTION_BANK[k]["type"] in ("choice", "yesno") and answers[k] is None]
+    if missing:
+        st.warning("Please answer all multiple-choice questions.")
+        return None
+    return answers, wants_help
+
+
+# ---------- Student page ----------
+def student_page():
+    st.header("Student Section")
+    teachers = load_data(TEACHERS_FILE, TEACHER_COLS)
+    students = load_data(STUDENTS_FILE, STUDENT_COLS)
+
+    if teachers.empty or students.empty:
+        st.info("The host has not added teachers and students yet.")
+        return
+
+    me = student_login()
+    if me is None:
+        return
+
+    top1, top2 = st.columns([4, 1])
+    top1.success(f"Welcome, **{me['first_name']} {me['last_name']}** · Class **{me['class']}**")
+    if top2.button("Log out"):
+        st.session_state.pop("student_user", None)
+        st.session_state.pop("last_code", None)
+        st.rerun()
+
+    my_class = me["class"]
+    student_id = f"{me['first_name']} {me['last_name']} ({my_class})"
+    now_s = datetime.now().strftime("%Y-%m-%d %H:%M")
+
+    st.info("🔒 Your answers are anonymous. Your teacher and the school only see grouped results. "
+            "Your name is only shared if you ask for help.")
+
+    # ---- Show the answer code right after submitting ----
+    if st.session_state.get("last_code"):
+        st.balloons()
+        st.success("Thank you! Your answers were sent anonymously.")
+        st.markdown("🔑 **Your private answer code:**")
+        st.code(st.session_state["last_code"])
+        st.warning("Save this code (for example, take a photo). With it you can view or change your "
+                   "answers until the survey closes. It cannot be shown again, because the school "
+                   "does not know which answers are yours.")
+        if st.button("I saved my code"):
+            st.session_state.pop("last_code", None)
+            st.rerun()
+
+    # ---- My Surveys ----
+    surveys = load_data(SURVEYS_FILE, SURVEY_COLS)
+    done = load_data(COMPLETIONS_FILE, COMPLETION_COLS)
+    done_ids = set(done[done["student"] == student_id]["survey_id"].tolist())
+    published = surveys[surveys["status"] == "published"]
+    mine = published[published["classes"].apply(lambda c: my_class in str(c).split(","))]
+
+    st.subheader("📋 My Surveys")
+    if mine.empty:
+        st.info("No surveys have been sent to your class yet.")
+    else:
+        total = len(mine)
+        completed = len([s for s in mine["survey_id"] if s in done_ids])
+        o1, o2, o3, o4 = st.columns(4)
+        o1.metric("Total surveys", total)
+        o2.metric("Completed", completed)
+        o3.metric("Pending", total - completed)
+        o4.metric("Completion", f"{round(completed / total * 100)}%")
+
+        def show_list(rows, tab):
+            if rows.empty:
+                st.info("Nothing here.")
+                return
+            for _, s in rows.iloc[::-1].iterrows():
+                if s["survey_id"] in done_ids:
+                    status = "✅ Successfully Done"
+                elif is_open(s, now_s):
+                    status = f"⏳ Not done yet · closes {nice(s['deadline'])}"
+                else:
+                    status = "🔒 Closed"
+                st.markdown(f"**{s['title']}** · {s['subject']} · Teacher: {s['teacher']}  \n"
+                            f"Topic: {s['topic']} · Sent: {s['created']}  \n{status}")
+                if s["survey_id"] not in done_ids and is_open(s, now_s):
+                    if st.button("📝 Open survey", key=f"open_{tab}_{s['survey_id']}"):
+                        st.query_params["survey"] = s["survey_id"]
+                        st.rerun()
+                st.divider()
+
+        t_all, t_done, t_pending = st.tabs(["All surveys", "✅ Completed", "⏳ Pending"])
+        with t_all:
+            show_list(mine, "all")
+        with t_done:
+            show_list(mine[mine["survey_id"].isin(done_ids)], "done")
+        with t_pending:
+            show_list(mine[~mine["survey_id"].isin(done_ids)], "pending")
+
+    # ---- Answer the chosen survey ----
+    survey_id = st.query_params.get("survey", "")
+    if survey_id:
+        st.subheader("📝 Survey")
+        row = mine[mine["survey_id"] == survey_id]
+        if row.empty:
+            st.error("This survey is not available for your class.")
+        elif survey_id in done_ids:
+            st.success("✅ You already answered this survey. Use your answer code below to view or change it.")
+        elif not is_open(row.iloc[0], now_s):
+            st.warning("🔒 This survey is closed.")
+        else:
+            s = row.iloc[0]
+            st.info(f"**{s['title']}** · {s['subject']} · Teacher: {s['teacher']} · "
+                    f"Topic: {s['topic']} · Closes {nice(s['deadline'])}")
+            result = survey_form(s, "new_answers")
+            if result:
+                answers, wants_help = result
+                code = make_code()
+                today = datetime.now().strftime("%Y-%m-%d")
+
+                # 1) anonymous answer: no name, only the date, plus the hashed private code
+                new_row = {"timestamp": today, "class": my_class, "student": "",
+                           "subject": s["subject"], "teacher": s["teacher"],
+                           "survey_id": s["survey_id"], "code": code_hash(code)}
+                for key in QUESTION_BANK:
+                    new_row[key] = str(answers.get(key, "") or "").strip()
+                responses = load_data(RESPONSES_FILE, RESPONSE_COLS)
+                responses = pd.concat([responses, pd.DataFrame([new_row])], ignore_index=True)
+                save_data(responses.sample(frac=1), RESPONSES_FILE)
+
+                # 2) completion record: who answered, but no answers
+                done = load_data(COMPLETIONS_FILE, COMPLETION_COLS)
+                new_done = pd.DataFrame([{
+                    "timestamp": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+                    "student": student_id, "class": my_class,
+                    "subject": s["subject"], "survey_id": s["survey_id"],
+                }])
+                save_data(pd.concat([done, new_done], ignore_index=True), COMPLETIONS_FILE)
+
+                # 3) help request: only name, class, subject and date. No answers.
+                if wants_help:
+                    helps = load_data(HELP_FILE, HELP_COLS)
+                    new_help = pd.DataFrame([{"date": today, "student": student_id,
+                                              "class": my_class, "subject": s["subject"],
+                                              "status": "open"}])
+                    save_data(pd.concat([helps, new_help], ignore_index=True), HELP_FILE)
+
+                st.session_state["last_code"] = code
+                st.query_params.clear()
+                st.rerun()
+    elif not mine.empty:
+        st.caption("👆 Choose a survey above and press **Open survey** to answer it.")
+
+    # ---- My answers: view or change answers with the private code ----
+    st.divider()
+    st.subheader("🔑 My answers")
+    st.caption("Enter the answer code you received after submitting a survey. "
+               "You can view your answers and change them until the survey closes.")
+    typed = st.text_input("Answer code", placeholder="e.g. 4F9-A1C", key="answer_code")
+    if typed:
+        responses = load_data(RESPONSES_FILE, RESPONSE_COLS)
+        found = responses[responses["code"] == code_hash(typed)]
+        if found.empty:
+            st.error("No answers found for this code. Please check it and try again.")
+            return
+        idx, old = found.index[0], found.iloc[0]
+        srow = surveys[surveys["survey_id"] == old["survey_id"]]
+        if srow.empty:
+            st.error("The survey for this code no longer exists.")
+            return
+        s = srow.iloc[0]
+        st.info(f"**{s['title']}** · {s['subject']} · answered on {old['timestamp']}")
+        if is_open(s, now_s):
+            st.caption(f"You can change your answers until {nice(s['deadline'])}.")
+            result = survey_form(s, "edit_answers", old)
+            if result:
+                answers, _ = result
+                for key in QUESTION_BANK:
+                    responses.at[idx, key] = str(answers.get(key, "") or "").strip()
+                save_data(responses, RESPONSES_FILE)
+                st.success("✅ Your answers were updated. They are still anonymous.")
+        else:
+            st.warning("🔒 This survey is closed, so your answers can no longer be changed.")
+            q_keys = [k for k in str(s["questions"]).split(",") if k in QUESTION_BANK] or DEFAULT_QUESTIONS
+            for key in q_keys:
+                st.markdown(f"**{QUESTION_BANK[key]['text']}**  \n{old.get(key, '') or '–'}")

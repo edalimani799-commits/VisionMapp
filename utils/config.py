@@ -1,0 +1,65 @@
+import os
+import streamlit as st
+
+DATA_DIR = "data"
+os.makedirs(DATA_DIR, exist_ok=True)
+
+TEACHERS_FILE = f"{DATA_DIR}/teachers.csv"
+STUDENTS_FILE = f"{DATA_DIR}/students.csv"
+RESPONSES_FILE = f"{DATA_DIR}/responses.csv"
+SURVEYS_FILE = f"{DATA_DIR}/surveys.csv"
+SURVEY_COLS = ["survey_id", "title", "subject", "teacher", "topic", "created", "classes", "questions", "status", "deadline"]
+COMPLETIONS_FILE = f"{DATA_DIR}/completions.csv"
+COMPLETION_COLS = ["timestamp", "student", "class", "subject", "survey_id"]
+HELP_FILE = f"{DATA_DIR}/help_requests.csv"
+HELP_COLS = ["date", "student", "class", "subject", "status"]
+
+
+TEACHER_COLS = ["first_name", "last_name", "subject", "email", "username", "password", "active"]
+STUDENT_COLS = ["first_name", "last_name", "class", "username", "password"]
+RESPONSE_COLS = ["timestamp", "class", "student", "subject", "teacher",
+                 "understood", "difficult_part", "clarity", "needs_example",
+                 "organised", "enjoyed", "repeat", "survey_id", "code"]
+CLASSES = ["1A", "1B", "2A", "2B"]
+SUBJECTS = ["Turkish", "Math", "English"]
+
+# Ready-made questions the host can pick from
+QUESTION_BANK = {
+    "understood": {
+        "text": "Did you understand today's lesson?",
+        "type": "choice",
+        "options": ["Yes, completely", "Partly", "No"],
+    },
+    "difficult_part": {
+        "text": "Which part of the lesson did you find difficult?",
+        "type": "text",
+    },
+    "clarity": {
+        "text": "Was the teacher's explanation clear? (1 = not clear, 5 = very clear)",
+        "type": "scale",
+    },
+    "needs_example": {
+        "text": "Do you need another example on this topic?",
+        "type": "yesno",
+    },
+    "organised": {
+        "text": "Was the lesson organised and easy to follow?",
+        "type": "yesno",
+    },
+    "enjoyed": {
+        "text": "Which part of the lesson did you enjoy most?",
+        "type": "text",
+    },
+    "repeat": {
+        "text": "What would you like the teacher to explain again?",
+        "type": "text",
+    },
+}
+
+DEFAULT_QUESTIONS = ["understood", "difficult_part", "clarity", "needs_example"]
+MAX_ANSWER_CHARS = 500
+HOST_PASSWORD = st.secrets["HOST_PASSWORD"]
+
+
+
+

@@ -1,0 +1,642 @@
+import streamlit as st
+import pandas as pd
+from datetime import datetime, timedelta
+import html
+import plotly.graph_objects as go
+
+from reports import show_reports
+from utils.auth import hash_password, new_password
+from utils.config import (
+    CLASSES, COMPLETION_COLS, COMPLETIONS_FILE, DEFAULT_QUESTIONS,
+    HOST_PASSWORD, QUESTION_BANK, RESPONSE_COLS, RESPONSES_FILE,
+    STUDENTS_FILE, STUDENT_COLS, SUBJECTS, SURVEY_COLS, SURVEYS_FILE,
+    TEACHERS_FILE, TEACHER_COLS, HELP_COLS, HELP_FILE,
+    )
+from utils.storage import (
+    create_logins, load_data, load_demo_data, save_data,
+)
+
+
+def login_tools(people, path, columns, who, key):
+    """Creates missing logins or resets all logins. The list is shown once and downloaded,
+    never saved as a file in the project folder."""
+    st.markdown(f"**{who.capitalize()} logins**")
+    missing = len(people[people["username"] == ""])
+    c1, c2 = st.columns(2)
+    with c1:
+        if missing == 0:
+            st.success(f"All {who} have a login.")
+        else:
+            st.info(f"{missing} {who} do not have a login yet.")
+            if st.button("Create missing logins", key=f"create_{key}"):
+                st.session_state[f"logins_{key}"] = create_logins(people, path, columns)
+                st.rerun()
+    with c2:
+        sure = st.checkbox(f"I understand: all old {who} passwords will stop working",
+                           key=f"sure_{key}")
+        if st.button(f"🔄 Reset all {who} logins", key=f"reset_all_{key}", disabled=not sure):
+            st.session_state[f"logins_{key}"] = create_logins(people, path, columns, reset=True)
+            st.rerun()
+
+    new = st.session_state.get(f"logins_{key}")
+    if new is not None and len(new):
+        st.warning(f"🔑 {len(new)} new logins. Download the list now. "
+                   "Passwords are not stored anywhere and cannot be shown again.")
+        st.download_button("⬇️ Download login list (CSV)",
+                           new.to_csv(index=False).encode("utf-8-sig"),
+                           file_name=f"visionmapp_{key}_logins.csv", mime="text/csv",
+                           key=f"dl_{key}")
+        st.dataframe(new, hide_index=True)
+        if st.button("✅ I saved the list", key=f"saved_{key}"):
+            st.session_state.pop(f"logins_{key}", None)
+            st.rerun()
+
+
+def host_page():
+    st.header("Host Panel")
+
+    if not st.session_state.get("host_ok"):
+        pwd = st.text_input("Host password", type="password")
+        if st.button("Log in"):
+            if pwd == HOST_PASSWORD:
+                st.session_state["host_ok"] = True
+                st.rerun()
+            else:
+                st.error("Wrong password.")
+        return
+
+    tab1, tab2, tab3, tab_surveys, tab4 = st.tabs(
+        ["📊 Dashboard", "👩‍🏫 Teachers", "🎓 Students", "📝 Surveys", "📈 Reports"])
+
+    # --- Dashboard ---
+    with tab1:
+        students = load_data(STUDENTS_FILE, STUDENT_COLS)
+        teachers = load_data(TEACHERS_FILE, TEACHER_COLS)
+        responses = load_data(RESPONSES_FILE, RESPONSE_COLS)
+        done = load_data(COMPLETIONS_FILE, COMPLETION_COLS)
+        surveys = load_data(SURVEYS_FILE, SURVEY_COLS)
+        helps = load_data(HELP_FILE, HELP_COLS)
+
+        # ---- Dashboard look: rounded cards, coloured tags, one dark card ----
+        st.markdown("""
+        <style>
+        .vm-section { font-size:1.15rem; font-weight:600; color:#172033; margin:18px 0 10px 0; }
+        .vm-badge { display:inline-block; background:#172033; color:#FFFFFF; border-radius:999px;
+                    font-size:0.75rem; font-weight:600; padding:2px 9px; margin-left:6px; vertical-align:middle; }
+        .vm-card { background:#FFFFFF; border-radius:18px; padding:16px 18px; margin-bottom:12px;
+                   box-shadow:0 2px 10px rgba(23,32,51,0.06); }
+        .vm-card-top { display:flex; justify-content:space-between; align-items:center; margin-bottom:10px; }
+        .vm-tag { border-radius:8px; padding:3px 10px; font-size:0.78rem; font-weight:600; }
+        .vm-date { color:#778197; font-size:0.78rem; }
+        .vm-card-title { font-size:1.02rem; font-weight:600; color:#172033; margin-bottom:4px; }
+        .vm-card-text { font-size:0.86rem; color:#5A6478; line-height:1.4; }
+        .vm-bar { background:#EEE9FB; border-radius:99px; height:8px; margin-top:12px; }
+        .vm-bar-fill { background:#7950D8; border-radius:99px; height:8px; }
+        .vm-foot { display:flex; justify-content:space-between; color:#778197; font-size:0.78rem; margin-top:6px; }
+        .st-key-vm_dark { background:#172033; border-radius:22px; padding:18px 18px 8px 18px; }
+        .st-key-vm_dark p, .st-key-vm_dark h3 { color:#FFFFFF !important; }
+        .st-key-vm_dark .js-plotly-plot, .st-key-vm_light .js-plotly-plot { border:none !important; box-shadow:none !important;
+                                                                            padding:0 !important; background:transparent !important; }
+        .st-key-vm_light { background:#FFFFFF; border-radius:22px; padding:18px 18px 8px 18px;
+                           box-shadow:0 2px 10px rgba(23,32,51,0.06); }
+        </style>
+        """, unsafe_allow_html=True)
+
+        TAGS = {
+            "Turkish": ("#D3F3E8", "#127A5B"), "Math": ("#E9E1FB", "#5B3BB0"),
+            "English": ("#FDECD3", "#A8661A"), "Help": ("#FBE0E2", "#B23A44"),
+            "Alert": ("#FBE0E2", "#B23A44"), "Survey": ("#E9E1FB", "#5B3BB0"),
+            "Draft": ("#ECEEF3", "#5A6478"),"Participation": ("#FDECD3", "#A8661A"),
+        }
+
+        def tag(name):
+            bg, fg = TAGS.get(name, ("#ECEEF3", "#5A6478"))
+            return f'<span class="vm-tag" style="background:{bg};color:{fg}">{html.escape(name)}</span>'
+
+        def nice_date(d):
+            try:
+                return datetime.strptime(str(d)[:10], "%Y-%m-%d").strftime("%d %b")
+            except ValueError:
+                return html.escape(str(d))
+        def card(tag_name, date, title, text, extra=""):
+            return (f'<div class="vm-card"><div class="vm-card-top">{tag(tag_name)}'
+                    f'<span class="vm-date">📅 {nice_date(date)}</span></div>'
+                    f'<div class="vm-card-title">{html.escape(title)}</div>'
+                    f'<div class="vm-card-text">{text}</div>{extra}</div>')
+
+        def section(title, count):
+            st.markdown(f'<div class="vm-section">{title}<span class="vm-badge">{count}</span></div>',
+                        unsafe_allow_html=True)
+
+        # ---- 1. Time period and "last updated" ----
+        p1, p2 = st.columns([3, 2])
+        period = p1.radio("Period", ["Today", "This week", "This month"],
+                          index=2, horizontal=True, key="dash_period")
+        now = datetime.now()
+        p2.caption(f"🕒 Last updated: {now.strftime('%d %b %Y, %H:%M')}")
+
+        day_start = now.replace(hour=0, minute=0, second=0, microsecond=0)
+        if period == "Today":
+            start = day_start
+            prev_start = start - timedelta(days=1)
+        elif period == "This week":
+            start = day_start - timedelta(days=now.weekday())
+            prev_start = start - timedelta(days=7)
+        else:
+            start = day_start.replace(day=1)
+            prev_start = (start - timedelta(days=1)).replace(day=1)
+        start_s = start.strftime("%Y-%m-%d")
+        prev_s = prev_start.strftime("%Y-%m-%d")
+
+        def this_period(df, col):
+            return df[df[col].str[:10] >= start_s]
+
+        def last_period(df, col):
+            d = df[col].str[:10]
+            return df[(d >= prev_s) & (d < start_s)]
+
+        # ---- 2. Key numbers with arrows (compared with the previous period) ----
+        total = len(students)
+        joined_now = this_period(done, "timestamp")["student"].nunique()
+        joined_before = last_period(done, "timestamp")["student"].nunique()
+        part_now = round(joined_now / total * 100) if total else 0
+        part_before = round(joined_before / total * 100) if total else 0
+        published = surveys[surveys["status"] == "published"]
+        drafts = surveys[surveys["status"] != "published"]
+        open_helps = helps[helps["status"] == "open"]
+        new_helps = len(this_period(helps, "date"))
+
+        k1, k2, k3, k4, k5 = st.columns(5)
+        k1.metric("👩‍🎓 Students", total)
+        k2.metric("👩‍🏫 Teachers", len(teachers[teachers["active"] != "no"]))
+        k3.metric("📝 Active surveys", len(published))
+        prev_name = {"Today": "yesterday", "This week": "last week", "This month": "last month"}[period]
+        diff = part_now - part_before
+        k4.metric("✅ Participation", f"{part_now}%",
+                  delta=f"{diff:+} pts vs {prev_name}" if diff != 0 else None)
+        k5.metric("🆘 Open help requests", len(open_helps),
+                  delta=f"{new_helps} new" if new_helps > 0 else None, delta_color="inverse")
+        st.caption("🔒 Individual answers are never shown here. Only grouped results are displayed to protect student privacy.")
+
+        # ---- Class alerts (calculated first, so the to-do list can use them) ----
+        alerts = []
+        all_resp = responses[responses["understood"] != ""].copy()
+        school_avg = 0
+        if len(all_resp) >= 5:
+            all_resp["yes"] = (all_resp["understood"] == "Yes, completely") * 100
+            all_resp["week"] = pd.to_datetime(all_resp["timestamp"].str[:10]).dt.to_period("W")
+            school_avg = round(all_resp["yes"].mean())
+            for (cls, subj), grp in all_resp.groupby(["class", "subject"]):
+                if len(grp) < 5:
+                    continue  # too few answers: hidden to protect privacy
+                rate_now = round(grp["yes"].mean())
+                weeks = grp.groupby("week")["yes"].agg(["mean", "count"])
+                weeks = weeks[weeks["count"] >= 5]
+                hard = grp[grp["difficult_part"] != ""]["difficult_part"].value_counts()
+                topic = f" Most difficult topic: **{hard.index[0]}**." if not hard.empty else ""
+                change = round(weeks["mean"].iloc[-1] - weeks["mean"].iloc[-2]) if len(weeks) >= 2 else 0
+                if rate_now < school_avg - 15:
+                    alerts.append(("red", cls, subj,
+                                   f"🔴 **{cls} · {subj}**: {rate_now}% understood completely "
+                                   f"(school average: {school_avg}%). Students may need more support.{topic}"))
+                elif change <= -15:
+                    alerts.append(("yellow", cls, subj,
+                                   f"🟡 **{cls} · {subj}**: understanding dropped by {abs(change)} points "
+                                   f"compared to the previous week.{topic}"))
+                elif change >= 15:
+                    alerts.append(("green", cls, subj,
+                                   f"🟢 **{cls} · {subj}**: understanding improved by {change} points "
+                                   "compared to the previous week. 🎉"))
+
+        # ---- Survey progress: how many students answered each published survey ----
+        progress = []
+        for _, s in published.iterrows():
+            s_classes = [c for c in str(s["classes"]).split(",") if c]
+            expected = len(students[students["class"].isin(s_classes)])
+            answered = done[done["survey_id"] == s["survey_id"]]["student"].nunique()
+            pct = round(answered / expected * 100) if expected else 0
+            progress.append((s, s_classes, expected, answered, min(pct, 100)))
+
+        # ---- Participation: on a survey day, what share of the class answered? ----
+        period_done = this_period(done, "timestamp").copy()
+        period_done["day"] = period_done["timestamp"].str[:10]
+        part = {}
+        for cls in CLASSES:
+            size = len(students[students["class"] == cls])
+            for subj in SUBJECTS:
+                grp = period_done[(period_done["class"] == cls) & (period_done["subject"] == subj)]
+                survey_days = grp["day"].nunique()
+                if size and survey_days:
+                    part[(cls, subj)] = (min(round(len(grp) / (size * survey_days) * 100), 100), len(grp))
+        class_avg = {}
+        for cls in CLASSES:
+            vals = [part[(cls, subj)][0] for subj in SUBJECTS if (cls, subj) in part]
+            if vals:
+                class_avg[cls] = round(sum(vals) / len(vals))
+        lowest = min(class_avg, key=class_avg.get) if class_avg else None
+        left, right = st.columns([3, 2], gap="large")
+
+        # ================= LEFT: board with cards =================
+        with left:
+            # ---- Needs your attention ----
+            todo = []
+            if len(open_helps) > 0:
+                todo.append(("Help", now.strftime("%d %b"), f"{len(open_helps)} help request(s)",
+                             "Students asked for extra help. See Help Requests below."))
+            for a in alerts:
+                if a[0] == "red":
+                    todo.append(("Alert", now.strftime("%d %b"), f"{a[1]} · {a[2]} needs attention",
+                                 "Understanding is well below the school average. "
+                                 "Consider sharing the report with the teacher."))
+            if lowest is not None and class_avg[lowest] < 40:
+                todo.append(("Participation", now.strftime("%d %b"), f"Low participation in {lowest}",
+                             f"Only {class_avg[lowest]}% of {lowest} answers on a survey day. "
+                             "A short reminder in the class group may help."))
+            missing = sorted(progress, key=lambda p: p[2] - p[3], reverse=True)
+            for s, s_classes, expected, answered, pct in missing[:2]:
+                if expected - answered > 0:
+                    todo.append(("Survey", s["created"][:10], s["title"],
+                                 f"{expected - answered} students have not answered yet."))
+            if len(drafts) > 0:
+                todo.append(("Draft", now.strftime("%d %b"), f"{len(drafts)} draft survey(s)",
+                             "Not published yet. Open the Surveys tab to check and publish them."))
+
+            section("Needs your attention", len(todo))
+            if not todo:
+                st.success("Nothing urgent right now. 🎉")
+            cols = st.columns(2)
+            for n, (t, d, title, text) in enumerate(todo):
+                cols[n % 2].markdown(card(t, d, title, html.escape(text)), unsafe_allow_html=True)
+
+            # ---- Active surveys ----
+            section("Active surveys", len(progress))
+            if not progress:
+                st.info("No published surveys yet.")
+            cols = st.columns(2)
+            for n, (s, s_classes, expected, answered, pct) in enumerate(progress):
+                extra = (f'<div class="vm-bar"><div class="vm-bar-fill" style="width:{pct}%"></div></div>'
+                         f'<div class="vm-foot"><span>👥 {answered}/{expected} answered</span>'
+                         f'<span>{pct}%</span></div>')
+                text = f"Topic: {html.escape(s['topic'])} · Classes: {html.escape(', '.join(s_classes))}"
+                cols[n % 2].markdown(card(s["subject"], s["created"][:10], s["title"], text, extra),
+                                     unsafe_allow_html=True)
+
+            # ---- Help requests: only students who asked for help are listed ----
+            section("Help requests", len(open_helps))
+            if open_helps.empty:
+                st.success("No open help requests.")
+            else:
+                st.caption("These students asked for extra help. Their survey answers are not shown.")
+                cols = st.columns(2)
+                for n, (i, h) in enumerate(open_helps.iterrows()):
+                    with cols[n % 2]:
+                        st.markdown(card(h["subject"], h["date"], h["student"],
+                                         "Asked for extra help. The school may contact this student."),
+                                    unsafe_allow_html=True)
+                        if st.button("✅ Mark as handled", key=f"help_{i}"):
+                            helps.at[i, "status"] = "handled"
+                            save_data(helps, HELP_FILE)
+                            st.rerun()
+
+        # ================= RIGHT: charts =================
+        with right:
+            # ---- Dark card: did students understand? (selected period) ----
+            with st.container(key="vm_dark"):
+                period_resp = this_period(all_resp, "timestamp") if len(all_resp) else all_resp
+                st.markdown(f"### Understanding · {period}")
+                if len(period_resp) < 5:
+                    st.markdown("🔒 Not enough responses in this period (at least 5 needed).")
+                else:
+                    labels = ["Yes, completely", "Partly", "No"]
+                    values = [int((period_resp["understood"] == x).sum()) for x in labels]
+                    fig = go.Figure(go.Pie(labels=labels, values=values, hole=0.62, sort=False,
+                                           marker=dict(colors=["#5ED3A6", "#F7C46C", "#F08A93"],
+                                                       line=dict(color="#172033", width=6)),
+                                           textinfo="none"))
+                    fig.update_layout(
+                        paper_bgcolor="#172033", plot_bgcolor="#172033", height=300,
+                        margin=dict(t=10, b=10, l=10, r=10),
+                        legend=dict(orientation="h", y=-0.05, x=0.5, xanchor="center",
+                                    font=dict(color="#FFFFFF")),
+                        annotations=[dict(text=f"<b>{sum(values)}</b><br>responses", showarrow=False,
+                                          font=dict(color="#FFFFFF", size=22))],
+                    )
+                    st.plotly_chart(fig, use_container_width=True, config={"displayModeBar": False})
+
+            # ---- Light card: answers per day in the latest week with data ----
+            with st.container(key="vm_light"):
+                if responses.empty:
+                    st.markdown("### Responses per day")
+                    st.info("No responses yet.")
+                else:
+                    days = pd.to_datetime(responses["timestamp"].str[:10])
+                    week_start = days.max() - timedelta(days=days.max().weekday())
+                    in_week = days[(days >= week_start) & (days < week_start + timedelta(days=7))]
+                    names = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
+                    counts = [int((in_week.dt.weekday == d).sum()) for d in range(7)]
+                    top_day = counts.index(max(counts))
+                    st.markdown(f"### {len(in_week)} responses")
+                    st.caption(f"Week of {week_start.strftime('%d %b %Y')} (latest week with answers)")
+                    fig = go.Figure(go.Bar(
+                        x=names, y=counts, marker_cornerradius=12,
+                        text=counts, textposition="outside", textfont=dict(color="#172033", size=13),
+                        marker_color=["#7950D8" if d == top_day else "#C9BBF2" for d in range(7)],
+                        hovertemplate="%{x}: %{y} responses<extra></extra>"))
+                    fig.update_layout(height=260, margin=dict(t=10, b=10, l=10, r=10),
+                                      paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)",
+                                      yaxis=dict(visible=False, range=[0, max(counts) * 1.2 + 1]),
+                                      xaxis=dict(showgrid=False))
+                    st.plotly_chart(fig, use_container_width=True, config={"displayModeBar": False})
+
+            # ---- Class alerts (grouped by class and subject, never by student) ----
+            section("Class alerts", len(alerts))
+            if len(all_resp) < 5:
+                st.info("Not enough responses yet for class alerts.")
+            elif not alerts:
+                st.success("No alerts. All classes are close to the school average.")
+            for level, cls, subj, text in alerts:
+                if level == "red":
+                    st.error(text)
+                elif level == "yellow":
+                    st.warning(text)
+                else:
+                    st.success(text)
+            st.caption(f"Compared with the school average ({school_avg}%) and the previous week. "
+                       "Classes with fewer than 5 responses are not shown. Understanding is self-reported.")
+
+        # ---- Participation table: one row per class, can be filtered by subject ----
+        t1, t2 = st.columns([3, 1])
+        with t1:
+            section("Participation by class", period)
+        subj_pick = t2.selectbox("Subject", ["All subjects"] + SUBJECTS, key="part_subject",
+                                 label_visibility="collapsed")
+
+        if not part:
+            st.info("No survey answers in this period yet.")
+        else:
+            subs = SUBJECTS if subj_pick == "All subjects" else [subj_pick]
+            table = []
+            for cls in CLASSES:
+                size = len(students[students["class"] == cls])
+                vals = [part[(cls, s)][0] for s in subs if (cls, s) in part]
+                answers = sum(part[(cls, s)][1] for s in subs if (cls, s) in part)
+                pct = round(sum(vals) / len(vals)) if vals else None
+                table.append((cls, size, answers, pct))
+            table.sort(key=lambda r: -1 if r[3] is None else r[3], reverse=True)
+
+            rows_html = ""
+            for cls, size, answers, pct in table:
+                if pct is None:
+                    bar, chip = '<span style="color:#778197">No surveys yet</span>', ""
+                else:
+                    if pct >= 60:
+                        dot, label = "#20B486", "Very active"
+                    elif pct >= 40:
+                        dot, label = "#F4A340", "Average"
+                    else:
+                        dot, label = "#E45B65", "Needs reminder"
+                    bar = (f'<div class="vm-tcell"><div class="vm-tbar"><div class="vm-tfill" style="width:{pct}%">'
+                           f'</div></div><span>{pct}%</span></div>')
+                    chip = f'<span class="vm-chip"><span class="vm-dot" style="background:{dot}"></span>{label}</span>'
+                rows_html += (f'<tr><td><b>{cls}</b></td><td>{size}</td><td>{answers}</td>'
+                              f'<td>{bar}</td><td>{chip}</td></tr>')
+
+            st.markdown(
+                "<style>"
+                ".vm-tcard { background:#FFFFFF; border:1px solid #E6E8EF; border-radius:16px; overflow:hidden;"
+                " box-shadow:0 2px 10px rgba(23,32,51,0.06); margin-bottom:10px; }"
+                ".vm-tbl { width:100%; border-collapse:collapse !important; margin:0 !important; }"
+                ".vm-tbl th { text-align:left; font-size:0.78rem; color:#778197; font-weight:600; padding:12px 18px;"
+                " background:#FAFAFC !important; border:none !important; border-bottom:1px solid #EEF0F4 !important; }"
+                ".vm-tbl td { padding:14px 18px; border:none !important; border-bottom:1px solid #EEF0F4 !important;"
+                " font-size:0.9rem; color:#172033; }"
+                ".vm-tcell { display:flex; align-items:center; gap:12px; }"
+                ".vm-tbar { flex:1; background:#EEE9FB; border-radius:99px; height:8px; min-width:120px; }"
+                ".vm-tfill { background:#7950D8; border-radius:99px; height:8px; }"
+                ".vm-chip { border:1px solid #E6E8EF; border-radius:8px; padding:3px 9px; font-size:0.75rem;"
+                " font-weight:600; white-space:nowrap; }"
+                ".vm-dot { display:inline-block; width:7px; height:7px; border-radius:50%; margin-right:6px; }"
+                ".vm-tfoot { display:flex; justify-content:space-between; padding:12px 18px; color:#778197; font-size:0.8rem; }"
+                "</style>"
+                '<div class="vm-tcard"><table class="vm-tbl">'
+                "<tr><th>Class</th><th>Students</th><th>Answers</th><th>Participation ↓</th><th>Status</th></tr>"
+                f"{rows_html}</table>"
+                f'<div class="vm-tfoot"><span>Showing {len(table)} classes · {html.escape(subj_pick)}</span>'
+                f"<span>{html.escape(period)}</span></div></div>",
+                unsafe_allow_html=True)
+
+            ranked = [r for r in table if r[3] is not None]
+            if ranked:
+                top, low = ranked[0], ranked[-1]
+                st.markdown(f"💡 **{low[0]}** has the lowest participation ({low[3]}%). "
+                            "A short reminder in the class group may help. "
+                            f"**{top[0]}** is the most active class ({top[3]}%).")
+            st.caption("Participation = on a survey day, the share of the class that answered. "
+                       "🟢 60% or more · 🟠 40–59% · 🔴 below 40%")
+
+        st.divider()
+        with st.expander("⚠️ Danger zone: reset demo data"):
+            st.warning("This replaces ALL teachers and students with demo data. "
+                       "All usernames and passwords will be deleted.")
+            sure = st.checkbox("I understand, all logins will be deleted", key="demo_sure")
+            if st.button("Load demo teachers & students", disabled=not sure):
+                load_demo_data()
+                st.success("Demo data loaded. Create new logins in the Teachers and Students tabs.")
+    # --- Teachers ---
+    with tab2:
+        teachers = load_data(TEACHERS_FILE, TEACHER_COLS)
+        st.markdown("**Manage teachers**")
+        if teachers.empty:
+            st.info("No teachers registered yet.")
+        else:
+            labels = (teachers["first_name"] + " " + teachers["last_name"] +
+                      " (" + teachers["subject"] + ")").tolist()
+            pick = st.selectbox("Select a teacher to manage", labels, key="manage_t")
+            idx = labels.index(pick)
+            t = teachers.iloc[idx]
+
+            with st.form("edit_teacher"):
+                e1, e2 = st.columns(2)
+                new_first = e1.text_input("First name", value=t["first_name"])
+                new_last = e2.text_input("Last name", value=t["last_name"])
+                new_subject = e1.selectbox("Subject", SUBJECTS,
+                                           index=SUBJECTS.index(t["subject"]) if t["subject"] in SUBJECTS else 0)
+                new_email = e2.text_input("Email", value=t["email"])
+                is_active = st.checkbox("Account active", value=(t["active"] != "no"))
+                saved = st.form_submit_button("Save changes")
+
+            if saved:
+                teachers.at[teachers.index[idx], "first_name"] = new_first
+                teachers.at[teachers.index[idx], "last_name"] = new_last
+                teachers.at[teachers.index[idx], "subject"] = new_subject
+                teachers.at[teachers.index[idx], "email"] = new_email
+                teachers.at[teachers.index[idx], "active"] = "yes" if is_active else "no"
+                save_data(teachers, TEACHERS_FILE)
+                st.success("Teacher updated.")
+                st.rerun()
+
+            r1, r2 = st.columns(2)
+            if r1.button("🔑 Reset password", key="reset_t"):
+                new_pw = new_password()
+                teachers.at[teachers.index[idx], "password"] = hash_password(new_pw)
+                save_data(teachers, TEACHERS_FILE)
+                st.session_state["new_password"] = (pick, new_pw)
+            if r2.button("🚫 Disable account", key="disable_t"):
+                teachers.at[teachers.index[idx], "active"] = "no"
+                save_data(teachers, TEACHERS_FILE)
+                st.success("Account disabled.")
+                st.rerun()
+        st.divider()
+        if st.session_state.get("new_password"):
+            who, pw = st.session_state["new_password"]
+            st.warning(f"🔑 New password for **{who}**: `{pw}`")
+            st.caption("Write it down now. It will not be shown again.")
+            if st.button("I wrote it down", key="clear_pw"):
+                st.session_state.pop("new_password", None)
+                st.rerun()
+        login_tools(teachers, TEACHERS_FILE, TEACHER_COLS, "teachers", "teachers")
+        st.divider()
+        with st.form("add_teacher", clear_on_submit=True):
+            a, b = st.columns(2)
+            fn = a.text_input("First name")
+            ln = b.text_input("Last name")
+            subj = a.selectbox("Subject", SUBJECTS)
+            email = b.text_input("Email")
+            ok = st.form_submit_button("Save teacher")
+        if ok:
+            if fn and ln and email:
+                new = pd.DataFrame([{"first_name": fn, "last_name": ln,
+                                     "subject": subj, "email": email}])
+                teachers = pd.concat([teachers, new], ignore_index=True)
+                save_data(teachers, TEACHERS_FILE)
+                st.success("Teacher saved.")
+            else:
+                st.warning("Please fill in all fields.")
+        st.dataframe(teachers.drop(columns=["password"]), hide_index=True)
+
+    # --- Students ---
+    with tab3:
+        students = load_data(STUDENTS_FILE, STUDENT_COLS)
+        login_tools(students, STUDENTS_FILE, STUDENT_COLS, "students", "students")
+        st.divider()
+        with st.form("add_student", clear_on_submit=True):
+            a, b, c = st.columns(3)
+            fn = a.text_input("First name")
+            ln = b.text_input("Last name")
+            cl = c.selectbox("Class", CLASSES)
+            ok = st.form_submit_button("Save student")
+        if ok:
+            if fn and ln:
+                new = pd.DataFrame([{"first_name": fn, "last_name": ln, "class": cl}])
+                students = pd.concat([students, new], ignore_index=True)
+                save_data(students, STUDENTS_FILE)
+                st.success("Student saved.")
+            else:
+                st.warning("Please fill in all fields.")
+        st.dataframe(students.drop(columns=["password"]), hide_index=True)
+    # --- Surveys ---
+    with tab_surveys:
+        teachers = load_data(TEACHERS_FILE, TEACHER_COLS)
+        st.subheader("Create a new survey")
+
+        if teachers.empty:
+            st.info("Please add teachers first (Teachers tab).")
+        else:
+            with st.form("add_survey", clear_on_submit=True):
+                a, b = st.columns(2)
+                title = a.text_input("Survey title")
+                subj = b.selectbox("Subject", SUBJECTS)
+                topic = a.text_input("Lesson topic")
+                deadline_day = b.date_input("Deadline (closes at 23:59)",
+                                            value=datetime.now().date() + timedelta(days=3))
+                chosen_classes = st.multiselect("Send to classes", CLASSES, default=CLASSES)
+                picked = st.multiselect(
+                    "Questions (max 10)",
+                    options=list(QUESTION_BANK.keys()),
+                    default=DEFAULT_QUESTIONS,
+                    format_func=lambda k: QUESTION_BANK[k]["text"],
+                )
+                ok = st.form_submit_button("Create survey")
+
+            if ok:
+                match = teachers[teachers["subject"] == subj]
+                if not title or not topic:
+                    st.warning("Please fill in all fields.")
+                elif not picked:
+                    st.warning("Please choose at least one question.")
+                elif len(picked) > 10:
+                    st.warning("A survey can have at most 10 questions.")
+                elif not chosen_classes:
+                    st.warning("Please choose at least one class.")
+                elif deadline_day < datetime.now().date():
+                    st.warning("The deadline cannot be in the past.")
+                elif match.empty:
+                    st.warning(f"There is no teacher registered for {subj}.")
+                else:
+                    teacher_name = match.iloc[0]["first_name"] + " " + match.iloc[0]["last_name"]
+                    old = load_data(SURVEYS_FILE, SURVEY_COLS)
+                    new = pd.DataFrame([{
+                        "survey_id": datetime.now().strftime("%Y%m%d%H%M%S"),
+                        "title": title, "subject": subj, "teacher": teacher_name,
+                        "topic": topic,
+                        "classes": ",".join(chosen_classes),
+                        "questions": ",".join(picked),
+                        "status": "draft",
+                        "created": datetime.now().strftime("%Y-%m-%d %H:%M"),
+                        "deadline": f"{deadline_day} 23:59",
+                    }])
+                    save_data(pd.concat([old, new], ignore_index=True), SURVEYS_FILE)
+                    st.success("Draft created! Check the preview below and publish it when ready.")
+
+        st.subheader("Your surveys")
+        surveys = load_data(SURVEYS_FILE, SURVEY_COLS)
+        now_s = datetime.now().strftime("%Y-%m-%d %H:%M")
+        if surveys.empty:
+            st.info("No surveys yet.")
+        else:
+            for _, row in surveys.iloc[::-1].iterrows():
+                is_draft = row["status"] != "published"
+                is_closed = not is_draft and row["deadline"] != "" and now_s > row["deadline"]
+                if is_draft:
+                    badge = "📝 Draft"
+                elif is_closed:
+                    badge = "🔒 Closed"
+                else:
+                    badge = "✅ Open"
+                with st.expander(f"{badge} · {row['title']} · {row['subject']}", expanded=is_draft):
+                    st.markdown(
+                        f"**Subject:** {row['subject']}  \n"
+                        f"**Teacher:** {row['teacher']}  \n"
+                        f"**Topic:** {row['topic']}  \n"
+                        f"**Classes:** {row['classes']}  \n"
+                        f"**Created:** {row['created']}  \n"
+                        f"**Deadline:** {row['deadline'] or 'No deadline'}"
+                    )
+                    q_list = [k for k in str(row["questions"]).split(",") if k in QUESTION_BANK]
+                    st.markdown(f"**Questions ({len(q_list)}):**")
+                    for n, key in enumerate(q_list, start=1):
+                        q = QUESTION_BANK[key]
+                        st.write(f"{n}. {q['text']}  ·  *{q['type']}*")
+
+                    if is_draft:
+                        st.warning("This survey has not been sent to students yet.")
+                        if st.button("🚀 Submit & Share", key=f"pub_{row['survey_id']}"):
+                            all_s = load_data(SURVEYS_FILE, SURVEY_COLS)
+                            all_s.loc[all_s["survey_id"] == row["survey_id"], "status"] = "published"
+                            save_data(all_s, SURVEYS_FILE)
+                            st.rerun()
+                    elif is_closed:
+                        st.info("🔒 This survey is closed. Students can no longer answer or change their answers.")
+                    else:
+                        st.success("Open. Students can open this link:")
+                        st.code(f"http://localhost:8501/?survey={row['survey_id']}")
+                        if st.button("🔒 Close survey now", key=f"close_{row['survey_id']}"):
+                            all_s = load_data(SURVEYS_FILE, SURVEY_COLS)
+                            all_s.loc[all_s["survey_id"] == row["survey_id"], "deadline"] = now_s
+                            save_data(all_s, SURVEYS_FILE)
+                            st.rerun()
+    # --- Reports ---
+    with tab4:
+        show_reports()
+
+
