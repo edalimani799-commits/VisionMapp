@@ -1,8 +1,0 @@
-survey_id,title,subject,teacher,topic,created,classes,questions,status
-20261118201949,math quiz,Math,Mehmet Kaya,fractions,2026-11-18 20:19,,,
-20261118214424,understanding lesson level,Math,Mehmet Kaya,fractions,2026-11-18 21:44,,,
-20261121183701,math quiz,Math,Mehmet Kaya,fractions,2026-11-21 18:37,"1A,1B,2A,2B",,
-20261121212038,english surveys,English,Emma Brown,tenses,2026-11-21 21:20,"1A,1B,2A,2B","understood,difficult_part,clarity,needs_example",published
-20261121213422,spor aktiviteleri,Turkish,Ayse Yilmaz,aktiviteler,2026-11-21 21:34,"1A,1B","understood,difficult_part,clarity,needs_example,repeat,organised",published
-20261121214224,radicals,Math,Mehmet Kaya,understanding level,2026-11-21 21:42,"1A,1B,2A,2B","understood,difficult_part,clarity,needs_example",published
-20261122014731,gramar builder,English,Emma Brown,understanding level,2026-11-22 01:47,"1A,1B","understood,difficult_part,clarity,needs_example,organised,enjoyed,repeat",published

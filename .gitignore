@@ -1,0 +1,14 @@
+# Secrets and passwords: never upload
+.streamlit/secrets.toml
+giris_*.csv
+giris_*.numbers
+
+# Student data stays only on this computer
+data/
+*.numbers
+
+# Python and Mac files
+venv/
+__pycache__/
+*.pyc
+.DS_Store
