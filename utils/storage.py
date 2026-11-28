@@ -657,3 +657,118 @@ def action_plans(teacher_id):
         "WHERE ap.teacher_id = ? ORDER BY ap.id DESC", (int(teacher_id),)).fetchall()
     conn.close()
     return [dict(r) for r in rows]
+
+
+# =====================================================================
+#  ACCOUNTS (Host): class assignment, edit, delete, deletion history
+# =====================================================================
+def set_teacher_classes(teacher_id, class_names, actor="host"):
+    """Which classes a teacher teaches (their own subject)."""
+    def action(conn):
+        t = conn.execute("SELECT id, subject_id, first_name, last_name FROM teachers WHERE id = ?",
+                         (int(teacher_id),)).fetchone()
+        if t is None:
+            raise NotAllowed("Teacher not found.")
+        if t["subject_id"] is None:
+            raise NotAllowed("Choose a subject for this teacher first.")
+        conn.execute("DELETE FROM teacher_classes WHERE teacher_id = ?", (t["id"],))
+        for name in class_names:
+            conn.execute("INSERT OR IGNORE INTO teacher_classes VALUES (?, ?, ?)",
+                         (t["id"], _get_or_add(conn, "classes", name), t["subject_id"]))
+        log_action(conn, actor, "assign_classes", "teacher", t["id"], ",".join(class_names))
+    _run(action)
+
+
+def update_student(student_id, first_name, last_name, class_name, active, actor="host"):
+    if not first_name.strip() or not last_name.strip():
+        raise NotAllowed("Please fill in the first and last name.")
+
+    def action(conn):
+        old = conn.execute("SELECT active FROM students WHERE id = ?", (int(student_id),)).fetchone()
+        if old is None:
+            raise NotAllowed("Student not found.")
+        conn.execute("UPDATE students SET first_name = ?, last_name = ?, class_id = ?, active = ? WHERE id = ?",
+                     (first_name.strip(), last_name.strip(), _get_or_add(conn, "classes", class_name),
+                      1 if active else 0, int(student_id)))
+        log_action(conn, actor, "edit_student", "student", student_id,
+                   "disabled" if (old["active"] and not active) else "")
+    _run(action)
+
+
+def reset_password(table, person_id, actor="host"):
+    """New password for one student or teacher. Their open logins end. Returns the new password."""
+    assert table in ("students", "teachers")
+    password = new_password()
+
+    def action(conn):
+        if conn.execute(f"SELECT 1 FROM {table} WHERE id = ?", (int(person_id),)).fetchone() is None:
+            raise NotAllowed("Account not found.")
+        conn.execute(f"UPDATE {table} SET password_hash = ?, session_version = session_version + 1 WHERE id = ?",
+                     (hash_password(password), int(person_id)))
+        log_action(conn, actor, "reset_password", table[:-1], person_id)
+    _run(action)
+    return password
+
+
+def deletion_summary(table, person_id):
+    """What will be deleted and what will be kept, for the confirmation box (rule 55)."""
+    conn = get_conn()
+    pid = int(person_id)
+    if table == "students":
+        info = {"submitted": conn.execute("SELECT COUNT(*) FROM completions WHERE student_id = ?", (pid,)).fetchone()[0],
+                "help": conn.execute("SELECT COUNT(*) FROM help_requests WHERE student_id = ?", (pid,)).fetchone()[0]}
+    else:
+        info = {"classes": conn.execute("SELECT COUNT(DISTINCT class_id) FROM teacher_classes WHERE teacher_id = ?",
+                                        (pid,)).fetchone()[0],
+                "surveys": conn.execute("SELECT COUNT(*) FROM surveys WHERE teacher_id = ?", (pid,)).fetchone()[0],
+                "plans": conn.execute("SELECT COUNT(*) FROM action_plans WHERE teacher_id = ?", (pid,)).fetchone()[0]}
+    conn.close()
+    return info
+
+
+def delete_person(table, person_id, actor="host"):
+    """Permanently deletes a student or teacher (rules 59-66).
+    Deleted: name, login, profile (and for teachers: class assignments and action plans).
+    Kept: their earlier survey answers / results, as anonymous class statistics, with NO link to them."""
+    assert table in ("students", "teachers")
+    role = table[:-1]
+
+    def action(conn):
+        p = conn.execute(f"SELECT first_name, last_name FROM {table} WHERE id = ?", (int(person_id),)).fetchone()
+        if p is None:
+            raise NotAllowed("Account not found.")
+        name = f"{p['first_name']} {p['last_name']}"
+        if role == "teacher":
+            conn.execute("DELETE FROM action_plans WHERE teacher_id = ?", (int(person_id),))
+        # students: completions lose the link (ON DELETE SET NULL), help requests are deleted (CASCADE)
+        # teachers: class assignments deleted (CASCADE), surveys and responses lose the link (SET NULL)
+        conn.execute(f"DELETE FROM {table} WHERE id = ?", (int(person_id),))
+        conn.execute("INSERT INTO deletion_history (display_name, role, deleted_by) VALUES (?, ?, ?)",
+                     (name, role, actor))
+        log_action(conn, actor, f"delete_{role}", role, person_id)  # no name in the log (rule 113)
+        return name
+    return _run(action)
+
+
+def deletion_history():
+    conn = get_conn()
+    rows = conn.execute("SELECT id, display_name, role, deleted_by, deleted_at FROM deletion_history "
+                        "ORDER BY id DESC").fetchall()
+    conn.close()
+    return [dict(r) for r in rows]
+
+
+def remove_history_name(history_id, actor="host"):
+    """Rule 71-72: the name is removed; the record then only says 'Deleted Student' / 'Deleted Teacher'."""
+    def action(conn):
+        conn.execute("UPDATE deletion_history SET display_name = NULL WHERE id = ?", (int(history_id),))
+        log_action(conn, actor, "remove_deleted_name", "deletion_history", history_id)
+    _run(action)
+
+
+def recent_actions(limit=50):
+    conn = get_conn()
+    rows = conn.execute("SELECT actor, action, target_type, target_id, details, created_at FROM audit_log "
+                        "ORDER BY id DESC LIMIT ?", (limit,)).fetchall()
+    conn.close()
+    return [dict(r) for r in rows]

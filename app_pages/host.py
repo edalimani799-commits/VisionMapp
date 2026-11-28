@@ -16,6 +16,8 @@ from utils.storage import (
     NotAllowed, archive_survey, close_survey, create_logins, delete_survey, load_data,
     load_demo_data, publish_survey, reopen_survey, restore_survey, save_data, survey_response_counts,
     latest_insights, save_insight, survey_responses, survey_state, update_survey,
+    delete_person, deletion_history, deletion_summary, recent_actions, remove_history_name, reset_password,
+    set_teacher_classes, teacher_classes, update_student,
 )
 from utils.ai import AIUnavailable, ai_ready, generate_insight
 
@@ -205,6 +207,117 @@ def survey_card(row, state, answered, insight=None):
                     st.rerun()
 
 
+def delete_box(table, person_id, name):
+    """Permanent delete with a clear confirmation (rules 53-58)."""
+    role = table[:-1]
+    key = f"confirm_del_{role}_{person_id}"
+    if not st.session_state.get(key):
+        if st.button(f"🗑️ Delete this {role} permanently…", key=f"del_{role}_{person_id}"):
+            st.session_state[key] = True
+            st.rerun()
+        return
+    info = deletion_summary(table, person_id)
+    if role == "student":
+        deleted = f"name, login and profile, and {info['help']} help request(s)"
+        kept = (f"the {info['submitted']} survey answer(s) this student sent, as anonymous class statistics "
+                "(nobody can link them to this student any more)")
+    else:
+        deleted = (f"name, login, profile, assignments to {info['classes']} class(es) "
+                   f"and {info['plans']} action plan(s)")
+        kept = (f"the results of {info['surveys']} survey(s), as anonymous class statistics "
+                "(no link to this teacher any more)")
+    st.error(f"**Delete {name} permanently?** This cannot be undone.\n\n"
+             f"**Will be deleted:** {deleted}.\n\n**Will be kept:** {kept}.")
+    d1, d2 = st.columns(2)
+    if d1.button("Delete Permanently", key=f"yes_{key}"):
+        st.session_state.pop(key, None)
+        try:
+            delete_person(table, person_id)
+            st.session_state["people_msg"] = ("ok", f"{name} was deleted permanently.")
+        except NotAllowed as problem:
+            st.session_state["people_msg"] = ("error", str(problem))
+        st.rerun()
+    if d2.button("Cancel", key=f"no_{key}"):
+        st.session_state.pop(key, None)
+        st.rerun()
+
+
+def manage_students(students):
+    st.markdown("**Manage students**")
+    if st.session_state.get("people_msg"):
+        kind, text = st.session_state.pop("people_msg")
+        (st.success if kind == "ok" else st.error)(text)
+    if students.empty:
+        st.info("No students registered yet.")
+        return
+    labels = (students["first_name"] + " " + students["last_name"] + " (" + students["class"] + ")").tolist()
+    pick = st.selectbox("Select a student to manage", labels, key="manage_s")
+    s = students.iloc[labels.index(pick)]
+    with st.form("edit_student"):
+        e1, e2, e3 = st.columns(3)
+        first = e1.text_input("First name", value=s["first_name"])
+        last = e2.text_input("Last name", value=s["last_name"])
+        cls = e3.selectbox("Class", CLASSES, index=CLASSES.index(s["class"]) if s["class"] in CLASSES else 0)
+        active = st.checkbox("Account active", value=(s["active"] != "no"))
+        if st.form_submit_button("Save changes"):
+            try:
+                update_student(s["_id"], first, last, cls, active)
+                st.session_state["people_msg"] = ("ok", f"{first} {last} was updated.")
+            except NotAllowed as problem:
+                st.session_state["people_msg"] = ("error", str(problem))
+            st.rerun()
+    if st.button("🔑 Reset password", key="reset_s"):
+        st.session_state["new_student_pw"] = (pick, reset_password("students", s["_id"]))
+    if st.session_state.get("new_student_pw"):
+        who, pw = st.session_state["new_student_pw"]
+        st.warning(f"🔑 New password for **{who}**: `{pw}`")
+        st.caption("Write it down now. It will not be shown again. Old logins of this student have ended.")
+        if st.button("I wrote it down", key="clear_spw"):
+            st.session_state.pop("new_student_pw", None)
+            st.rerun()
+    delete_box("students", s["_id"], f"{s['first_name']} {s['last_name']}")
+
+
+ACTION_NAMES = {
+    "publish_survey": "Published survey", "close_survey": "Closed survey", "reopen_survey": "Reopened survey",
+    "archive_survey": "Archived survey", "restore_survey": "Restored survey", "edit_survey": "Edited survey",
+    "delete_survey": "Deleted survey", "ai_insight": "AI insight created", "delete_student": "Deleted student",
+    "delete_teacher": "Deleted teacher", "reset_password": "Reset password", "assign_classes": "Assigned classes",
+    "edit_student": "Edited student", "remove_deleted_name": "Removed name from deletion history",
+    "add_action_plan": "Teacher added action plan", "make_demo": "Demo data created", "migrate_csv": "Data moved to database",
+}
+
+
+def history_tab():
+    """Deletion history and admin log. Only the Host can open this panel (rules 67-70, 112)."""
+    st.subheader("🗂️ Deletion history")
+    st.caption("Only visible to the Host. Removing a name does not bring the account back "
+               "and does not delete any survey answers.")
+    rows = deletion_history()
+    if not rows:
+        st.info("Nothing has been deleted yet.")
+    for r in rows:
+        shown = r["display_name"] or f"Deleted {r['role'].capitalize()}"
+        c1, c2 = st.columns([4, 1])
+        c1.markdown(f"**{shown}** · {r['role']} · deleted {r['deleted_at'][:16]} by {r['deleted_by']}")
+        if r["display_name"] and r["role"] in ("student", "teacher"):
+            if c2.button("Remove name", key=f"rmname_{r['id']}"):
+                remove_history_name(r["id"])
+                st.rerun()
+
+    st.divider()
+    st.subheader("📝 Recent admin actions")
+    actions = recent_actions(50)
+    if not actions:
+        st.info("No actions yet.")
+    else:
+        st.dataframe(pd.DataFrame([{
+            "When": a["created_at"][:16], "Who": a["actor"],
+            "Action": ACTION_NAMES.get(a["action"], a["action"]),
+            "Details": a["details"] or "",
+        } for a in actions]), hide_index=True)
+
+
 def host_page():
     st.header("Host Panel")
 
@@ -218,8 +331,8 @@ def host_page():
                 st.error("Wrong password.")
         return
 
-    tab1, tab2, tab3, tab_surveys, tab4 = st.tabs(
-        ["📊 Dashboard", "👩‍🏫 Teachers", "🎓 Students", "📝 Surveys", "📈 Reports"])
+    tab1, tab2, tab3, tab_surveys, tab4, tab_history = st.tabs(
+        ["📊 Dashboard", "👩‍🏫 Teachers", "🎓 Students", "📝 Surveys", "📈 Reports", "🗂️ History"])
 
     # --- Dashboard ---
     with tab1:
@@ -601,6 +714,9 @@ def host_page():
     with tab2:
         teachers = load_data(TEACHERS_FILE, TEACHER_COLS)
         st.markdown("**Manage teachers**")
+        if st.session_state.get("people_msg"):
+            kind, text = st.session_state.pop("people_msg")
+            (st.success if kind == "ok" else st.error)(text)
         if teachers.empty:
             st.info("No teachers registered yet.")
         else:
@@ -618,6 +734,8 @@ def host_page():
                                            index=SUBJECTS.index(t["subject"]) if t["subject"] in SUBJECTS else 0)
                 new_email = e2.text_input("Email", value=t["email"])
                 is_active = st.checkbox("Account active", value=(t["active"] != "no"))
+                new_classes = st.multiselect("Assigned classes", CLASSES, default=teacher_classes(t["_id"]),
+                                             help="The teacher only sees results of these classes.")
                 saved = st.form_submit_button("Save changes")
 
             if saved:
@@ -627,15 +745,17 @@ def host_page():
                 teachers.at[teachers.index[idx], "email"] = new_email
                 teachers.at[teachers.index[idx], "active"] = "yes" if is_active else "no"
                 save_data(teachers, TEACHERS_FILE)
+                try:
+                    set_teacher_classes(t["_id"], new_classes)
+                except NotAllowed as problem:
+                    st.error(str(problem))
                 st.success("Teacher updated.")
                 st.rerun()
 
             r1, r2 = st.columns(2)
             if r1.button("🔑 Reset password", key="reset_t"):
-                new_pw = new_password()
-                teachers.at[teachers.index[idx], "password"] = hash_password(new_pw)
-                save_data(teachers, TEACHERS_FILE)
-                st.session_state["new_password"] = (pick, new_pw)
+                st.session_state["new_password"] = (pick, reset_password("teachers", t["_id"]))
+            delete_box("teachers", t["_id"], f"{t['first_name']} {t['last_name']}")
             if r2.button("🚫 Disable account", key="disable_t"):
                 teachers.at[teachers.index[idx], "active"] = "no"
                 save_data(teachers, TEACHERS_FILE)
@@ -673,6 +793,8 @@ def host_page():
     # --- Students ---
     with tab3:
         students = load_data(STUDENTS_FILE, STUDENT_COLS)
+        manage_students(students)
+        st.divider()
         login_tools(students, STUDENTS_FILE, STUDENT_COLS, "students", "students")
         st.divider()
         with st.form("add_student", clear_on_submit=True):
@@ -707,6 +829,9 @@ def host_page():
                 deadline_day = b.date_input("Deadline (closes at 23:59)",
                                             value=datetime.now().date() + timedelta(days=3))
                 chosen_classes = st.multiselect("Send to classes", CLASSES, default=CLASSES)
+                active_t = teachers[teachers["active"] != "no"]
+                t_labels = (active_t["first_name"] + " " + active_t["last_name"] + " (" + active_t["subject"] + ")").tolist()
+                teacher_pick = st.selectbox("Teacher", t_labels)
                 picked = st.multiselect(
                     "Questions (max 10)",
                     options=list(QUESTION_BANK.keys()),
@@ -718,7 +843,7 @@ def host_page():
             if ok:
                 # rule 84: every survey has the standard understanding question, as question 1
                 picked = ["understood"] + [k for k in picked if k != "understood"]
-                match = teachers[teachers["subject"] == subj]
+                match = active_t.iloc[[t_labels.index(teacher_pick)]] if teacher_pick in t_labels else active_t.iloc[0:0]
                 if not title or not topic:
                     st.warning("Please fill in all fields.")
                 elif not picked:
@@ -730,7 +855,9 @@ def host_page():
                 elif deadline_day < datetime.now().date():
                     st.warning("The deadline cannot be in the past.")
                 elif match.empty:
-                    st.warning(f"There is no teacher registered for {subj}.")
+                    st.warning("Please choose a teacher.")
+                elif match.iloc[0]["subject"] != subj:
+                    st.warning(f"{teacher_pick} does not teach {subj}. Choose a {subj} teacher.")
                 else:
                     teacher_name = match.iloc[0]["first_name"] + " " + match.iloc[0]["last_name"]
                     old = load_data(SURVEYS_FILE, SURVEY_COLS)
@@ -771,5 +898,9 @@ def host_page():
     # --- Reports ---
     with tab4:
         show_reports()
+
+    # --- History (only the Host sees this) ---
+    with tab_history:
+        history_tab()
 
 
