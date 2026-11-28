@@ -1,16 +1,31 @@
-import streamlit as st
-import pandas as pd
+from datetime import datetime, timedelta
 
-from reports import (
-    ai_conclusion, class_breakdown, mind_map, smart_summary,
-    teacher_pdf, weekly_progress,
-)
+import pandas as pd
+import plotly.express as px
+import streamlit as st
+
+from reports import ai_conclusion, class_breakdown, mind_map, smart_summary, teacher_pdf
 from utils.auth import check_password
 from utils.config import (
-    CLASSES, RESPONSE_COLS, RESPONSES_FILE, TEACHERS_FILE, TEACHER_COLS,
+    QUESTION_BANK, RESPONSE_COLS, RESPONSES_FILE, SURVEYS_FILE, SURVEY_COLS, TEACHERS_FILE, TEACHER_COLS,
 )
-from utils.storage import latest_insights, load_data, session_ok
-from utils.config import SURVEYS_FILE, SURVEY_COLS
+from utils.storage import (
+    NotAllowed, action_plans, add_action_plan, class_sizes, completions_by_survey_class, latest_insights,
+    load_data, session_ok, survey_state, teacher_classes,
+)
+
+GREEN, AMBER, RED, PURPLE = "#20B486", "#F4A340", "#E45B65", "#7950D8"
+MIN = 5  # fewer answers than this are hidden to protect student privacy
+
+
+def count_text(series, value):
+    """'62% (13 of 21)', blank answers are not counted (rule 87, 88)."""
+    answered = series[series != ""]
+    if len(answered) == 0:
+        return "–"
+    n = int((answered == value).sum())
+    return f"{round(n / len(answered) * 100)}% ({n} of {len(answered)})"
+
 
 def teacher_login():
     """Shows the teacher login form. Returns the logged-in teacher row, or None."""
@@ -47,8 +62,6 @@ def teacher_login():
 def teacher_page():
     st.header("Teacher Section")
     teachers = load_data(TEACHERS_FILE, TEACHER_COLS)
-    responses = load_data(RESPONSES_FILE, RESPONSE_COLS)
-
     if teachers.empty:
         st.info("No teachers registered yet.")
         return
@@ -63,60 +76,224 @@ def teacher_page():
     if top2.button("Log out", key="teacher_logout"):
         st.session_state.pop("teacher_user", None)
         st.rerun()
-    mine = responses[responses["teacher"] == me].copy()
 
-    if mine.empty:
-        st.info("No feedback received yet.")
+    # ---- only the classes this teacher is assigned to (rule 91) ----
+    my_classes = teacher_classes(my_row["_id"])
+    if not my_classes:
+        st.info("You are not assigned to any class yet. Please contact the school administration.")
         return
+    responses = load_data(RESPONSES_FILE, RESPONSE_COLS)
+    mine_all = responses[(responses["teacher"] == me) & (responses["class"].isin(my_classes))].copy()
+    mine_all = mine_all.drop(columns=["student"])  # teachers only see anonymous, grouped results
+    mine_all["clarity"] = pd.to_numeric(mine_all["clarity"], errors="coerce")
 
-    # student names are removed: teachers only see anonymous, grouped results
-    mine = mine.drop(columns=["student"])
-    mine["clarity"] = pd.to_numeric(mine["clarity"], errors="coerce")
+    surveys = load_data(SURVEYS_FILE, SURVEY_COLS)
+    now_s = datetime.now().strftime("%Y-%m-%d %H:%M")
+    my_surveys = surveys[(surveys["teacher"] == me) & (surveys["status"] == "published")].copy()
+    my_surveys["state"] = [survey_state(r, now_s) for _, r in my_surveys.iterrows()]
+    my_surveys = my_surveys[my_surveys["classes"].apply(
+        lambda c: any(x in my_classes for x in str(c).split(",")))]
+    saved_ai = latest_insights()
+    done = completions_by_survey_class()
+    sizes = class_sizes()
 
-    # teacher can look at all classes together or one class at a time
-    class_choice = st.selectbox("Show results for", ["All classes"] + sorted(mine["class"].unique()))
-    if class_choice != "All classes":
-        mine = mine[mine["class"] == class_choice]
-    if len(mine) < 5:
+    class_choice = st.selectbox("Show results for", ["All my classes"] + my_classes)
+    classes_now = my_classes if class_choice == "All my classes" else [class_choice]
+    mine = mine_all[mine_all["class"].isin(classes_now)]
+
+    def participation(s):
+        cls = [c for c in str(s["classes"]).split(",") if c in classes_now]
+        expected = sum(sizes.get(c, 0) for c in cls)
+        answered = sum(done.get((s["survey_id"], c), 0) for c in cls)
+        return answered, expected
+
+    notifications(my_surveys, participation, saved_ai, now_s)
+
+    t_over, t_surveys, t_progress, t_plans = st.tabs(
+        ["📊 Overview", "📝 My Surveys", "📈 Progress", "🎯 Action Plans"])
+    with t_over:
+        overview(me, my_row, class_choice, mine, my_surveys, saved_ai)
+    with t_surveys:
+        survey_list(my_row, my_surveys, mine, participation, saved_ai, class_choice, now_s)
+    with t_progress:
+        progress(mine)
+    with t_plans:
+        plan_history(my_row)
+
+
+def notifications(my_surveys, participation, saved_ai, now_s):
+    """Short notices for the teacher (rule 92)."""
+    notes = []
+    soon = (datetime.now() + timedelta(hours=24)).strftime("%Y-%m-%d %H:%M")
+    week_ago = (datetime.now() - timedelta(days=7)).strftime("%Y-%m-%d")
+    for _, s in my_surveys.iterrows():
+        answered, expected = participation(s)
+        if s["state"] == "open":
+            if s["deadline"] and s["deadline"] <= soon:
+                notes.append(f"⏰ **{s['title']}** closes soon ({s['deadline']}).")
+            if expected and answered / expected < 0.5:
+                notes.append(f"📉 Low participation in **{s['title']}**: {answered} of {expected} students "
+                             "answered. A short reminder in class may help.")
+        info = saved_ai.get(s["survey_id"])
+        if info and info["created_at"][:10] >= week_ago:
+            notes.append(f"🤖 New AI insight for **{s['title']}** (see My Surveys).")
+    with st.expander(f"🔔 Notifications ({len(notes)})", expanded=bool(notes)):
+        if not notes:
+            st.caption("Nothing new right now.")
+        for n in notes:
+            st.markdown(n)
+
+
+def overview(me, my_row, class_choice, mine, my_surveys, saved_ai):
+    if len(mine) < MIN:
         st.warning("🔒 Fewer than 5 responses here. Results are hidden to protect student privacy.")
         return
-
-    understood = round((mine["understood"] == "Yes, completely").mean() * 100)
-    partly = round((mine["understood"] == "Partly").mean() * 100)
-    no = round((mine["understood"] == "No").mean() * 100)
-
     m1, m2, m3 = st.columns(3)
-    m1.metric("Understood completely", f"{understood}%")
-    m2.metric("Partially understood", f"{partly}%")
-    m3.metric("Did not understand", f"{no}%")
+    m1.metric("Understood completely", count_text(mine["understood"], "Yes, completely"))
+    m2.metric("Partially understood", count_text(mine["understood"], "Partly"))
+    m3.metric("Did not understand", count_text(mine["understood"], "No"))
+    st.caption(f"Based on {len(mine)} anonymous responses. Unanswered questions are not counted.")
 
-    # saved AI insights of this teacher's surveys (only surveys with at least 5 responses get one)
-    my_surveys = load_data(SURVEYS_FILE, SURVEY_COLS)
-    my_surveys = my_surveys[my_surveys["teacher"] == me]
-    saved = latest_insights()
-    my_insights = [(s["title"], saved[s["survey_id"]]) for _, s in my_surveys.iloc[::-1].iterrows()
-                   if s["survey_id"] in saved]
-
+    my_insights = [(s["title"], saved_ai[s["survey_id"]]) for _, s in my_surveys.iloc[::-1].iterrows()
+                   if s["survey_id"] in saved_ai]
     pdf = teacher_pdf(me, my_row["subject"], class_choice, mine, my_insights)
     st.download_button("📄 Download PDF report", pdf,
                        file_name=f"VisionMapp_{my_row['last_name']}_{class_choice}.pdf".replace(" ", "_"),
                        mime="application/pdf")
-    st.subheader("🧠 Smart Summary")
-    st.info(smart_summary(mine))
-    if class_choice == "All classes":
-        class_breakdown(mine)
-    st.subheader("🤖 AI Insights")
-    if not my_insights:
-        st.info("No AI analysis yet. The school creates one when a survey has at least 5 responses.")
-    else:
-        pick = st.selectbox("Survey", [t for t, _ in my_insights], key="ai_pick")
-        info = dict(my_insights)[pick]
-        st.markdown(info["text"])
-        st.caption(f"Created {info['created_at']} · Numbers are calculated by the app; "
-                   "the AI only explains them and can make mistakes.")
 
-    st.subheader("💡 Smart Tips")
-    for tip in ai_conclusion(mine):
-        st.markdown(f"- {tip}")
-    st.caption("Calculated by the app from real student answers.")
+    c1, c2 = st.columns(2)
+    with c1:
+        st.subheader("Did students understand?")
+        answered = mine[mine["understood"] != ""]
+        counts = answered["understood"].value_counts().rename_axis("answer").reset_index(name="students")
+        fig = px.pie(counts, names="answer", values="students", hole=0.5, color="answer",
+                     color_discrete_map={"Yes, completely": GREEN, "Partly": AMBER, "No": RED})
+        fig.update_traces(textinfo="value+percent")
+        st.plotly_chart(fig, use_container_width=True, key="teacher_pie")
+    with c2:
+        st.subheader("🧠 Smart Summary")
+        st.info(smart_summary(mine))
+        st.subheader("💡 Smart Tips")
+        for tip in ai_conclusion(mine):
+            st.markdown(f"- {tip}")
+        st.caption("Calculated by the app from real student answers.")
+    if class_choice == "All my classes":
+        class_breakdown(mine)
     mind_map(mine, my_row["subject"])
+
+
+def question_charts(data, q_keys, prefix):
+    """Answer distribution for every question (choice, yes/no and scale questions)."""
+    for n, key in enumerate(q_keys, start=1):
+        q = QUESTION_BANK[key]
+        if key not in data:
+            continue
+        if q["type"] == "scale":  # clarity is stored as a number (4.0) -> "4"
+            answers = pd.to_numeric(data[key], errors="coerce").dropna().astype(int).astype(str)
+        else:
+            answers = data[key][data[key] != ""]
+        if q["type"] == "text":
+            st.markdown(f"**{n}. {q['text']}** · {len(answers)} written answers "
+                        "(not shown one by one; they are summarised in the AI insight)")
+            continue
+        if len(answers) == 0:
+            continue
+        order = {"choice": q.get("options", []), "yesno": ["Yes", "No"],
+                 "scale": ["1", "2", "3", "4", "5"]}[q["type"]]
+        counts = answers.value_counts().reindex(order, fill_value=0).rename_axis("answer").reset_index(name="students")
+        fig = px.bar(counts, x="answer", y="students", text="students", color_discrete_sequence=[PURPLE])
+        fig.update_layout(height=230, margin=dict(t=10, b=10, l=10, r=10), xaxis_title=None, yaxis_title=None)
+        st.markdown(f"**{n}. {q['text']}** · {len(answers)} answers")
+        st.plotly_chart(fig, use_container_width=True, config={"displayModeBar": False},
+                        key=f"{prefix}_{key}")
+
+
+def survey_list(my_row, my_surveys, mine, participation, saved_ai, class_choice, now_s):
+    if my_surveys.empty:
+        st.info("No surveys have been sent for your lessons yet.")
+        return
+    st.caption("Open surveys first, then closed ones. Results appear when a survey has at least 5 responses.")
+    plans = action_plans(my_row["_id"])
+    ordered = pd.concat([my_surveys[my_surveys["state"] == "open"].iloc[::-1],
+                         my_surveys[my_surveys["state"] == "closed"].iloc[::-1]])
+    for _, s in ordered.iterrows():
+        answered, expected = participation(s)
+        rate = round(answered / expected * 100) if expected else 0
+        badge = "✅ Open" if s["state"] == "open" else "🔒 Closed"
+        with st.expander(f"{badge} · {s['title']} · {answered}/{expected} answered ({rate}%)"):
+            st.markdown(f"**Topic:** {s['topic']}  \n**Classes:** {s['classes']}  \n"
+                        f"**Deadline:** {s['deadline'] or 'no deadline'}")
+            st.progress(min(rate, 100) / 100, text=f"Completion: {answered} of {expected} students ({rate}%)")
+            if s["state"] == "open" and expected and rate < 50:
+                st.warning(f"📉 Low participation: only {rate}% of students answered so far.")
+            data = mine[mine["survey_id"] == s["survey_id"]]
+            if len(data) < MIN:
+                st.info("🔒 Fewer than 5 responses. Results are hidden to protect student privacy.")
+            else:
+                q_keys = [k for k in str(s["questions"]).split(",") if k in QUESTION_BANK]
+                question_charts(data, q_keys, f"q_{s['survey_id']}")
+            info = saved_ai.get(s["survey_id"])
+            st.markdown("**🤖 AI insight**")
+            if info:
+                st.markdown(info["text"])
+                st.caption(f"Created {info['created_at']} · Numbers are calculated by the app; "
+                           "the AI only explains them and can make mistakes.")
+            else:
+                st.caption("No AI analysis yet. The school creates one when the survey has enough responses.")
+
+            # ---- action plan for this survey (T2) ----
+            st.markdown("**🎯 My action plan**")
+            for p in [p for p in plans if p["survey_id"] == s["survey_id"]]:
+                st.markdown(f"- *{p['created_at'][:16]} · {p['cls']}*: {p['text']}")
+            with st.form(f"plan_{s['survey_id']}", clear_on_submit=True):
+                text = st.text_area("What will you do in the next lessons?", max_chars=1000,
+                                    placeholder="e.g. Start with 3 short worked examples on fractions.")
+                if st.form_submit_button("💾 Save action plan"):
+                    try:
+                        add_action_plan(my_row["_id"], s["survey_id"],
+                                        None if class_choice == "All my classes" else class_choice, text)
+                        st.success("Action plan saved.")
+                        st.rerun()
+                    except NotAllowed as problem:
+                        st.error(str(problem))
+
+
+def progress(mine):
+    """How understanding changed over time (T3). Periods with fewer than 5 answers are skipped."""
+    view = st.radio("Show progress", ["Weekly", "Monthly"], horizontal=True, key="teacher_period")
+    data = mine[mine["understood"] != ""].copy()
+    if data.empty:
+        st.info("No responses yet.")
+        return
+    dates = pd.to_datetime(data["timestamp"].str[:10])
+    data["period"] = dates.dt.to_period("W" if view == "Weekly" else "M").dt.start_time
+    table = data.groupby("period").agg(
+        responses=("understood", "size"),
+        understood=("understood", lambda x: round((x == "Yes, completely").mean() * 100))).reset_index()
+    table = table[table["responses"] >= MIN]
+    if table.empty:
+        st.info("Not enough responses yet to show progress.")
+        return
+    table["Period"] = table["period"].dt.strftime("Week of %d %b" if view == "Weekly" else "%B %Y")
+    if len(table) >= 2:
+        last, before = table.iloc[-1]["understood"], table.iloc[-2]["understood"]
+        st.metric(f"Understood completely ({table.iloc[-1]['Period']})", f"{last}%",
+                  delta=f"{last - before} points vs previous {'week' if view == 'Weekly' else 'month'}")
+    fig = px.line(table, x="Period", y="understood", markers=True, text="understood", range_y=[0, 100],
+                  color_discrete_sequence=[GREEN], labels={"understood": "% understood completely"})
+    fig.update_traces(textposition="top center")
+    st.plotly_chart(fig, use_container_width=True, key="teacher_progress")
+    st.dataframe(table[["Period", "responses", "understood"]].rename(
+        columns={"responses": "Responses", "understood": "Understood completely %"}), hide_index=True)
+    st.caption("Self-reported understanding. This shows how learning develops; it is not a teacher rating.")
+
+
+def plan_history(my_row):
+    plans = action_plans(my_row["_id"])
+    st.subheader("🎯 My Action Plans")
+    if not plans:
+        st.info("No action plans yet. Open a survey in **My Surveys** and write what you will do next.")
+        return
+    for p in plans:
+        st.markdown(f"**{p['title']}** · {p['cls']} · *{p['created_at'][:16]}*  \n{p['text']}")
+        st.divider()

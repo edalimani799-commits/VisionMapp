@@ -589,3 +589,71 @@ def latest_insights():
         "WHERE a.id = (SELECT MAX(b.id) FROM ai_insights b WHERE b.survey_id = a.survey_id)").fetchall()
     conn.close()
     return {r["survey_id"]: {"text": r["text"], "model": r["model"], "created_at": r["created_at"]} for r in rows}
+
+
+# =====================================================================
+#  TEACHER: assigned classes and action plans
+# =====================================================================
+def teacher_classes(teacher_id):
+    """Names of the classes this teacher is assigned to (rule 91)."""
+    conn = get_conn()
+    rows = conn.execute(
+        "SELECT DISTINCT c.name FROM teacher_classes tc JOIN classes c ON c.id = tc.class_id "
+        "WHERE tc.teacher_id = ? ORDER BY c.name", (int(teacher_id),)).fetchall()
+    conn.close()
+    return [r["name"] for r in rows]
+
+
+def class_sizes():
+    """{class name: number of active students}"""
+    conn = get_conn()
+    rows = conn.execute("SELECT c.name, COUNT(st.id) AS n FROM classes c LEFT JOIN students st "
+                        "ON st.class_id = c.id AND st.active = 1 GROUP BY c.id").fetchall()
+    conn.close()
+    return {r["name"]: r["n"] for r in rows}
+
+
+def completions_by_survey_class():
+    """{(survey_id, class name): number of students who submitted}"""
+    conn = get_conn()
+    rows = conn.execute("SELECT cp.survey_id, c.name AS cls, COUNT(*) AS n FROM completions cp "
+                        "JOIN classes c ON c.id = cp.class_id WHERE cp.survey_id IS NOT NULL "
+                        "GROUP BY cp.survey_id, c.name").fetchall()
+    conn.close()
+    return {(r["survey_id"], r["cls"]): r["n"] for r in rows}
+
+
+def add_action_plan(teacher_id, survey_id, class_name, text):
+    """A teacher writes what they will do after reading the feedback (T2)."""
+    text = (text or "").strip()
+    if not text:
+        raise NotAllowed("Please write your action plan first.")
+    if len(text) > 1000:
+        raise NotAllowed("An action plan can have at most 1000 characters.")
+
+    def action(conn):
+        sv = _survey(conn, survey_id)
+        if sv["teacher_id"] != int(teacher_id):
+            raise NotAllowed("You can only add plans to your own surveys.")
+        cid = None
+        if class_name:
+            row = conn.execute("SELECT c.id FROM classes c JOIN teacher_classes tc ON tc.class_id = c.id "
+                               "WHERE c.name = ? AND tc.teacher_id = ?", (class_name, int(teacher_id))).fetchone()
+            if row is None:
+                raise NotAllowed("You are not assigned to this class.")
+            cid = row["id"]
+        conn.execute("INSERT INTO action_plans (teacher_id, survey_id, class_id, text) VALUES (?, ?, ?, ?)",
+                     (int(teacher_id), survey_id, cid, text))
+        log_action(conn, f"teacher:{teacher_id}", "add_action_plan", "survey", survey_id)
+    _run(action)
+
+
+def action_plans(teacher_id):
+    """All action plans of one teacher, newest first."""
+    conn = get_conn()
+    rows = conn.execute(
+        "SELECT ap.id, ap.survey_id, sv.title, COALESCE(c.name, 'All my classes') AS cls, ap.text, ap.created_at "
+        "FROM action_plans ap JOIN surveys sv ON sv.id = ap.survey_id LEFT JOIN classes c ON c.id = ap.class_id "
+        "WHERE ap.teacher_id = ? ORDER BY ap.id DESC", (int(teacher_id),)).fetchall()
+    conn.close()
+    return [dict(r) for r in rows]
