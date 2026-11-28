@@ -772,3 +772,10 @@ def recent_actions(limit=50):
                         "ORDER BY id DESC LIMIT ?", (limit,)).fetchall()
     conn.close()
     return [dict(r) for r in rows]
+
+
+def log_report_sent(teacher_id, actor="host"):
+    """Writes the sending of a report to the audit log (no email address in the log)."""
+    def action(conn):
+        log_action(conn, actor, "send_report", "teacher", teacher_id)
+    _run(action)
