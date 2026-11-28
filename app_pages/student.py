@@ -12,7 +12,9 @@ from utils.config import (
     STUDENTS_FILE, STUDENT_COLS, SURVEY_COLS, SURVEYS_FILE,
     TEACHERS_FILE, TEACHER_COLS,
 )
-from utils.storage import load_data, save_data
+from utils.storage import (
+    AlreadySubmitted, SurveyNotAvailable, load_data, session_ok, submit_survey, update_answers,
+)
 
 
 # ---------- Answer codes ----------
@@ -47,9 +49,11 @@ def student_login():
 
     if st.session_state.get("student_user"):
         me = students[students["username"] == st.session_state["student_user"]]
-        if not me.empty:
+        if not me.empty and session_ok(me.iloc[0], st.session_state.get("student_version")):
             return me.iloc[0]
+        # account disabled, deleted or password changed: this login has ended
         st.session_state.pop("student_user", None)
+        st.info("Your session has ended. Please log in again.")
 
     st.subheader("Student Login")
     st.caption("Use the username and password given to you by your school.")
@@ -62,8 +66,11 @@ def student_login():
         me = students[students["username"] == username.strip().lower()]
         if me.empty or not check_password(password, me.iloc[0]["password"]):
             st.error("Wrong username or password.")
+        elif me.iloc[0]["active"] == "no":
+            st.error("This account has been disabled. Please contact the school administration.")
         else:
             st.session_state["student_user"] = me.iloc[0]["username"]
+            st.session_state["student_version"] = me.iloc[0]["session_version"]
             st.rerun()
     return None
 
@@ -199,11 +206,12 @@ def student_page():
         st.subheader("📝 Survey")
         row = mine[mine["survey_id"] == survey_id]
         if row.empty:
-            st.error("This survey is not available for your class.")
+            st.error("Survey not found.")
         elif survey_id in done_ids:
             st.success("✅ You already answered this survey. Use your answer code below to view or change it.")
         elif not is_open(row.iloc[0], now_s):
-            st.warning("🔒 This survey is closed.")
+            st.warning("🔒 This survey has been closed by the school administrator. "
+                       "You can no longer submit a response.")
         else:
             s = row.iloc[0]
             st.info(f"**{s['title']}** · {s['subject']} · Teacher: {s['teacher']} · "
@@ -212,35 +220,16 @@ def student_page():
             if result:
                 answers, wants_help = result
                 code = make_code()
-                today = datetime.now().strftime("%Y-%m-%d")
-
-                # 1) anonymous answer: no name, only the date, plus the hashed private code
-                new_row = {"timestamp": today, "class": my_class, "student": "",
-                           "subject": s["subject"], "teacher": s["teacher"],
-                           "survey_id": s["survey_id"], "code": code_hash(code)}
-                for key in QUESTION_BANK:
-                    new_row[key] = str(answers.get(key, "") or "").strip()
-                responses = load_data(RESPONSES_FILE, RESPONSE_COLS)
-                responses = pd.concat([responses, pd.DataFrame([new_row])], ignore_index=True)
-                save_data(responses.sample(frac=1), RESPONSES_FILE)
-
-                # 2) completion record: who answered, but no answers
-                done = load_data(COMPLETIONS_FILE, COMPLETION_COLS)
-                new_done = pd.DataFrame([{
-                    "timestamp": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
-                    "student": student_id, "class": my_class,
-                    "subject": s["subject"], "survey_id": s["survey_id"],
-                }])
-                save_data(pd.concat([done, new_done], ignore_index=True), COMPLETIONS_FILE)
-
-                # 3) help request: only name, class, subject and date. No answers.
-                if wants_help:
-                    helps = load_data(HELP_FILE, HELP_COLS)
-                    new_help = pd.DataFrame([{"date": today, "student": student_id,
-                                              "class": my_class, "subject": s["subject"],
-                                              "status": "open"}])
-                    save_data(pd.concat([helps, new_help], ignore_index=True), HELP_FILE)
-
+                try:
+                    # checked and saved on the server: who answered, what was answered (no name),
+                    # and the help request. All together, or nothing.
+                    submit_survey(me["username"], s["survey_id"], answers, wants_help, code_hash(code))
+                except AlreadySubmitted:
+                    st.error("You have already submitted this survey.")
+                    st.stop()
+                except SurveyNotAvailable as problem:
+                    st.error(str(problem))
+                    st.stop()
                 st.session_state["last_code"] = code
                 st.query_params.clear()
                 st.rerun()
@@ -271,9 +260,11 @@ def student_page():
             result = survey_form(s, "edit_answers", old)
             if result:
                 answers, _ = result
-                for key in QUESTION_BANK:
-                    responses.at[idx, key] = str(answers.get(key, "") or "").strip()
-                save_data(responses, RESPONSES_FILE)
+                try:
+                    update_answers(code_hash(typed), answers)
+                except SurveyNotAvailable as problem:
+                    st.error(str(problem))
+                    st.stop()
                 st.success("✅ Your answers were updated. They are still anonymous.")
         else:
             st.warning("🔒 This survey is closed, so your answers can no longer be changed.")

@@ -1,25 +1,358 @@
+import json
 import os
+import secrets
+import sqlite3
+from datetime import datetime
 
 import pandas as pd
 
 from utils.auth import hash_password, new_password
 from utils.config import (
-    CLASSES, COMPLETION_COLS, COMPLETIONS_FILE, STUDENTS_FILE,
-    STUDENT_COLS, TEACHERS_FILE, TEACHER_COLS,
+    CLASSES, COMPLETION_COLS, COMPLETIONS_FILE, HELP_FILE, QUESTION_BANK, RESPONSES_FILE,
+    STUDENTS_FILE, STUDENT_COLS, SURVEYS_FILE, TEACHERS_FILE, TEACHER_COLS,
 )
+from utils.database import get_conn, init_db
+
+init_db()  # makes sure data/visionmap.db and all tables exist
+
+ANSWER_KEYS = list(QUESTION_BANK.keys())
+
+
+class AlreadySubmitted(Exception):
+    """Raised when a student tries to submit the same survey a second time."""
+
+
+class SurveyNotAvailable(Exception):
+    """Raised when a survey is closed, not published or not for this student's class."""
+
+
+# =====================================================================
+#  READING: every table is returned as a pandas table with the same
+#  columns the pages used with the old CSV files (+ a hidden "_id").
+# =====================================================================
+LOAD_SQL = {
+    TEACHERS_FILE: """
+        SELECT t.id AS _id, t.first_name, t.last_name, COALESCE(s.name, '') AS subject,
+               COALESCE(t.email, '') AS email, COALESCE(t.username, '') AS username,
+               COALESCE(t.password_hash, '') AS password,
+               CASE t.active WHEN 1 THEN 'yes' ELSE 'no' END AS active, t.session_version
+        FROM teachers t LEFT JOIN subjects s ON s.id = t.subject_id ORDER BY t.id""",
+    STUDENTS_FILE: """
+        SELECT st.id AS _id, st.first_name, st.last_name, COALESCE(c.name, '') AS class,
+               COALESCE(st.username, '') AS username, COALESCE(st.password_hash, '') AS password,
+               CASE st.active WHEN 1 THEN 'yes' ELSE 'no' END AS active, st.session_version
+        FROM students st LEFT JOIN classes c ON c.id = st.class_id ORDER BY st.id""",
+    SURVEYS_FILE: """
+        SELECT sv.id AS survey_id, sv.title, COALESCE(sb.name, '') AS subject,
+               COALESCE(t.first_name || ' ' || t.last_name, '') AS teacher,
+               COALESCE(sv.topic, '') AS topic, sv.created_at AS created,
+               COALESCE((SELECT GROUP_CONCAT(name, ',') FROM
+                   (SELECT c.name FROM survey_classes sc JOIN classes c ON c.id = sc.class_id
+                    WHERE sc.survey_id = sv.id ORDER BY c.name)), '') AS classes,
+               COALESCE(sv.questions, '') AS questions, sv.status, COALESCE(sv.deadline, '') AS deadline
+        FROM surveys sv LEFT JOIN subjects sb ON sb.id = sv.subject_id
+        LEFT JOIN teachers t ON t.id = sv.teacher_id ORDER BY sv.created_at""",
+    COMPLETIONS_FILE: """
+        SELECT cp.id AS _id, cp.submitted_at AS timestamp,
+               CASE WHEN st.id IS NULL THEN ''
+                    ELSE st.first_name || ' ' || st.last_name || ' (' || COALESCE(sc.name, '') || ')' END AS student,
+               COALESCE(c.name, '') AS class, COALESCE(sb.name, '') AS subject,
+               COALESCE(cp.survey_id, '') AS survey_id
+        FROM completions cp LEFT JOIN students st ON st.id = cp.student_id
+        LEFT JOIN classes sc ON sc.id = st.class_id
+        LEFT JOIN classes c ON c.id = cp.class_id LEFT JOIN subjects sb ON sb.id = cp.subject_id
+        ORDER BY cp.submitted_at""",
+    HELP_FILE: """
+        SELECT h.id AS _id, h.created_on AS date,
+               st.first_name || ' ' || st.last_name || ' (' || COALESCE(sc.name, '') || ')' AS student,
+               COALESCE(c.name, '') AS class, COALESCE(sb.name, '') AS subject, h.status
+        FROM help_requests h JOIN students st ON st.id = h.student_id
+        LEFT JOIN classes sc ON sc.id = st.class_id
+        LEFT JOIN classes c ON c.id = h.class_id LEFT JOIN subjects sb ON sb.id = h.subject_id
+        ORDER BY h.id""",
+    RESPONSES_FILE: """
+        SELECT r.id AS _id, r.answered_on AS timestamp, COALESCE(c.name, '') AS class, '' AS student,
+               COALESCE(sb.name, '') AS subject, COALESCE(t.first_name || ' ' || t.last_name, '') AS teacher,
+               COALESCE(r.survey_id, '') AS survey_id, COALESCE(r.code_hash, '') AS code, r.answers
+        FROM responses r LEFT JOIN classes c ON c.id = r.class_id
+        LEFT JOIN subjects sb ON sb.id = r.subject_id LEFT JOIN teachers t ON t.id = r.teacher_id""",
+}
+
 
 def load_data(path, columns):
-    if os.path.exists(path):
+    """Reads one table from the database (old CSV path names are still used as names)."""
+    if path in LOAD_SQL:
+        conn = get_conn()
+        df = pd.read_sql_query(LOAD_SQL[path], conn)
+        conn.close()
+        if path == RESPONSES_FILE:
+            answers = pd.DataFrame([json.loads(a or "{}") for a in df["answers"]], index=df.index)
+            df = pd.concat([df.drop(columns=["answers"]), answers], axis=1)
+        df = df.astype(str).replace({"None": "", "nan": ""})
+    elif os.path.exists(path) and os.path.getsize(path) > 0:
         df = pd.read_csv(path, dtype=str).fillna("")
-        for col in columns:
-            if col not in df.columns:
-                df[col] = ""
-        return df
-    return pd.DataFrame(columns=columns)
+    else:
+        df = pd.DataFrame(columns=columns)
+    for col in columns:
+        if col not in df.columns:
+            df[col] = ""
+    return df
+
+
+# =====================================================================
+#  WRITING
+# =====================================================================
+def _ids(conn, table):
+    return {r["name"]: r["id"] for r in conn.execute(f"SELECT id, name FROM {table}")}
+
+
+def _get_or_add(conn, table, name):
+    if not name:
+        return None
+    row = conn.execute(f"SELECT id FROM {table} WHERE name = ?", (name,)).fetchone()
+    if row:
+        return row["id"]
+    return conn.execute(f"INSERT INTO {table} (name) VALUES (?)", (name,)).lastrowid
+
+
+def _teacher_ids(conn):
+    return {f"{r['first_name']} {r['last_name']}": r["id"]
+            for r in conn.execute("SELECT id, first_name, last_name FROM teachers")}
+
+
+def _student_ids(conn):
+    return {f"{r['first_name']} {r['last_name']} ({r['cls']})": r["id"] for r in conn.execute(
+        "SELECT st.id, st.first_name, st.last_name, COALESCE(c.name, '') AS cls "
+        "FROM students st LEFT JOIN classes c ON c.id = st.class_id")}
+
+
+def _rows(df):
+    df = df.copy()
+    if "_id" not in df.columns:
+        df["_id"] = ""
+    return df.fillna("").astype(str).replace({"nan": "", "None": ""}).to_dict("records")
+
+
+def _save_people(conn, df, table):
+    """Teachers or students: update changed rows, add new rows, remove rows that are gone."""
+    is_teacher = table == "teachers"
+    kept = set()
+    for r in _rows(df):
+        active = 0 if r.get("active") == "no" else 1
+        group = (_get_or_add(conn, "subjects", r.get("subject", "")) if is_teacher
+                 else _get_or_add(conn, "classes", r.get("class", "")))
+        group_col = "subject_id" if is_teacher else "class_id"
+        email = r.get("email", "") if is_teacher else None
+        if r["_id"]:
+            pid = int(r["_id"])
+            old = conn.execute(f"SELECT password_hash, {group_col} AS g FROM {table} WHERE id = ?",
+                               (pid,)).fetchone()
+            if old is None:
+                continue
+            new_pw = r.get("password", "") or None
+            bump = 1 if (old["password_hash"] or None) != new_pw else 0  # new password = old logins end
+            conn.execute(
+                f"UPDATE {table} SET first_name = ?, last_name = ?, {group_col} = ?, username = ?, "
+                f"password_hash = ?, active = ?, session_version = session_version + ?"
+                + (", email = ?" if is_teacher else "") + " WHERE id = ?",
+                (r["first_name"], r["last_name"], group, r.get("username", "") or None, new_pw, active, bump)
+                + ((email,) if is_teacher else ()) + (pid,))
+            if is_teacher and old["g"] != group:
+                conn.execute("DELETE FROM teacher_classes WHERE teacher_id = ?", (pid,))
+                _assign_all_classes(conn, pid, group)
+        else:
+            cols = ["first_name", "last_name", group_col, "username", "password_hash", "active"]
+            vals = [r["first_name"], r["last_name"], group, r.get("username", "") or None,
+                    r.get("password", "") or None, active]
+            if is_teacher:
+                cols.append("email")
+                vals.append(email)
+            pid = conn.execute(f"INSERT INTO {table} ({', '.join(cols)}) VALUES ({', '.join('?' * len(cols))})",
+                               vals).lastrowid
+            if is_teacher:
+                _assign_all_classes(conn, pid, group)
+        kept.add(pid)
+    for row in conn.execute(f"SELECT id FROM {table}").fetchall():
+        if row["id"] not in kept:
+            conn.execute(f"DELETE FROM {table} WHERE id = ?", (row["id"],))
+
+
+def _assign_all_classes(conn, teacher_id, subject_id):
+    """For now a teacher teaches their subject in every class (same as before)."""
+    if subject_id is None:
+        return
+    for cid in _ids(conn, "classes").values():
+        conn.execute("INSERT OR IGNORE INTO teacher_classes VALUES (?, ?, ?)", (teacher_id, cid, subject_id))
+
+
+def _save_surveys(conn, df):
+    teachers = _teacher_ids(conn)
+    for r in _rows(df):
+        status = r.get("status") if r.get("status") in ("draft", "published", "closed", "archived") else "draft"
+        conn.execute(
+            "INSERT INTO surveys (id, title, subject_id, teacher_id, topic, questions, status, deadline, created_at) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET title = excluded.title, "
+            "subject_id = excluded.subject_id, teacher_id = excluded.teacher_id, topic = excluded.topic, "
+            "questions = excluded.questions, status = excluded.status, deadline = excluded.deadline",
+            (r["survey_id"], r["title"], _get_or_add(conn, "subjects", r.get("subject", "")),
+             teachers.get(r.get("teacher", "")), r.get("topic", ""), r.get("questions", ""), status,
+             r.get("deadline", "") or None, r.get("created", "") or datetime.now().strftime("%Y-%m-%d %H:%M")))
+        conn.execute("DELETE FROM survey_classes WHERE survey_id = ?", (r["survey_id"],))
+        for c in [c for c in r.get("classes", "").split(",") if c]:
+            conn.execute("INSERT OR IGNORE INTO survey_classes VALUES (?, ?)",
+                         (r["survey_id"], _get_or_add(conn, "classes", c)))
+
+
+def _save_completions(conn, df):
+    students = _student_ids(conn)
+    for r in _rows(df):
+        if r["_id"]:
+            continue  # already in the database
+        conn.execute(
+            "INSERT INTO completions (survey_id, student_id, class_id, subject_id, submitted_at) VALUES (?, ?, ?, ?, ?)",
+            (r.get("survey_id", "") or None, students.get(r.get("student", "")),
+             _get_or_add(conn, "classes", r.get("class", "")), _get_or_add(conn, "subjects", r.get("subject", "")),
+             r.get("timestamp", "") or datetime.now().strftime("%Y-%m-%d %H:%M:%S")))
+
+
+def _new_response_id(conn):
+    """Random ids, so the order of responses can never be matched to the order of completions."""
+    while True:
+        rid = secrets.randbits(62)
+        if not conn.execute("SELECT 1 FROM responses WHERE id = ?", (rid,)).fetchone():
+            return rid
+
+
+def _insert_response(conn, survey_id, class_id, subject_id, teacher_id, day, code_hash, answers):
+    conn.execute(
+        "INSERT INTO responses (id, survey_id, class_id, subject_id, teacher_id, answered_on, code_hash, answers) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        (_new_response_id(conn), survey_id or None, class_id, subject_id, teacher_id, day,
+         code_hash or None, json.dumps(answers)))
+
+
+def _save_responses(conn, df):
+    teachers = _teacher_ids(conn)
+    old = {str(r["id"]): r["answers"] for r in conn.execute("SELECT id, answers FROM responses")}
+    for r in _rows(df):
+        answers = {k: r[k] for k in ANSWER_KEYS if r.get(k, "") != ""}
+        if r["_id"]:
+            if r["_id"] in old and json.loads(old[r["_id"]]) != answers:
+                conn.execute("UPDATE responses SET answers = ? WHERE id = ?", (json.dumps(answers), int(r["_id"])))
+        else:
+            _insert_response(conn, r.get("survey_id", ""), _get_or_add(conn, "classes", r.get("class", "")),
+                             _get_or_add(conn, "subjects", r.get("subject", "")),
+                             teachers.get(r.get("teacher", "")), r.get("timestamp", "")[:10],
+                             r.get("code", ""), answers)
+
+
+def _save_help(conn, df):
+    students = _student_ids(conn)
+    for r in _rows(df):
+        status = r.get("status") if r.get("status") in ("open", "handled") else "open"
+        if r["_id"]:
+            conn.execute("UPDATE help_requests SET status = ? WHERE id = ?", (status, int(r["_id"])))
+        elif students.get(r.get("student", "")):
+            conn.execute(
+                "INSERT INTO help_requests (student_id, class_id, subject_id, created_on, status) VALUES (?, ?, ?, ?, ?)",
+                (students[r["student"]], _get_or_add(conn, "classes", r.get("class", "")),
+                 _get_or_add(conn, "subjects", r.get("subject", "")), r.get("date", ""), status))
+
+
+SAVERS = {
+    TEACHERS_FILE: lambda conn, df: _save_people(conn, df, "teachers"),
+    STUDENTS_FILE: lambda conn, df: _save_people(conn, df, "students"),
+    SURVEYS_FILE: _save_surveys,
+    COMPLETIONS_FILE: _save_completions,
+    RESPONSES_FILE: _save_responses,
+    HELP_FILE: _save_help,
+}
 
 
 def save_data(df, path):
-    df.to_csv(path, index=False)
+    """Saves a table into the database. Everything is saved together or not at all."""
+    if path not in SAVERS:
+        df.to_csv(path, index=False)
+        return
+    conn = get_conn()
+    try:
+        with conn:
+            SAVERS[path](conn, df)
+    finally:
+        conn.close()
+
+
+# =====================================================================
+#  STUDENT ACTIONS (checked on the server every time)
+# =====================================================================
+def _open_survey_for(conn, student_id, survey_id, now_s):
+    """Returns the survey row if this student may answer it right now, otherwise raises."""
+    row = conn.execute(
+        "SELECT sv.*, st.class_id AS student_class FROM surveys sv, students st "
+        "WHERE sv.id = ? AND st.id = ? AND st.active = 1", (survey_id, student_id)).fetchone()
+    if row is None or row["status"] != "published":
+        raise SurveyNotAvailable("Survey not found.")
+    if not conn.execute("SELECT 1 FROM survey_classes WHERE survey_id = ? AND class_id = ?",
+                        (survey_id, row["student_class"])).fetchone():
+        raise SurveyNotAvailable("Survey not found.")
+    if row["deadline"] and now_s > row["deadline"]:
+        raise SurveyNotAvailable("This survey is closed. You can no longer submit a response.")
+    return row
+
+
+def submit_survey(username, survey_id, answers, wants_help, code_hash):
+    """Saves one survey submission: who answered (completions), what was answered (responses)
+    and an optional help request. All three are saved together, or nothing is saved."""
+    now = datetime.now()
+    conn = get_conn()
+    try:
+        with conn:
+            me = conn.execute("SELECT id, class_id FROM students WHERE username = ? AND active = 1",
+                              (username,)).fetchone()
+            if me is None:
+                raise SurveyNotAvailable("Your account is not active.")
+            sv = _open_survey_for(conn, me["id"], survey_id, now.strftime("%Y-%m-%d %H:%M"))
+            try:
+                conn.execute(
+                    "INSERT INTO completions (survey_id, student_id, class_id, subject_id, submitted_at) "
+                    "VALUES (?, ?, ?, ?, ?)",
+                    (survey_id, me["id"], me["class_id"], sv["subject_id"], now.strftime("%Y-%m-%d %H:%M:%S")))
+            except sqlite3.IntegrityError:
+                raise AlreadySubmitted("You have already submitted this survey.")
+            clean = {k: str(v).strip() for k, v in answers.items() if k in QUESTION_BANK and v not in (None, "")}
+            _insert_response(conn, survey_id, me["class_id"], sv["subject_id"], sv["teacher_id"],
+                             now.strftime("%Y-%m-%d"), code_hash, clean)
+            if wants_help:
+                conn.execute(
+                    "INSERT INTO help_requests (student_id, class_id, subject_id, survey_id, created_on) "
+                    "VALUES (?, ?, ?, ?, ?)",
+                    (me["id"], me["class_id"], sv["subject_id"], survey_id, now.strftime("%Y-%m-%d")))
+    finally:
+        conn.close()
+
+
+def update_answers(code_hash, answers):
+    """Changes the answers that belong to a private answer code, only while the survey is open."""
+    now_s = datetime.now().strftime("%Y-%m-%d %H:%M")
+    conn = get_conn()
+    try:
+        with conn:
+            row = conn.execute(
+                "SELECT r.id, sv.status, sv.deadline FROM responses r JOIN surveys sv ON sv.id = r.survey_id "
+                "WHERE r.code_hash = ?", (code_hash,)).fetchone()
+            if row is None:
+                raise SurveyNotAvailable("No answers found for this code.")
+            if row["status"] != "published" or (row["deadline"] and now_s > row["deadline"]):
+                raise SurveyNotAvailable("This survey is closed, so your answers can no longer be changed.")
+            clean = {k: str(v).strip() for k, v in answers.items() if k in QUESTION_BANK and v not in (None, "")}
+            conn.execute("UPDATE responses SET answers = ? WHERE id = ?", (json.dumps(clean), row["id"]))
+    finally:
+        conn.close()
+
+
+def session_ok(row, saved_version):
+    """A login stays valid only while the account is active and the password was not changed."""
+    return row.get("active", "yes") != "no" and str(row.get("session_version", "")) == str(saved_version)
 
 
 def load_demo_data():

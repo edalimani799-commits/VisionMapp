@@ -9,7 +9,7 @@ from utils.auth import check_password
 from utils.config import (
     CLASSES, RESPONSE_COLS, RESPONSES_FILE, TEACHERS_FILE, TEACHER_COLS,
 )
-from utils.storage import load_data
+from utils.storage import load_data, session_ok
 
 def teacher_login():
     """Shows the teacher login form. Returns the logged-in teacher row, or None."""
@@ -17,9 +17,11 @@ def teacher_login():
 
     if st.session_state.get("teacher_user"):
         me = teachers[teachers["username"] == st.session_state["teacher_user"]]
-        if not me.empty:
+        if not me.empty and session_ok(me.iloc[0], st.session_state.get("teacher_version")):
             return me.iloc[0]
+        # account disabled, deleted or password changed: this login has ended
         st.session_state.pop("teacher_user", None)
+        st.info("Your session has ended. Please log in again.")
 
     st.subheader("Teacher Login")
     st.caption("Use the username and password given to you by the school administration.")
@@ -36,6 +38,7 @@ def teacher_login():
             st.error("This account has been disabled. Please contact the school administration.")
         else:
             st.session_state["teacher_user"] = row.iloc[0]["username"]
+            st.session_state["teacher_version"] = row.iloc[0]["session_version"]
             st.rerun()
     return None
 

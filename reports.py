@@ -48,12 +48,10 @@ def smart_summary(data):
 
     return text + f" (Based on {total} responses.)"
 def show_reports():
-    path = "data/responses.csv"
-    if not os.path.exists(path):
-        st.info("No responses yet.")
-        return
+    from utils.config import RESPONSE_COLS, RESPONSES_FILE
+    from utils.storage import load_data
 
-    df = pd.read_csv(path, dtype=str).fillna("")
+    df = load_data(RESPONSES_FILE, RESPONSE_COLS)
     if df.empty:
         st.info("No responses yet.")
         return

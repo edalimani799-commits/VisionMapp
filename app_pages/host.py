@@ -512,7 +512,8 @@ def host_page():
                 st.success("Teacher saved.")
             else:
                 st.warning("Please fill in all fields.")
-        st.dataframe(teachers.drop(columns=["password"]), hide_index=True)
+        st.dataframe(teachers.drop(columns=["password", "_id", "session_version"], errors="ignore"),
+                     hide_index=True)
 
     # --- Students ---
     with tab3:
@@ -533,7 +534,8 @@ def host_page():
                 st.success("Student saved.")
             else:
                 st.warning("Please fill in all fields.")
-        st.dataframe(students.drop(columns=["password"]), hide_index=True)
+        st.dataframe(students.drop(columns=["password", "_id", "session_version"], errors="ignore"),
+                     hide_index=True)
     # --- Surveys ---
     with tab_surveys:
         teachers = load_data(TEACHERS_FILE, TEACHER_COLS)
