@@ -104,6 +104,27 @@ def ai_box(row, answered, insight):
         st.rerun()
 
 
+def anonymous_answers(row):
+    """H1: the Host can read individual answers, but never who wrote them.
+    No names, no dates, shuffled order, and classes with fewer than 5 answers stay hidden."""
+    data = survey_responses(row["survey_id"])
+    q_keys = [k for k in str(row["questions"]).split(",") if k in QUESTION_BANK]
+    counts = data["class"].value_counts()
+    ok_classes = sorted(c for c, n in counts.items() if n >= 5)
+    hidden = sorted(c for c, n in counts.items() if n < 5)
+    pick = st.selectbox("Class", ["All classes"] + ok_classes, key=f"anon_cls_{row['survey_id']}")
+    # small classes are left out of "All classes" too, so they cannot be found by subtracting
+    view = data[data["class"].isin(ok_classes)] if pick == "All classes" else data[data["class"] == pick]
+    if len(view) < 5:
+        st.info("🔒 Fewer than 5 answers. They are hidden to protect student privacy.")
+        return
+    table = view[[k for k in q_keys if k in view.columns]].sample(frac=1, random_state=7)
+    table.columns = [f"{n}. {QUESTION_BANK[k]['text']}" for n, k in enumerate(table.columns, start=1)]
+    st.dataframe(table.replace("", "–"), hide_index=True)
+    st.caption(f"{len(view)} anonymous answers in random order, without names or dates. "
+               + (f"Not shown (fewer than 5 answers): {', '.join(hidden)}." if hidden else ""))
+
+
 def survey_card(row, state, answered, insight=None):
     """One survey in the Host's list, with the actions allowed in its current state."""
     sid, title = row["survey_id"], row["title"]
@@ -181,6 +202,8 @@ def survey_card(row, state, answered, insight=None):
         if state in ("open", "closed"):
             st.divider()
             ai_box(row, answered, insight)
+            if answered >= 5 and st.checkbox("👁️ Show anonymous answers", key=f"anon_{sid}"):
+                anonymous_answers(row)
             st.divider()
 
         if state != "archived":

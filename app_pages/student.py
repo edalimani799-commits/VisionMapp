@@ -3,7 +3,7 @@ import secrets
 
 import streamlit as st
 import pandas as pd
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from utils.auth import check_password
 from utils.config import (
@@ -157,7 +157,10 @@ def student_page():
     # ---- My Surveys ----
     surveys = load_data(SURVEYS_FILE, SURVEY_COLS)
     done = load_data(COMPLETIONS_FILE, COMPLETION_COLS)
-    done_ids = set(done[done["student"] == student_id]["survey_id"].tolist())
+    my_done = done[done["student"] == student_id]
+    done_ids = set(my_done["survey_id"].tolist())
+    done_when = dict(zip(my_done["survey_id"], my_done["timestamp"].str[:10]))
+    soon_s = (datetime.now() + timedelta(hours=24)).strftime("%Y-%m-%d %H:%M")
     published = surveys[surveys["status"] == "published"]
     mine = published[published["classes"].apply(lambda c: my_class in str(c).split(","))]
 
@@ -173,19 +176,32 @@ def student_page():
         o3.metric("Pending", total - completed)
         o4.metric("Completion", f"{round(completed / total * 100)}%")
 
+        # S4: surveys that close within 24 hours and are not answered yet
+        due = [x for _, x in mine.iterrows() if x["survey_id"] not in done_ids and is_open(x, now_s)
+               and x["deadline"] and x["deadline"] <= soon_s]
+        if due:
+            st.warning(f"⏰ {len(due)} survey(s) close within 24 hours: " + ", ".join(f"**{x['title']}**" for x in due))
+
+        # rule 99: filter surveys by subject
+        subject_pick = st.selectbox("Filter by subject", ["All subjects"] + sorted(mine["subject"].unique()),
+                                    key="student_subject")
+        shown = mine if subject_pick == "All subjects" else mine[mine["subject"] == subject_pick]
+
         def show_list(rows, tab):
             if rows.empty:
                 st.info("Nothing here.")
                 return
             for _, s in rows.iloc[::-1].iterrows():
                 if s["survey_id"] in done_ids:
-                    status = "✅ Successfully Done"
+                    status = f"✅ Completed · submitted on {done_when.get(s['survey_id'], '')}"
+                elif is_open(s, now_s) and s["deadline"] and s["deadline"] <= soon_s:
+                    status = f"⏰ **Due soon** · closes {nice(s['deadline'])}"
                 elif is_open(s, now_s):
                     status = f"⏳ Not done yet · closes {nice(s['deadline'])}"
                 else:
-                    status = "🔒 Closed"
-                st.markdown(f"**{s['title']}** · {s['subject']} · Teacher: {s['teacher']}  \n"
-                            f"Topic: {s['topic']} · Sent: {s['created']}  \n{status}")
+                    status = "🔒 Closed · you can no longer submit a response"
+                st.markdown(f"**{s['title']}** · {s['subject']} · Teacher: {s['teacher'] or '–'}  \n"
+                            f"Topic: {s['topic']} · Sent: {s['created'][:10]}  \n{status}")
                 if s["survey_id"] not in done_ids and is_open(s, now_s):
                     if st.button("📝 Open survey", key=f"open_{tab}_{s['survey_id']}"):
                         st.query_params["survey"] = s["survey_id"]
@@ -194,11 +210,11 @@ def student_page():
 
         t_all, t_done, t_pending = st.tabs(["All surveys", "✅ Completed", "⏳ Pending"])
         with t_all:
-            show_list(mine, "all")
+            show_list(shown, "all")
         with t_done:
-            show_list(mine[mine["survey_id"].isin(done_ids)], "done")
+            show_list(shown[shown["survey_id"].isin(done_ids)], "done")
         with t_pending:
-            show_list(mine[~mine["survey_id"].isin(done_ids)], "pending")
+            show_list(shown[~shown["survey_id"].isin(done_ids)], "pending")
 
     # ---- Answer the chosen survey ----
     survey_id = st.query_params.get("survey", "")
