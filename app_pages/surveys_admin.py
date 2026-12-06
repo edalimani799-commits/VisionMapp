@@ -1,45 +1,102 @@
 """
-VisionMapp – Admin: Surveys (table + Google-Forms-like builder) and AI Insights.
+VisionMapp – Admin: Surveys.
 
-Rules kept from before:
-  - Question 1 is always "Did you understand today's lesson?" (all reports use it).
-  - A survey can be edited only while nobody has answered it.
+Screens (all inside the Admin panel, only for a logged-in Admin):
+  list      the survey table with filters, status tabs and a ⋮ menu per survey
+  builder   3 steps: Details -> Questions -> Review (saves itself while you type)
+  detail    tabs: Overview, Results, AI Insights, Responses, Report
+Plus the AI Insights page and the Question bank window.
+
+Rules:
+  - Question 1 is always the understanding question; it counts inside the 10-question limit.
+  - Bank questions are COPIED into a survey, so a later bank change never changes a survey.
+  - After the first response a survey's questions and settings are locked.
+  - A survey closes by itself when its deadline passes (worked out on the server on every load).
   - Individual answers are anonymous, hidden below 5 answers, and every opening is logged.
-  - The AI only explains numbers the app calculated. It can be switched off.
+  - All numbers are calculated by the app. The AI only explains them and can be switched off.
 """
 import html
+import json
 import secrets
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
+from io import BytesIO
 
 import pandas as pd
+import plotly.express as px
 import streamlit as st
 
 from utils.ai import AIUnavailable, ai_ready, ai_switched_on, confidence, generate_insight
-from utils.config import CLASSES, DEFAULT_QUESTIONS, QUESTION_BANK, SUBJECTS, SURVEYS_FILE, SURVEY_COLS, \
-    TEACHERS_FILE, TEACHER_COLS
+from utils.config import CLASSES, QUESTION_BANK, SUBJECTS, SURVEYS_FILE, SURVEY_COLS, answer_label
 from utils.exports import export_buttons, paginate
 from utils.storage import (
-    NotAllowed, add_custom_question, archive_survey, close_survey, delete_survey, latest_insights, load_data,
-    log_answers_view, publish_survey, reopen_survey, restore_survey, save_data, save_insight, set_setting,
-    survey_response_counts, survey_responses, survey_state, update_survey,
+    NotAllowed, add_custom_question, archive_survey, autosave_survey_form, autosaved_survey_forms, bank_questions,
+    bank_question_used, class_sizes, class_subject_teachers, close_survey, completions_by_survey_class,
+    delete_autosave, delete_survey, duplicate_survey, latest_insights, load_data, log_answers_view, publish_survey,
+    reopen_survey, restore_survey, save_bank_question, save_data, save_insight, set_bank_question_active,
+    set_setting, set_survey_owner, survey_delete_summary, survey_response_counts, survey_responses, survey_state,
+    update_survey,
 )
-from utils.styles import BLUE, PURPLE, _html, badge, page_title, stat_cards, status_tabs
+from utils.styles import BLUE, GREEN, ORANGE, PURPLE, RED, _html, badge, page_title, stat_cards
+
+try:  # drag and drop for the question order (pip install streamlit-sortables)
+    from streamlit_sortables import sort_items
+except ImportError:
+    sort_items = None
 
 MAX_QUESTIONS = 10
-TYPES = {"Multiple choice": "choice", "Short answer": "text", "Rating 1–5": "scale", "Yes / No": "yesno"}
+MIN_GROUP = 5
+STANDARD = "understood"
+TYPES = {"Multiple choice": "choice", "Checkboxes": "multiple", "Short answer": "text",
+         "Rating 1–5": "scale", "Yes / No": "yesno"}
 TYPE_NAMES = {v: k for k, v in TYPES.items()}
-STATE_PILL = {"draft": ("DRAFT", "grey"), "open": ("OPEN", "green"), "closed": ("CLOSED", "blue"),
-              "archived": ("ARCHIVED", "orange")}
+STATE_NAME = {"draft": "Draft", "open": "Active", "closed": "Closed", "archived": "Archived"}
+STATE_PILL = {"draft": ("DRAFT", "grey"), "open": ("ACTIVE", "green"), "closed": ("CLOSED", "orange"),
+              "archived": ("ARCHIVED", "dark")}
+TEMPLATES = {
+    "Lesson check": ["Which part of the lesson was the hardest for you?",
+                     "Which topic would you like to review again?",
+                     "How confident are you solving a similar problem on your own?",
+                     "Were there enough examples?", "Would you like extra practice on this topic?"],
+    "Teaching style": ["How clear were the explanations? (1 = not clear, 5 = very clear)",
+                       "Were there enough examples?", "How was the pace of the lesson?",
+                       "Which methods helped you most?", "Does the teacher check whether you understood?"],
+    "Homework and materials": ["How helpful were the lesson materials? (1 = not helpful, 5 = very helpful)",
+                               "How was the amount of homework?", "Was the homework related to the lesson?",
+                               "Which materials helped you most?"],
+}
 
-FORM_CSS = _html(f"""
+CSS = _html(f"""
 <style>
+.vm-pill.dark {{ background:#3A4256; color:#fff; }}
+.vm-bar {{ height:7px; background:#E6E9F0; border-radius:6px; overflow:hidden; margin-top:3px; }}
+.vm-bar span {{ display:block; height:100%; background:{GREEN}; border-radius:6px; }}
+.vm-small {{ font-size:.8rem; color:#6B7489; }}
+.vm-err {{ color:{RED}; font-size:.82rem; font-weight:600; margin:-8px 0 8px 0; }}
+.vm-steps2 {{ display:flex; gap:8px; margin:4px 0 14px 0; }}
+.vm-steps2 div {{ flex:1; text-align:center; padding:8px; border-radius:10px; background:#E6E9F0; color:#5C6577;
+  font-weight:700; font-size:.85rem; }}
+.vm-steps2 div.on {{ background:{PURPLE}; color:#fff; }} .vm-steps2 div.done {{ background:#E3F6E8; color:#1C8A3B; }}
 [class*="st-key-vm_form_head"] {{ background:#fff; border-radius:14px; border-top:10px solid {PURPLE};
   padding:18px 20px 8px 20px; box-shadow:0 2px 10px rgba(15,37,87,.08); }}
 [class*="st-key-vm_q_"] {{ background:#fff; border-radius:14px; border-left:6px solid {BLUE};
   padding:14px 18px 6px 18px; box-shadow:0 2px 10px rgba(15,37,87,.06); margin-bottom:6px; }}
-.vm-form-hint {{ color:#6B7489; font-size:.85rem; margin:-4px 0 6px 0; }}
+[class*="st-key-vm_q_std"] {{ border-left-color:{GREEN}; }}
+[class*="st-key-vm_preview"] {{ background:#fff; border-radius:16px; padding:18px 22px; max-width:640px;
+  margin:auto; box-shadow:0 2px 14px rgba(15,37,87,.10); }}
+@media (max-width: 700px) {{ [class*="st-key-vm_thead_sv"] {{ display:none; }}
+  [class*="st-key-vm_row_sv"] {{ border-radius:14px; margin-bottom:10px; }} }}
 </style>
 """)
+
+
+# =====================================================================
+#  small helpers
+# =====================================================================
+def _guard():
+    """Every Surveys action is for the Admin only (checked on the server on every run)."""
+    if not st.session_state.get("host_ok"):
+        st.error("Only the Admin can open this page.")
+        st.stop()
 
 
 def _now():
@@ -50,8 +107,14 @@ def _msg(kind, text):
     st.session_state["survey_msg"] = (kind, text)
 
 
+def _show_msg():
+    if st.session_state.get("survey_msg"):
+        kind, text = st.session_state.pop("survey_msg")
+        (st.success if kind == "ok" else st.error)(text)
+
+
 def _do(action, ok_text):
-    """Runs one survey action, then reloads the page with a message."""
+    _guard()
     try:
         action()
         _msg("ok", ok_text)
@@ -60,434 +123,933 @@ def _do(action, ok_text):
     st.rerun()
 
 
-def _short_date(text):
+def _go(view, sid=None):
+    st.session_state["sv_view"] = view
+    st.session_state["sv_id"] = sid
+
+
+def _e(text):
+    return html.escape(str(text))
+
+
+def _parse(text):
     try:
-        return datetime.strptime(text[:10], "%Y-%m-%d").strftime("%d %b %Y")
+        return datetime.strptime(str(text)[:16], "%Y-%m-%d %H:%M")
     except ValueError:
-        return "—"
+        try:
+            return datetime.strptime(str(text)[:10], "%Y-%m-%d")
+        except ValueError:
+            return None
+
+
+def _short(text):
+    d = _parse(text)
+    return d.strftime("%d %b %Y") if d else "—"
+
+
+def _time_left(deadline, state):
+    d = _parse(deadline)
+    if d is None:
+        return "No deadline"
+    if state in ("draft", "archived"):
+        return f"Due {d:%d %b}"
+    seconds = (d - datetime.now()).total_seconds()
+    if seconds > 0:
+        days = int(seconds // 86400)
+        if days >= 1:
+            return f"Closes in {days} day{'s' if days > 1 else ''}"
+        hours = int(seconds // 3600)
+        return f"Closes in {hours} h" if hours else "Closes in < 1 h"
+    ago = int(-seconds // 86400)
+    return "Closed today" if ago == 0 else f"Closed {ago} day{'s' if ago > 1 else ''} ago"
+
+
+def _progress(n, total):
+    pct = min(100, round(n / total * 100)) if total else 0
+    return (f"<span style='font-size:.85rem'><b>{n}</b>/{total}</span>"
+            f"<div class='vm-bar'><span style='width:{pct}%'></span></div>")
+
+
+def _keys(row):
+    return [k for k in str(row["questions"]).split(",") if k in QUESTION_BANK]
+
+
+def _label(q, value):
+    return q.get("labels", {}).get(value, value)
+
+
+def load_surveys():
+    """All surveys with their live state (a passed deadline = Closed), answers and expected answers."""
+    surveys = load_data(SURVEYS_FILE, SURVEY_COLS)
+    if surveys.empty:
+        for col in ("state", "answered", "expected", "grade"):
+            surveys[col] = []
+        return surveys
+    now_s = _now()
+    counts = survey_response_counts()
+    sizes = class_sizes()
+    surveys["state"] = [survey_state(r, now_s) for _, r in surveys.iterrows()]
+    surveys["answered"] = [counts.get(i, 0) for i in surveys["survey_id"]]
+    surveys["expected"] = [sum(sizes.get(c, 0) for c in str(cl).split(",") if c) for cl in surveys["classes"]]
+    surveys["grade"] = surveys["classes"].apply(lambda cl: ",".join(sorted({c[0] for c in str(cl).split(",") if c})))
+    return surveys
 
 
 # =====================================================================
-#  QUESTION BUILDER (looks like Google Forms)
+#  LIFECYCLE WINDOWS
 # =====================================================================
-def _start_builder(prefix, keys):
-    """Puts the questions of a survey (or the default ones) into the builder."""
-    questions = []
-    for key in ["understood"] + [k for k in keys if k != "understood"]:
-        if key in QUESTION_BANK:
-            q = QUESTION_BANK[key]
-            questions.append({"uid": secrets.token_hex(4), "key": key, "text": q["text"], "type": q["type"],
-                              "options": list(q.get("options", []))})
-    st.session_state[prefix] = questions
-
-
-def _move(prefix, i, step):
-    qs = st.session_state[prefix]
-    j = i + step
-    if 1 <= j < len(qs):  # question 1 never moves
-        qs[i], qs[j] = qs[j], qs[i]
-
-
-def _remove(prefix, i):
-    st.session_state[prefix].pop(i)
-
-
-def _add_blank(prefix):
-    st.session_state[prefix].append({"uid": secrets.token_hex(4), "key": None, "text": "", "type": "choice",
-                                     "options": ["Option 1", "Option 2"]})
-
-
-def _add_from_bank(prefix, pick_key):
-    key = st.session_state.get(pick_key)
-    if key in QUESTION_BANK:
-        q = QUESTION_BANK[key]
-        st.session_state[prefix].append({"uid": secrets.token_hex(4), "key": key, "text": q["text"],
-                                         "type": q["type"], "options": list(q.get("options", []))})
-    st.session_state[pick_key] = None
-
-
-def _question_cards(prefix):
-    """Draws one card per question. Changes are kept in st.session_state[prefix]."""
-    qs = st.session_state[prefix]
-    for i, q in enumerate(qs):
-        locked = q["key"] == "understood"
-        with st.container(key=f"vm_q_{prefix}_{q['uid']}"):
-            top = st.columns([6, 2.6], vertical_alignment="bottom")
-            q["text"] = top[0].text_input(f"Question {i + 1}", value=q["text"], disabled=locked,
-                                          key=f"{prefix}_text_{q['uid']}", placeholder="Untitled question")
-            names = list(TYPES)
-            q["type"] = TYPES[top[1].selectbox("Type", names, index=names.index(TYPE_NAMES[q["type"]]),
-                                               disabled=locked, key=f"{prefix}_type_{q['uid']}")]
-            if q["type"] == "choice":
-                text = st.text_area("Answer options (one per line)", value="\n".join(q["options"]), height=96,
-                                    disabled=locked, key=f"{prefix}_opts_{q['uid']}")
-                q["options"] = [o.strip() for o in text.splitlines() if o.strip()]
-            else:
-                hint = {"text": "✍️ Students write a short answer (max 500 characters).",
-                        "scale": "⭐ Students choose a number from 1 (low) to 5 (high).",
-                        "yesno": "🔘 Students choose Yes or No."}[q["type"]]
-                st.markdown(f'<div class="vm-form-hint">{hint}</div>', unsafe_allow_html=True)
-            if locked:
-                st.markdown('<div class="vm-form-hint">🔒 Always question 1, because every report uses it.</div>',
-                            unsafe_allow_html=True)
-            else:
-                b = st.columns([1, 1, 1, 6])
-                b[0].button("⬆", key=f"{prefix}_up_{q['uid']}", help="Move up", disabled=i <= 1,
-                            on_click=_move, args=(prefix, i, -1))
-                b[1].button("⬇", key=f"{prefix}_down_{q['uid']}", help="Move down", disabled=i == len(qs) - 1,
-                            on_click=_move, args=(prefix, i, 1))
-                b[2].button("🗑", key=f"{prefix}_del_{q['uid']}", help="Remove question",
-                            on_click=_remove, args=(prefix, i))
-
-    full = len(qs) >= MAX_QUESTIONS
-    a1, a2, a3 = st.columns([1.3, 2.2, 0.9], vertical_alignment="bottom")
-    a1.button("➕ Add question", key=f"{prefix}_add", on_click=_add_blank, args=(prefix,), disabled=full,
-              use_container_width=True)
-    used = {q["key"] for q in qs}
-    bank = [k for k in QUESTION_BANK if k not in used]
-    pick_key = f"{prefix}_bank"
-    a2.selectbox("Or add a ready-made question", bank, index=None, key=pick_key, disabled=full or not bank,
-                 format_func=lambda k: QUESTION_BANK[k]["text"], placeholder="Question bank…")
-    a3.button("Add", key=f"{prefix}_bank_add", on_click=_add_from_bank, args=(prefix, pick_key),
-              disabled=full or not bank, use_container_width=True)
-    st.caption(f"{len(qs)} of {MAX_QUESTIONS} questions.")
-
-
-def _builder_keys(prefix):
-    """Checks the questions and returns their keys. New or changed questions are saved to the bank."""
-    qs = st.session_state[prefix]
-    for n, q in enumerate(qs, start=1):
-        if not q["text"].strip():
-            raise NotAllowed(f"Question {n} has no text.")
-        if q["type"] == "choice" and len(q["options"]) < 2:
-            raise NotAllowed(f"Question {n} needs at least 2 answer options.")
-    keys = []
-    for q in qs:
-        same = (q["key"] in QUESTION_BANK and QUESTION_BANK[q["key"]]["text"] == q["text"].strip()
-                and QUESTION_BANK[q["key"]]["type"] == q["type"]
-                and list(QUESTION_BANK[q["key"]].get("options", [])) == (q["options"] if q["type"] == "choice" else []))
-        keys.append(q["key"] if same else add_custom_question(q["text"], q["type"], q["options"]))
-    return keys
-
-
-def _survey_builder(prefix, row=None):
-    """The whole form. row=None: a new survey. Returns nothing; saves and reloads on success."""
-    st.markdown(FORM_CSS, unsafe_allow_html=True)
-    teachers = load_data(TEACHERS_FILE, TEACHER_COLS)
-    teachers = teachers[teachers["active"] != "no"]
-    editing = row is not None
-
-    with st.container(key=f"vm_form_head_{prefix}"):
-        title = st.text_input("Survey title *", value=row["title"] if editing else "", key=f"{prefix}_title",
-                              placeholder="e.g. Equations – week 3")
-        topic = st.text_input("Lesson topic *", value=row["topic"] if editing else "", key=f"{prefix}_topic",
-                              placeholder="What was the lesson about?")
-        c1, c2 = st.columns(2)
-        if editing:
-            c1.text_input("Subject", value=row["subject"], disabled=True, key=f"{prefix}_subj_ro")
-            c2.text_input("Teacher", value=row["teacher"] or "—", disabled=True, key=f"{prefix}_teach_ro")
-            subj, teacher_name = row["subject"], row["teacher"]
-        else:
-            subj = c1.selectbox("Subject *", SUBJECTS, key=f"{prefix}_subj")
-            mine = teachers[teachers["subject"] == subj]
-            names = (mine["first_name"] + " " + mine["last_name"]).tolist()
-            teacher_name = c2.selectbox("Teacher *", names, key=f"{prefix}_teacher",
-                                        placeholder="No teacher for this subject" if not names else "Choose…")
-        c3, c4 = st.columns([2, 1])
-        old_classes = [c for c in str(row["classes"]).split(",") if c in CLASSES] if editing else CLASSES
-        classes = c3.multiselect("Send to classes *", CLASSES, default=old_classes, key=f"{prefix}_classes")
-        old_day = datetime.now().date() + timedelta(days=3)
-        if editing and row["deadline"] and row["deadline"] > _now():
-            old_day = datetime.strptime(row["deadline"][:10], "%Y-%m-%d").date()
-        day = c4.date_input("Deadline (closes 23:59) *", value=old_day, key=f"{prefix}_day",
-                            min_value=datetime.now().date())
-
-    st.markdown("#### Questions")
-    _question_cards(prefix)
-
-    st.divider()
-    b1, b2, b3 = st.columns([1, 1.3, 1.3])
-    if b1.button("Cancel", key=f"{prefix}_cancel", use_container_width=True):
-        st.session_state.pop(prefix, None)
+@st.dialog("🚀 Publish survey")
+def publish_dialog(r):
+    _guard()
+    st.markdown(f"Publish **{_e(r['title'])}** to {_e(r['classes'].replace(',', ', '))}?")
+    need = not r["deadline"] or r["deadline"] <= _now()
+    day = None
+    if need:
+        st.warning("This survey needs a new deadline in the future.")
+        day = st.date_input("Deadline (closes at 23:59)", value=date.today() + timedelta(days=3),
+                            min_value=date.today(), key=f"pubd_{r['survey_id']}")
+    c1, c2 = st.columns(2)
+    if c1.button("Cancel", use_container_width=True, key=f"pubno_{r['survey_id']}"):
         st.rerun()
-    save = b2.button("💾 Save as draft" if not editing else "💾 Save changes", key=f"{prefix}_save",
-                     use_container_width=True)
-    publish = (not editing or row["status"] == "draft") and b3.button(
-        "🚀 Save & publish", type="primary", key=f"{prefix}_pub", use_container_width=True)
-    if not (save or publish):
-        return
-    try:
-        if not title.strip() or not topic.strip():
-            raise NotAllowed("Please fill in the survey title and the lesson topic.")
-        if not classes:
-            raise NotAllowed("Please choose at least one class.")
-        if not editing and not teacher_name:
-            raise NotAllowed(f"There is no active {subj} teacher. Add one on the Teachers page first.")
-        keys = _builder_keys(prefix)
-        deadline = f"{day} 23:59"
-        if editing:
-            sid = row["survey_id"]
-            update_survey(sid, title, topic, classes, keys, deadline)
-        else:
-            sid = datetime.now().strftime("%Y%m%d%H%M%S")
-            save_data(pd.DataFrame([{
-                "survey_id": sid, "title": title.strip(), "subject": subj, "teacher": teacher_name,
-                "topic": topic.strip(), "classes": ",".join(classes), "questions": ",".join(keys),
-                "status": "draft", "created": _now(), "deadline": deadline}]), SURVEYS_FILE)
-        if publish:
-            publish_survey(sid)
-            _msg("ok", f"“{title.strip()}” is published. Students of {', '.join(classes)} can answer it now.")
-        else:
-            _msg("ok", f"“{title.strip()}” was saved" + (" as a draft." if not editing else "."))
-        st.session_state.pop(prefix, None)
+    if c2.button("Publish", type="primary", use_container_width=True, key=f"pubyes_{r['survey_id']}"):
+        _do(lambda: publish_survey(r["survey_id"], f"{day} 23:59" if day else None),
+            f"“{r['title']}” is published. Students can answer it now.")
+
+
+@st.dialog("🔒 Close survey")
+def close_dialog(r):
+    _guard()
+    st.markdown(f"Close **{_e(r['title'])}** now?")
+    st.info(f"Students can no longer answer. The {r['answered']} answers already sent are kept.")
+    c1, c2 = st.columns(2)
+    if c1.button("Cancel", use_container_width=True, key=f"clno_{r['survey_id']}"):
         st.rerun()
-    except NotAllowed as problem:
-        st.error(str(problem))
-
-
-@st.dialog("📝 Create a new survey", width="large")
-def create_survey_dialog():
-    if "qb_new" not in st.session_state:
-        _start_builder("qb_new", DEFAULT_QUESTIONS)
-    _survey_builder("qb_new")
-
-
-@st.dialog("✏️ Edit survey", width="large")
-def edit_survey_dialog(row, answered):
-    if answered:
-        st.info(f"🔒 {answered} student(s) have already answered “{row['title']}”, so its questions are locked "
-                "(otherwise the results would mix different questions). Create a new survey instead.")
-        return
-    if row["state"] == "archived":
-        st.info("🗄️ This survey is archived. Restore it first (👁️ Overview → Restore as draft).")
-        return
-    prefix = f"qb_{row['survey_id']}"
-    if prefix not in st.session_state:
-        _start_builder(prefix, [k for k in str(row["questions"]).split(",") if k])
-    _survey_builder(prefix, row)
-
-
-# =====================================================================
-#  OVERVIEW, DELETE and individual answers
-# =====================================================================
-def anonymous_answers(row):
-    """The Admin can read individual answers, but never who wrote them.
-    No names, no dates, shuffled order, classes with fewer than 5 answers stay hidden. Logged."""
-    data = survey_responses(row["survey_id"])
-    q_keys = [k for k in str(row["questions"]).split(",") if k in QUESTION_BANK]
-    counts = data["class"].value_counts()
-    ok_classes = sorted(c for c, n in counts.items() if n >= 5)
-    hidden = sorted(c for c, n in counts.items() if n < 5)
-    pick = st.selectbox("Class", ["All classes"] + ok_classes, key=f"anon_cls_{row['survey_id']}")
-    view = data[data["class"].isin(ok_classes)] if pick == "All classes" else data[data["class"] == pick]
-    if len(view) < 5:
-        st.info("🔒 Fewer than 5 answers. They are hidden to protect student privacy.")
-        return
-    st.warning("👁️ **This access is logged.** Answers are anonymous: no names, no dates, random order. "
-               "Use them only to improve teaching.")
-    logged = st.session_state.setdefault("answers_logged", set())
-    if (row["survey_id"], pick) not in logged:
-        log_answers_view(row["survey_id"], pick)
-        logged.add((row["survey_id"], pick))
-    table = view[[k for k in q_keys if k in view.columns]].sample(frac=1, random_state=7)
-    table.columns = [f"{n}. {QUESTION_BANK[k]['text']}" for n, k in enumerate(table.columns, start=1)]
-    st.dataframe(table.fillna("").astype(str).replace({"": "–", "None": "–", "nan": "–"}), hide_index=True)
-    st.caption(f"{len(view)} anonymous answers. "
-               + (f"Not shown (fewer than 5 answers): {', '.join(hidden)}." if hidden else ""))
-
-
-@st.dialog("👁️ Survey overview", width="large")
-def overview_dialog(row, answered, insight):
-    sid, state, title = row["survey_id"], row["state"], row["title"]
-    text, colour = STATE_PILL[state]
-    st.markdown(f"### {html.escape(title)} &nbsp; {badge(text, colour)}", unsafe_allow_html=True)
-    a, b = st.columns(2)
-    a.markdown(f"**Subject:** {row['subject']}  \n**Teacher:** {row['teacher'] or '—'}  \n"
-               f"**Topic:** {row['topic']}  \n**Classes:** {row['classes'] or '—'}")
-    b.markdown(f"**Created:** {row['created']} by Admin  \n**Deadline:** {row['deadline'] or 'not set'}  \n"
-               f"**Responses:** {answered}  \n**Survey ID:** `{sid}`")
-
-    q_list = [k for k in str(row["questions"]).split(",") if k in QUESTION_BANK]
-    st.markdown(f"**Questions ({len(q_list)})**")
-    for n, key in enumerate(q_list, start=1):
-        q = QUESTION_BANK[key]
-        extra = f" — {' / '.join(q['options'])}" if q["type"] == "choice" else ""
-        st.markdown(f"{n}. {q['text']} · *{TYPE_NAMES[q['type']]}{extra}*")
-
-    st.divider()
-    if state == "draft":
-        st.warning("📝 Draft: students cannot see it yet.")
-        need = not row["deadline"] or row["deadline"] <= _now()
-        day = st.date_input("Deadline (closes at 23:59)", value=datetime.now().date() + timedelta(days=3),
-                            key=f"ov_pub_{sid}") if need else None
-        if st.button("🚀 Publish survey", type="primary", key=f"ov_pub_btn_{sid}"):
-            _do(lambda: publish_survey(sid, f"{day} 23:59" if day else None),
-                f"“{title}” is published. Students can answer it now.")
-    elif state == "open":
-        st.success("✅ Open. Students see it on their page after logging in.")
-        if st.button("🔒 Close survey now", key=f"ov_close_{sid}"):
-            try:
-                close_survey(sid)
-                note = f"“{title}” is closed. Answers already sent are kept."
-                if answered >= 5 and ai_ready():  # the AI analysis runs when a survey closes
-                    ok, ai_text = run_ai(row)
-                    note += " " + ai_text
-                _msg("ok", note)
-            except NotAllowed as problem:
-                _msg("error", str(problem))
-            st.rerun()
-    elif state == "closed":
-        st.info("🔒 Closed. Students can no longer answer.")
-        c1, c2 = st.columns([2, 1], vertical_alignment="bottom")
-        day = c1.date_input("New deadline for reopening", value=datetime.now().date() + timedelta(days=3),
-                            key=f"ov_reopen_{sid}")
-        if c2.button("🔓 Reopen", key=f"ov_reopen_btn_{sid}", use_container_width=True):
-            _do(lambda: reopen_survey(sid, f"{day} 23:59"),
-                f"“{title}” is open again. Only students who have not answered yet can answer.")
-    else:
-        st.info("🗄️ Archived. Its questions, responses and reports are kept.")
-        if st.button("♻️ Restore as draft", key=f"ov_restore_{sid}"):
-            _do(lambda: restore_survey(sid), f"“{title}” is a draft again. Set a new deadline before publishing.")
-    if state not in ("archived",):
-        if st.button("🗄️ Archive", key=f"ov_archive_{sid}"):
-            _do(lambda: archive_survey(sid), f"“{title}” was archived.")
-
-    if state in ("open", "closed") and answered:
-        st.divider()
-        if insight:
-            st.caption(f"🤖 An AI insight exists for this survey ({insight['created_at'][:16]}). "
-                       "Open **AI Insights** in the menu to read it.")
-        if answered >= 5 and st.checkbox("👁️ Show individual responses (anonymous, access is logged)",
-                                         key=f"ov_anon_{sid}"):
-            anonymous_answers(row)
-        elif answered < 5:
-            st.caption("🔒 Individual responses appear after at least 5 answers.")
-
-
-@st.dialog("🗑️ Delete survey")
-def delete_survey_dialog(row, answered):
-    sid, title = row["survey_id"], row["title"]
-    st.error(f"**Delete “{title}” permanently?** This cannot be undone.\n\n"
-             f"**Will be deleted:** the survey, its questions, its {answered} responses, its reports and AI insights.\n\n"
-             "**Will be kept:** all other surveys, students and teachers.")
-    if row["state"] != "archived":
-        st.info("💡 Tip: **Archive** hides the survey but keeps all its answers. You can restore it later.")
-    c1, c2, c3 = st.columns(3)
-    if c1.button("Cancel", use_container_width=True, key=f"del_no_{sid}"):
+    if c2.button("Close survey", type="primary", use_container_width=True, key=f"clyes_{r['survey_id']}"):
+        _guard()
+        try:
+            close_survey(r["survey_id"])
+            note = f"“{r['title']}” is closed. Answers already sent are kept."
+            if r["answered"] >= MIN_GROUP and ai_ready():  # the AI analysis runs when a survey closes
+                note += " " + run_ai(r)[1]
+            _msg("ok", note)
+        except NotAllowed as problem:
+            _msg("error", str(problem))
         st.rerun()
-    if row["state"] != "archived" and c2.button("🗄️ Archive instead", use_container_width=True, key=f"del_arch_{sid}"):
-        _do(lambda: archive_survey(sid), f"“{title}” was archived.")
-    if c3.button("Delete permanently", type="primary", use_container_width=True, key=f"del_yes_{sid}"):
+
+
+@st.dialog("🔓 Reopen survey")
+def reopen_dialog(r):
+    _guard()
+    st.markdown(f"Reopen **{_e(r['title'])}**?")
+    st.info(f"The {r['answered']} answers already sent are kept. Students who answered cannot answer twice.")
+    day = st.date_input("New deadline (required, closes at 23:59)", value=date.today() + timedelta(days=3),
+                        min_value=date.today() + timedelta(days=0), key=f"rod_{r['survey_id']}")
+    c1, c2 = st.columns(2)
+    if c1.button("Cancel", use_container_width=True, key=f"rono_{r['survey_id']}"):
+        st.rerun()
+    if c2.button("Reopen", type="primary", use_container_width=True, key=f"royes_{r['survey_id']}"):
+        _do(lambda: reopen_survey(r["survey_id"], f"{day} 23:59"), f"“{r['title']}” is active again until {day:%d %b}.")
+
+
+@st.dialog("🗑️ Delete permanently")
+def delete_dialog(r):
+    _guard()
+    sid = r["survey_id"]
+    summary = survey_delete_summary(sid)
+    lines = "".join(f"<li><b>{n}</b> {_e(what)}</li>" for what, n in summary.items())
+    st.markdown(f"<div style='color:{RED};font-weight:800;font-size:1.05rem'>This cannot be undone.</div>"
+                f"These will be deleted together with <b>{_e(r['title'])}</b>:<ul>{lines}</ul>"
+                "All other surveys, students and teachers are kept.", unsafe_allow_html=True)
+    typed = st.text_input("Type the survey name to confirm", key=f"deltype_{sid}", placeholder=r["title"])
+    ok = typed.strip() == r["title"].strip()
+    if typed and not ok:
+        st.markdown("<div class='vm-err'>The name does not match.</div>", unsafe_allow_html=True)
+    c1, c2 = st.columns(2)
+    if c1.button("Cancel", use_container_width=True, key=f"delno_{sid}"):
+        st.rerun()
+    if c2.button("Delete permanently", type="primary", use_container_width=True, disabled=not ok, key=f"delyes_{sid}"):
         def both():
-            if row["state"] != "archived":
+            if r["state"] != "archived":
                 archive_survey(sid)
             delete_survey(sid)
-        _do(both, f"“{title}” was deleted permanently.")
+        if st.session_state.get("sv_id") == sid:
+            _go("list")
+        _do(both, f"“{r['title']}” was deleted permanently.")
+
+
+def _student_preview(keys):
+    """What a student sees (nothing can be sent from here)."""
+    with st.container(key=f"vm_preview_{secrets.token_hex(2)}"):
+        st.markdown("##### 📝 Student view")
+        for n, key in enumerate(keys, start=1):
+            q = QUESTION_BANK[key] if isinstance(key, str) else key
+            label = f"{n}. {q['text']}"
+            uid = f"pv_{n}_{secrets.token_hex(2)}"
+            if q["type"] in ("choice", "yesno"):
+                options = q.get("options", []) if q["type"] == "choice" else ["Yes", "No"]
+                st.radio(label, options, index=None, disabled=True, key=uid,
+                         format_func=lambda o, q=q: _label(q, o))
+            elif q["type"] == "multiple":
+                st.markdown(f"**{label}**  \n*You can choose more than one.*")
+                for i, o in enumerate(q.get("options", [])):
+                    st.checkbox(o, disabled=True, key=f"{uid}_{i}")
+            elif q["type"] == "scale":
+                st.slider(label, 1, 5, 3, disabled=True, key=uid)
+            else:
+                st.text_area(label, disabled=True, key=uid, height=70)
+                st.caption("⚠️ Do not write your name or personal information.")
+        st.checkbox("🆘 I would like extra help. The school may contact me.", disabled=True, key=f"pvh_{secrets.token_hex(2)}")
+        st.button("Submit", disabled=True, key=f"pvs_{secrets.token_hex(2)}")
+
+
+@st.dialog("👀 Preview", width="large")
+def preview_dialog(r):
+    _guard()
+    st.caption(f"{r['title']} · {r['subject']} · {r['classes'].replace(',', ', ')}")
+    _student_preview(_keys(r))
+
+
+def _menu(r, prefix):
+    """The ⋮ actions, depending on the survey's state."""
+    sid, state, n = r["survey_id"], r["state"], r["answered"]
+
+    def item(label, key, **kw):
+        return st.button(label, key=f"{prefix}_{key}_{sid}", use_container_width=True, **kw)
+
+    locked = n > 0
+    if state in ("draft", "open"):
+        if item("✏️ Edit", "edit", disabled=locked, help="Locked after first response" if locked else None):
+            _open_builder(r)
+            st.rerun()
+    if state == "draft":
+        if item("👀 Preview", "prev"):
+            preview_dialog(r)
+        if item("🚀 Publish", "pub"):
+            publish_dialog(r)
+    if state in ("open", "closed") and prefix != "dt":
+        if item("📊 View results", "res"):
+            _go("detail", sid)
+            st.rerun()
+    if state == "open" and item("🔒 Close", "close"):
+        close_dialog(r)
+    if state == "closed" and item("🔓 Reopen", "reopen"):
+        reopen_dialog(r)
+    if state != "archived" and item("📄 Duplicate", "dup"):
+        _do(lambda: duplicate_survey(sid), f"A copy of “{r['title']}” was created as a Draft.")
+    if state in ("open", "closed") and item("🗄️ Archive", "arch"):
+        _do(lambda: archive_survey(sid), f"“{r['title']}” was archived. Its answers are kept.")
+    if state == "archived" and item("♻️ Restore as Draft", "restore"):
+        _do(lambda: restore_survey(sid), f"“{r['title']}” is a Draft again. Set a new deadline before publishing.")
+    if state in ("draft", "archived") and item("🗑️ Delete permanently" if state == "archived" else "🗑️ Delete", "del"):
+        delete_dialog(r)
 
 
 # =====================================================================
-#  SURVEYS PAGE (table)
+#  LIST
 # =====================================================================
 def _clear_filters():
-    for k in ("svf_search", "svf_subject", "svf_class", "svf_status", "svf_sort"):
+    for k in ("svf_search", "svf_grade", "svf_class", "svf_course", "svf_teacher", "svf_dates", "svf_sort"):
         st.session_state.pop(k, None)
 
 
-def surveys_section():
-    surveys = load_data(SURVEYS_FILE, SURVEY_COLS)
-    now_s = _now()
-    counts = survey_response_counts()
-    insights = latest_insights()
-    surveys["state"] = [survey_state(r, now_s) for _, r in surveys.iterrows()] if len(surveys) else []
-    surveys["answered"] = [counts.get(i, 0) for i in surveys["survey_id"]] if len(surveys) else []
-    n = surveys["state"].value_counts().to_dict() if len(surveys) else {}
-
-    t1, t2 = st.columns([3, 1.2], vertical_alignment="center")
+def list_view():
+    t1, t2, t3 = st.columns([3, 1.2, 1.3], vertical_alignment="center")
     with t1:
-        page_title("Surveys Management", "📝")
-    if t2.button("➕ Create Survey", type="primary", use_container_width=True, key="new_survey"):
-        st.session_state.pop("qb_new", None)
-        create_survey_dialog()
-    if st.session_state.get("survey_msg"):
-        kind, text = st.session_state.pop("survey_msg")
-        (st.success if kind == "ok" else st.error)(text)
+        page_title("Surveys", "📝")
+    if t2.button("📚 Question bank", use_container_width=True, key="sv_bank"):
+        bank_dialog()
+    if t3.button("➕ Create survey", type="primary", use_container_width=True, key="sv_new"):
+        _open_builder(None)
+        st.rerun()
+    _show_msg()
 
-    status_tabs([("All", len(surveys), "navy"), ("Draft", n.get("draft", 0), "grey"),
-                 ("Open", n.get("open", 0), "green"), ("Closed", n.get("closed", 0), "blue"),
-                 ("Archived", n.get("archived", 0), "orange")])
+    try:
+        with st.spinner("Loading surveys…"):
+            surveys = load_surveys()
+    except Exception as problem:  # never a blank page
+        st.error(f"The surveys could not be loaded ({problem}).")
+        st.button("🔄 Try again", key="sv_retry")
+        return
+
+    for saved in autosaved_survey_forms():
+        name = saved["data"].get("title") or "Untitled survey"
+        b1, b2, b3 = st.columns([5, 1.2, 1])
+        b1.info(f"💾 You have an unfinished survey: **{name}** (saved automatically {saved['updated_at'][:16]}).")
+        if b2.button("Continue", key=f"as_go_{saved['id']}", use_container_width=True):
+            st.session_state["wiz"] = saved["data"]
+            _go("builder")
+            st.rerun()
+        if b3.button("Discard", key=f"as_del_{saved['id']}", use_container_width=True):
+            delete_autosave(saved["id"])
+            st.rerun()
+
+    n = surveys["state"].value_counts().to_dict()
+    stat_cards([(n.get("open", 0), "ACTIVE", "green", "✅", "students can answer"),
+                (n.get("draft", 0), "DRAFT", "grey", "📝", "not sent yet"),
+                (n.get("closed", 0), "CLOSED", "orange", "🔒", "results are final"),
+                (n.get("archived", 0), "ARCHIVED", "#3A4256", "🗄️", "kept with all answers")])
+
+    tabs = ["All", "Draft", "Active", "Closed", "Archived"]
+    count = {"All": len(surveys), "Draft": n.get("draft", 0), "Active": n.get("open", 0),
+             "Closed": n.get("closed", 0), "Archived": n.get("archived", 0)}
+    tab = st.segmented_control("Status", tabs, default="All", key="sv_tab", label_visibility="collapsed",
+                               format_func=lambda t: f"{t} ({count[t]})") or "All"
 
     with st.container(border=True):
         st.markdown("**▽ Filters**")
-        f1, f2, f3, f4, f5, f6 = st.columns([2.6, 1.6, 1.3, 1.4, 1.6, 0.9])
-        search = f1.text_input("Search", placeholder="Title or topic…", key="svf_search")
-        subj = f2.selectbox("Subject", ["All Subjects"] + sorted(s for s in surveys["subject"].unique() if s)
-                            if len(surveys) else ["All Subjects"], key="svf_subject")
-        cls = f3.selectbox("Class", ["All Classes"] + CLASSES, key="svf_class")
-        status = f4.selectbox("Status", ["All", "Draft", "Open", "Closed", "Archived"], key="svf_status")
-        sort = f5.selectbox("Sort by", ["Newest first", "Oldest first", "Deadline", "Title A–Z", "Most responses"],
-                            key="svf_sort")
-        f6.markdown("<div style='height:28px'></div>", unsafe_allow_html=True)
-        f6.button("✕ Clear", on_click=_clear_filters, use_container_width=True, key="svf_clear")
+        f = st.columns([2.4, 1, 1.1, 1.6, 1.8])
+        search = f[0].text_input("Search", placeholder="Survey title…", key="svf_search")
+        grade = f[1].selectbox("Grade", ["All"] + sorted({c[0] for c in CLASSES}), key="svf_grade")
+        cls = f[2].selectbox("Class", ["All"] + CLASSES, key="svf_class")
+        course = f[3].selectbox("Course", ["All"] + sorted(s for s in surveys["subject"].unique() if s),
+                                key="svf_course")
+        teacher = f[4].selectbox("Teacher", ["All"] + sorted(t for t in surveys["teacher"].unique() if t),
+                                 key="svf_teacher")
+        g = st.columns([2.4, 1.8, 0.9])
+        first = (_parse(surveys["created"].min()) or datetime.now()).date() if len(surveys) else date.today()
+        dates = g[0].date_input("Created between", value=(first, date.today()), key="svf_dates")
+        sort = g[1].selectbox("Sort by", ["Newest", "Closing soon", "Most responses"], key="svf_sort")
+        g[2].markdown("<div style='height:28px'></div>", unsafe_allow_html=True)
+        g[2].button("✕ Clear", on_click=_clear_filters, use_container_width=True, key="svf_clear")
 
     view = surveys.copy()
+    if tab != "All":
+        view = view[view["state"] == {"Draft": "draft", "Active": "open", "Closed": "closed",
+                                      "Archived": "archived"}[tab]]
     if search:
-        view = view[(view["title"] + " " + view["topic"]).str.contains(search, case=False, regex=False)]
-    if subj != "All Subjects":
-        view = view[view["subject"] == subj]
-    if cls != "All Classes":
+        view = view[view["title"].str.contains(search, case=False, regex=False)]
+    if grade != "All":
+        view = view[view["grade"].str.contains(grade, regex=False)]
+    if cls != "All":
         view = view[view["classes"].apply(lambda c: cls in str(c).split(","))]
-    if status != "All":
-        view = view[view["state"] == status.lower()]
-    by = {"Newest first": ("created", False), "Oldest first": ("created", True), "Deadline": ("deadline", True),
-          "Title A–Z": ("title", True), "Most responses": ("answered", False)}[sort]
+    if course != "All":
+        view = view[view["subject"] == course]
+    if teacher != "All":
+        view = view[view["teacher"] == teacher]
+    if isinstance(dates, (tuple, list)) and len(dates) == 2:
+        day = view["created"].str[:10]
+        view = view[(day >= str(dates[0])) & (day <= str(dates[1]))]
     if len(view):
-        view = view.sort_values(by[0], ascending=by[1], key=(lambda s: s.str.lower()) if by[0] == "title" else None)
+        if sort == "Newest":
+            view = view.sort_values("created", ascending=False)
+        elif sort == "Most responses":
+            view = view.sort_values("answered", ascending=False)
+        else:  # closing soon: active surveys with the nearest deadline first
+            view = view.assign(_k=view.apply(lambda r: (0 if r["state"] == "open" else 1, r["deadline"] or "9999"),
+                                             axis=1)).sort_values("_k").drop(columns="_k")
 
     export = pd.DataFrame({
-        "Survey": view["title"], "Topic": view["topic"], "Subject": view["subject"], "Teacher": view["teacher"],
-        "Classes": view["classes"].str.replace(",", ", "), "Created": view["created"].str[:10],
-        "Deadline": view["deadline"].str[:10], "Status": view["state"].str.capitalize(),
-        "Responses": view["answered"], "Created by": "Admin"})
+        "Survey": view["title"], "Course": view["subject"], "Classes": view["classes"].str.replace(",", ", "),
+        "Teacher": view["teacher"], "Status": view["state"].map(STATE_NAME), "Created": view["created"].str[:10],
+        "Deadline": view["deadline"].str[:10], "Responses": view["answered"], "Expected": view["expected"]})
     export_buttons(export, "Surveys", "surveys")
     page = paginate(view, "surveys")
 
-    widths = [2.5, 1.3, 1.5, 1.2, 1.1, 1.1, 1.1, 0.9, 1.9]
-    with st.container(key="vm_thead_surveys"):
-        for col, head in zip(st.columns(widths), ["Survey", "Subject", "Teacher", "Classes", "Created",
-                                                   "Deadline", "Status", "Answers", "Actions"]):
+    widths = [2.6, 1.3, 1.2, 1.5, 1.0, 1.5, 1.3, 0.7]
+    with st.container(key="vm_thead_sv"):
+        for col, head in zip(st.columns(widths), ["Survey", "Course", "Class", "Teacher", "Status",
+                                                   "Deadline", "Responses", ""]):
             col.markdown(f"**{head.upper()}**")
     if page.empty:
-        st.info("No surveys match these filters." if len(surveys) else "No surveys yet. Click ➕ Create Survey.")
+        if surveys.empty:
+            st.info("No surveys yet. Click **➕ Create survey** to write the first one.")
+        else:
+            st.info("No surveys match these filters.")
     for _, r in page.iterrows():
         sid = r["survey_id"]
         with st.container(key=f"vm_row_sv{sid}"):
             c = st.columns(widths, vertical_alignment="center")
-            c[0].markdown(f"<b>{html.escape(r['title'])}</b><br><span style='font-size:.8rem;color:#6B7489'>"
-                          f"{html.escape(r['topic'])}</span>", unsafe_allow_html=True)
-            c[1].write(r["subject"] or "—")
-            c[2].write(r["teacher"] or "—")
-            c[3].markdown(f"<span style='font-size:.85rem'>{html.escape(r['classes'].replace(',', ', ')) or '—'}"
-                          "</span>", unsafe_allow_html=True)
-            c[4].markdown(f"<span style='font-size:.85rem'>{_short_date(r['created'])}</span>", unsafe_allow_html=True)
-            c[5].markdown(f"<span style='font-size:.85rem'>{_short_date(r['deadline'])}</span>",
+            if c[0].button(r["title"], key=f"sv_open_{sid}", type="tertiary", help="Open survey details"):
+                _go("detail", sid)
+                st.rerun()
+            c[0].markdown(f"<div class='vm-small' style='margin-top:-10px'>{_e(r['topic'])}</div>",
                           unsafe_allow_html=True)
+            c[1].write(r["subject"] or "—")
+            c[2].markdown(f"<span style='font-size:.85rem'>{_e(r['classes'].replace(',', ', ')) or '—'}</span>",
+                          unsafe_allow_html=True)
+            c[3].write(r["teacher"] or "—")
             text, colour = STATE_PILL[r["state"]]
-            c[6].markdown(badge(text, colour), unsafe_allow_html=True)
-            c[7].markdown(badge(str(r["answered"]), "blue"), unsafe_allow_html=True)
-            a1, a2, a3 = c[8].columns(3)
-            if a1.button("👁️", key=f"sv_view_{sid}", help="Overview"):
-                overview_dialog(r, r["answered"], insights.get(sid))
-            if a2.button("✏️", key=f"sv_edit_{sid}", help="Edit"):
-                st.session_state.pop(f"qb_{sid}", None)
-                edit_survey_dialog(r, r["answered"])
-            if a3.button("🗑️", key=f"sv_del_{sid}", help="Delete"):
-                delete_survey_dialog(r, r["answered"])
-    st.caption("Every survey starts with “Did you understand today's lesson?”. Surveys are created by the Admin. "
-               "A survey can be edited until the first student answers it.")
+            c[4].markdown(badge(text, colour), unsafe_allow_html=True)
+            c[5].markdown(f"<span style='font-size:.85rem'>{_short(r['deadline'])}</span><br>"
+                          f"<span class='vm-small'>{_time_left(r['deadline'], r['state'])}</span>",
+                          unsafe_allow_html=True)
+            c[6].markdown(_progress(r["answered"], r["expected"]), unsafe_allow_html=True)
+            with c[7].popover("⋮", help="Actions"):
+                _menu(r, "ls")
 
 
 # =====================================================================
-#  AI INSIGHTS PAGE
+#  BUILDER (Details -> Questions -> Review), saves itself
+# =====================================================================
+def _q_from_bank(b):
+    return {"uid": secrets.token_hex(4), "key": None, "bank_id": b["id"], "text": b["text"], "type": b["type"],
+            "options": list(b["options"])}
+
+
+def _open_builder(r):
+    """Starts the form: empty (r=None) or filled with an existing survey."""
+    if r is None:
+        wiz = {"form_id": "new_" + secrets.token_hex(3), "sid": None, "step": 1, "title": "", "topic": "",
+               "classes": [], "subject": None, "teacher": None, "day": str(date.today() + timedelta(days=3)),
+               "qs": [], "errors": {}, "status": "draft"}
+    else:
+        qs = []
+        for k in _keys(r):
+            if k == STANDARD:
+                continue
+            q = QUESTION_BANK[k]
+            qs.append({"uid": secrets.token_hex(4), "key": k, "bank_id": None, "text": q["text"], "type": q["type"],
+                       "options": list(q.get("options", []))})
+        d = _parse(r["deadline"])
+        wiz = {"form_id": r["survey_id"], "sid": r["survey_id"], "step": 1, "title": r["title"], "topic": r["topic"],
+               "classes": [c for c in r["classes"].split(",") if c], "subject": r["subject"],
+               "teacher": r["teacher"], "day": str(d.date() if d and d > datetime.now() else
+                                                   date.today() + timedelta(days=3)),
+               "qs": qs, "errors": {}, "status": r["status"]}
+    st.session_state["wiz"] = wiz
+    _go("builder")
+
+
+def _err(w, field):
+    if w["errors"].get(field):
+        st.markdown(f"<div class='vm-err'>⚠ {_e(w['errors'][field])}</div>", unsafe_allow_html=True)
+
+
+def _check_details(w):
+    e = {}
+    if not w["title"].strip():
+        e["title"] = "Please write a survey title."
+    if not w["topic"].strip():
+        e["topic"] = "Please write the lesson topic."
+    if not w["classes"]:
+        e["classes"] = "Please choose at least one class."
+    if not w["subject"]:
+        e["subject"] = "Please choose a course that is taught in the chosen classes."
+    if not w["teacher"]:
+        e["teacher"] = "Please choose a teacher."
+    if not w["day"] or w["day"] < str(date.today()):
+        e["day"] = "The deadline is required and cannot be in the past."
+    return e
+
+
+def _check_questions(w):
+    e = {}
+    for n, q in enumerate(w["qs"], start=2):
+        if not q["text"].strip():
+            e[q["uid"]] = f"Question {n} has no text."
+        elif q["type"] in ("choice", "multiple") and len(q["options"]) < 2:
+            e[q["uid"]] = f"Question {n} needs at least 2 answer options."
+        elif q["type"] in ("choice", "multiple") and len(set(q["options"])) != len(q["options"]):
+            e[q["uid"]] = f"Question {n} has the same option twice."
+    if len(w["qs"]) + 1 > MAX_QUESTIONS:
+        e["count"] = f"A survey can have at most {MAX_QUESTIONS} questions."
+    return e
+
+
+def _next(w):
+    e = _check_details(w) if w["step"] == 1 else _check_questions(w)
+    w["errors"] = e
+    if not e:
+        w["step"] += 1
+
+
+def _back(w):
+    w["errors"] = {}
+    w["step"] -= 1
+
+
+def _step_details(w):
+    pairs = class_subject_teachers()
+    with st.container(key="vm_form_head_w"):
+        w["title"] = st.text_input("Survey title *", value=w["title"], max_chars=120, key="w_title",
+                                   placeholder="e.g. Equations – week 3")
+        _err(w, "title")
+        w["topic"] = st.text_input("Lesson topic *", value=w["topic"], max_chars=120, key="w_topic",
+                                   placeholder="What was the lesson about?")
+        _err(w, "topic")
+        w["classes"] = st.multiselect("Class(es) *", CLASSES, default=[c for c in w["classes"] if c in CLASSES],
+                                      key="w_classes", placeholder="Choose the class(es)")
+        _err(w, "classes")
+        # only courses that are taught in EVERY chosen class (Admin > Teachers > Manage)
+        chosen = pairs[pairs["class"].isin(w["classes"])]
+        courses = sorted(s for s, g in chosen.groupby("subject") if set(w["classes"]) <= set(g["class"]))
+        c1, c2 = st.columns(2)
+        w["subject"] = c1.selectbox("Course *", courses, index=courses.index(w["subject"]) if w["subject"] in courses
+                                    else None, key="w_subject", placeholder="Choose classes first" if not w["classes"]
+                                    else "Choose a course")
+        teachers = sorted(chosen[chosen["subject"] == w["subject"]]["teacher"].unique()) if w["subject"] else []
+        w["teacher"] = c2.selectbox("Teacher *", teachers, index=teachers.index(w["teacher"]) if w["teacher"]
+                                    in teachers else (0 if len(teachers) == 1 else None), key="w_teacher",
+                                    placeholder="Choose a teacher")
+        e1, e2 = st.columns(2)
+        with e1:
+            _err(w, "subject")
+        with e2:
+            _err(w, "teacher")
+        if w["classes"] and not courses:
+            st.warning("No course is assigned to all of these classes. Check Teachers → ⚙️ Manage.")
+        day = st.date_input("Deadline * (closes at 23:59)", value=datetime.strptime(w["day"], "%Y-%m-%d").date()
+                            if w["day"] >= str(date.today()) else date.today() + timedelta(days=3),
+                            min_value=date.today(), key="w_day")
+        w["day"] = str(day)
+        _err(w, "day")
+
+
+def _move(w, i, step):
+    j = i + step
+    if 0 <= j < len(w["qs"]):
+        w["qs"][i], w["qs"][j] = w["qs"][j], w["qs"][i]
+
+
+def _remove(w, i):
+    w["qs"].pop(i)
+
+
+def _add_blank(w):
+    w["qs"].append({"uid": secrets.token_hex(4), "key": None, "bank_id": None, "text": "", "type": "choice",
+                    "options": ["Option 1", "Option 2"]})
+
+
+def _apply_template(w, name):
+    bank = {b["text"]: b for b in bank_questions()}
+    w["qs"] = [_q_from_bank(bank[t]) for t in TEMPLATES[name] if t in bank]
+
+
+def _toggle_bank(w, b):
+    hit = [q for q in w["qs"] if q.get("bank_id") == b["id"]]
+    if hit:
+        w["qs"].remove(hit[0])
+    elif len(w["qs"]) + 1 < MAX_QUESTIONS:
+        w["qs"].append(_q_from_bank(b))
+
+
+def _step_questions(w):
+    total = len(w["qs"]) + 1
+    st.markdown(f"#### Questions &nbsp; {badge(f'{total}/{MAX_QUESTIONS}', 'red' if total > MAX_QUESTIONS else 'purple')}",
+                unsafe_allow_html=True)
+    _err(w, "count")
+    t = st.columns(len(TEMPLATES) + 1)
+    t[0].markdown("<div class='vm-small' style='padding-top:8px'>Ready-made templates:</div>", unsafe_allow_html=True)
+    for i, name in enumerate(TEMPLATES, start=1):
+        t[i].button(f"📋 {name}", key=f"w_tpl_{i}", on_click=_apply_template, args=(w, name), use_container_width=True,
+                    help="Replaces the questions below (the understanding question always stays first)")
+
+    left, right = st.columns([3, 2], gap="medium")
+    with left:
+        std = QUESTION_BANK[STANDARD]
+        with st.container(key="vm_q_std"):
+            st.markdown(f"**1. {std['text']}** &nbsp; {badge('ALWAYS FIRST', 'green')}", unsafe_allow_html=True)
+            st.markdown(f"<div class='vm-small'>Multiple choice · {' / '.join(std['labels'].values())} · "
+                        "every report uses this question, so it cannot be removed.</div>", unsafe_allow_html=True)
+
+        if sort_items and len(w["qs"]) > 1:
+            with st.expander("↕️ Drag to change the order", expanded=False):
+                labels = [f"{q['text'][:70] or 'Untitled question'}" + "⁣" * n for n, q in enumerate(w["qs"])]
+                new = sort_items(labels, key=f"w_sort_{len(labels)}_{hash(tuple(q['uid'] for q in w['qs']))}")
+                if new != labels:
+                    w["qs"] = [w["qs"][labels.index(x)] for x in new]
+                    st.rerun()
+
+        for i, q in enumerate(w["qs"]):
+            with st.container(key=f"vm_q_{q['uid']}"):
+                top = st.columns([6, 2.6], vertical_alignment="bottom")
+                q["text"] = top[0].text_input(f"Question {i + 2}", value=q["text"], max_chars=300,
+                                              key=f"wq_t_{q['uid']}", placeholder="Untitled question")
+                names = list(TYPES)
+                q["type"] = TYPES[top[1].selectbox("Type", names, index=names.index(TYPE_NAMES[q["type"]]),
+                                                   key=f"wq_y_{q['uid']}")]
+                if q["type"] in ("choice", "multiple"):
+                    txt = st.text_area("Answer options (one per line)", value="\n".join(q["options"]), height=96,
+                                       key=f"wq_o_{q['uid']}")
+                    q["options"] = [o.strip()[:80] for o in txt.splitlines() if o.strip()]
+                hint = {"text": "✍️ Short answer · students see: “Do not write your name or personal information”.",
+                        "scale": "⭐ Students choose 1 (low) to 5 (high).", "yesno": "🔘 Students choose Yes or No.",
+                        "multiple": "☑️ Students can tick more than one option.",
+                        "choice": "🔘 Students choose one option."}[q["type"]]
+                st.markdown(f"<div class='vm-small'>{hint}"
+                            + (" · copied from the question bank" if q.get("bank_id") else "") + "</div>",
+                            unsafe_allow_html=True)
+                _err(w, q["uid"])
+                b = st.columns([1, 1, 1, 6])
+                if not sort_items:
+                    b[0].button("⬆", key=f"wq_u_{q['uid']}", disabled=i == 0, on_click=_move, args=(w, i, -1),
+                                help="Move up")
+                    b[1].button("⬇", key=f"wq_d_{q['uid']}", disabled=i == len(w["qs"]) - 1, on_click=_move,
+                                args=(w, i, 1), help="Move down")
+                b[2].button("🗑", key=f"wq_x_{q['uid']}", on_click=_remove, args=(w, i), help="Remove question")
+        st.button("➕ Add your own question", key="w_add", on_click=_add_blank, args=(w,),
+                  disabled=total >= MAX_QUESTIONS)
+
+    with right:
+        with st.container(border=True):
+            st.markdown("**📚 Add from question bank**")
+            bank = bank_questions()
+            s1, s2 = st.columns([1.4, 1])
+            find = s1.text_input("Search", key="w_bank_find", placeholder="Search questions…",
+                                 label_visibility="collapsed")
+            cats = ["All categories"] + sorted({b["category"] for b in bank})
+            cat = s2.selectbox("Category", cats, key="w_bank_cat", label_visibility="collapsed")
+            picked = {q.get("bank_id") for q in w["qs"]}
+            shown = [b for b in bank if (cat == "All categories" or b["category"] == cat)
+                     and find.lower() in b["text"].lower()]
+            box = st.container(height=430)
+            for b in shown:
+                on = b["id"] in picked
+                box.checkbox(f"{b['text']}  ·  *{TYPE_NAMES[b['type']]}*", value=on, key=f"w_bank_{b['id']}_{int(on)}",
+                             on_change=_toggle_bank, args=(w, b),
+                             disabled=not on and total >= MAX_QUESTIONS)
+            st.caption("Ticked = in this survey. A bank question is copied, so later bank changes never change it.")
+
+
+def _step_review(w):
+    a, b = st.columns([1, 1.3], gap="large")
+    with a:
+        with st.container(border=True):
+            st.markdown(f"### {_e(w['title'])}", unsafe_allow_html=True)
+            st.markdown(f"**Topic:** {_e(w['topic'])}  \n**Course:** {_e(w['subject'])}  \n"
+                        f"**Teacher:** {_e(w['teacher'])}  \n**Classes:** {_e(', '.join(w['classes']))}  \n"
+                        f"**Deadline:** {_short(w['day'])} at 23:59  \n**Questions:** {len(w['qs']) + 1}")
+            sizes = class_sizes()
+            st.caption(f"👥 {sum(sizes.get(c, 0) for c in w['classes'])} students will see it after publishing.")
+    with b:
+        _student_preview([STANDARD] + [q for q in w["qs"]])
+
+
+def _autosave(w):
+    data = {k: v for k, v in w.items() if k != "errors"}
+    text = json.dumps(data, sort_keys=True)
+    if text != st.session_state.get("wiz_saved") and (w["title"].strip() or w["qs"]):
+        autosave_survey_form(w["form_id"], data)
+        st.session_state["wiz_saved"] = text
+        st.session_state["wiz_saved_at"] = datetime.now().strftime("%H:%M:%S")
+
+
+def _finish(w, publish):
+    _guard()
+    e = _check_details(w) or _check_questions(w)
+    if e:
+        w["errors"] = e
+        w["step"] = 1 if _check_details(w) else 2
+        st.rerun()
+    try:
+        keys = [STANDARD]
+        for q in w["qs"]:
+            same = (q["key"] in QUESTION_BANK and QUESTION_BANK[q["key"]]["text"] == q["text"].strip()
+                    and QUESTION_BANK[q["key"]]["type"] == q["type"]
+                    and list(QUESTION_BANK[q["key"]].get("options", [])) ==
+                    (q["options"] if q["type"] in ("choice", "multiple") else []))
+            keys.append(q["key"] if same else add_custom_question(q["text"], q["type"], q["options"], q.get("bank_id")))
+        deadline = f"{w['day']} 23:59"
+        if w["sid"]:
+            sid = w["sid"]
+            update_survey(sid, w["title"], w["topic"], w["classes"], keys, deadline)
+            set_survey_owner(sid, w["subject"], w["teacher"])
+        else:
+            sid = datetime.now().strftime("%Y%m%d%H%M%S")
+            save_data(pd.DataFrame([{
+                "survey_id": sid, "title": w["title"].strip(), "subject": w["subject"], "teacher": w["teacher"],
+                "topic": w["topic"].strip(), "classes": ",".join(w["classes"]), "questions": ",".join(keys),
+                "status": "draft", "created": _now(), "deadline": deadline}]), SURVEYS_FILE)
+        if publish and w.get("status", "draft") == "draft":
+            publish_survey(sid)
+            _msg("ok", f"“{w['title']}” is published. Students of {', '.join(w['classes'])} can answer it now.")
+        else:
+            _msg("ok", f"“{w['title']}” was saved" + (" as a Draft." if not w["sid"] else "."))
+        delete_autosave(w["form_id"])
+        st.session_state.pop("wiz", None)
+        st.session_state.pop("wiz_saved", None)
+        _go("list")
+    except NotAllowed as problem:
+        _msg("error", str(problem))
+    st.rerun()
+
+
+def builder_view():
+    w = st.session_state.get("wiz")
+    if not w:
+        _go("list")
+        st.rerun()
+    page_title("Edit survey" if w["sid"] else "Create survey", "📝")
+    _show_msg()
+    names = ["1 · Details", "2 · Questions", "3 · Review"]
+    st.markdown("<div class='vm-steps2'>" + "".join(
+        f"<div class='{'on' if i + 1 == w['step'] else 'done' if i + 1 < w['step'] else ''}'>{n}</div>"
+        for i, n in enumerate(names)) + "</div>", unsafe_allow_html=True)
+
+    {1: _step_details, 2: _step_questions, 3: _step_review}[w["step"]](w)
+    _autosave(w)
+
+    st.divider()
+    c = st.columns([1, 1, 2.2, 1.3, 1.3])
+    if c[0].button("✕ Cancel", key="w_cancel", use_container_width=True,
+                   help="Leave the form. Your work stays saved and can be continued from the Surveys list."):
+        st.session_state.pop("wiz", None)
+        _go("list")
+        st.rerun()
+    if w["step"] > 1:
+        c[1].button("← Back", key="w_back", on_click=_back, args=(w,), use_container_width=True)
+    c[2].markdown(f"<div class='vm-small' style='padding-top:8px'>💾 Saved automatically "
+                  f"{st.session_state.get('wiz_saved_at', '')}</div>" if st.session_state.get("wiz_saved_at")
+                  else "", unsafe_allow_html=True)
+    if w["step"] < 3:
+        c[4].button("Next →", key="w_next", type="primary", on_click=_next, args=(w,), use_container_width=True)
+    else:
+        if c[3].button("💾 Save as draft" if w.get("status", "draft") == "draft" else "💾 Save changes",
+                       key="w_save", use_container_width=True):
+            _finish(w, publish=False)
+        if w.get("status", "draft") == "draft" and c[4].button("🚀 Publish", key="w_pub", type="primary",
+                                                                 use_container_width=True):
+            _finish(w, publish=True)
+
+
+# =====================================================================
+#  DETAIL (Overview · Results · AI Insights · Responses · Report)
+# =====================================================================
+def _results(r, data):
+    if len(data) < MIN_GROUP:
+        st.info(f"🔒 Results appear after at least {MIN_GROUP} responses (this protects student privacy). "
+                f"Now: {len(data)}.")
+        return
+    st.caption(f"Based on **{len(data)} responses**. Every number is calculated by the app. "
+               "Each question is shown on its own; no combined teacher score is made.")
+    for n, key in enumerate(_keys(r), start=1):
+        q = QUESTION_BANK[key]
+        col = data[key] if key in data else pd.Series(dtype=str)
+        answers = col[col.astype(str).str.strip() != ""].astype(str)
+        with st.container(border=True):
+            st.markdown(f"**{n}. {_e(q['text'])}** &nbsp; {badge(f'{len(answers)} answers', 'blue')}",
+                        unsafe_allow_html=True)
+            if q["type"] == "text":
+                st.caption("Written answers are not charted. Read them (anonymously) in the Responses tab.")
+                continue
+            if len(answers) == 0:
+                st.caption("No answers to this question.")
+                continue
+            if q["type"] == "multiple":
+                answers = answers.str.split("; ").explode()
+                st.caption("Students could tick more than one option, so the bars can add up to more than the answers.")
+            if q["type"] == "scale":
+                answers = pd.to_numeric(answers, errors="coerce").dropna().astype(int).astype(str)
+                order = ["1", "2", "3", "4", "5"]
+            else:
+                order = q.get("options", []) if q["type"] in ("choice", "multiple") else ["Yes", "No"]
+            counts = answers.value_counts().reindex(order, fill_value=0).rename_axis("answer").reset_index(name="n")
+            counts["answer"] = counts["answer"].map(lambda a: _label(q, a))
+            counts["pct"] = (counts["n"] / max(1, len(col[col.astype(str).str.strip() != ""])) * 100).round(0)
+            counts["text"] = counts["n"].astype(str) + "  (" + counts["pct"].astype(int).astype(str) + "%)"
+            fig = px.bar(counts, x="n", y="answer", orientation="h", text="text",
+                         color_discrete_sequence=[PURPLE if key != STANDARD else GREEN])
+            fig.update_layout(height=70 + 34 * len(counts), margin=dict(l=10, r=40, t=6, b=6), xaxis_title=None,
+                              yaxis_title=None, paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)")
+            fig.update_yaxes(categoryorder="array", categoryarray=list(counts["answer"])[::-1])
+            st.plotly_chart(fig, use_container_width=True, config={"displayModeBar": False}, key=f"res_{r['survey_id']}_{key}")
+            if q["type"] == "scale":
+                nums = pd.to_numeric(answers, errors="coerce").dropna()
+                st.caption(f"Average for this question: {nums.mean():.1f} / 5 (n = {len(nums)})")
+
+
+def _responses(r, data):
+    sid = r["survey_id"]
+    st.warning("👁️ **This access is logged.** Every opening is saved with the Admin, survey, class, number of "
+               "answers and time. Answers are anonymous: no names, no dates, random order.")
+    show = st.toggle("Show individual responses", key=f"resp_on_{sid}")
+    if not show:
+        st.session_state.pop(f"resp_logged_{sid}", None)  # the next opening is logged again
+        return
+    counts = data["class"].value_counts()
+    ok = sorted(c for c, k in counts.items() if k >= MIN_GROUP)
+    hidden = sorted(c for c, k in counts.items() if k < MIN_GROUP)
+    pick = st.selectbox("Class", ["All classes"] + ok, key=f"resp_cls_{sid}")
+    view = data[data["class"].isin(ok)] if pick == "All classes" else data[data["class"] == pick]
+    if len(view) < MIN_GROUP:
+        st.info(f"🔒 Fewer than {MIN_GROUP} answers. They are hidden to protect student privacy.")
+        return
+    if st.session_state.get(f"resp_logged_{sid}") != pick:
+        log_answers_view(sid, pick, len(view))
+        st.session_state[f"resp_logged_{sid}"] = pick
+    keys = [k for k in _keys(r) if k in view.columns]
+    table = view[keys].sample(frac=1, random_state=7).fillna("").astype(str)
+    for k in keys:
+        table[k] = table[k].map(lambda v, k=k: answer_label(k, v))
+    table.columns = [f"{n}. {QUESTION_BANK[k]['text']}" for n, k in enumerate(keys, start=1)]
+    st.dataframe(table.replace({"": "–", "None": "–", "nan": "–"}), hide_index=True, use_container_width=True)
+    st.caption(f"{len(view)} anonymous answers." + (f" Not shown (fewer than {MIN_GROUP}): {', '.join(hidden)}."
+                                                   if hidden else ""))
+
+
+def survey_pdf(r, data, expected):
+    """A PDF of the anonymous results of one survey (no student names, no single answers)."""
+    from reportlab.lib import colors
+    from reportlab.lib.pagesizes import A4
+    from reportlab.lib.styles import getSampleStyleSheet
+    from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
+    from reports import clean
+
+    styles = getSampleStyleSheet()
+    story = [Paragraph(f'<font color="{PURPLE}">VisionMapp - Survey Report</font>', styles["Title"]),
+             Paragraph(clean(f"{r['title']}  |  {r['subject']}  |  Teacher: {r['teacher']}"), styles["Normal"]),
+             Paragraph(clean(f"Topic: {r['topic']}  |  Classes: {r['classes'].replace(',', ', ')}  |  "
+                             f"Status: {STATE_NAME[r['state']]}  |  Deadline: {_short(r['deadline'])}"), styles["Normal"]),
+             Paragraph(clean(f"Responses: {r['answered']} of {expected} students  |  Created {datetime.now():%d %B %Y}"),
+                       styles["Normal"]), Spacer(1, 12)]
+    if len(data) < MIN_GROUP:
+        story.append(Paragraph(f"Fewer than {MIN_GROUP} responses: results are hidden to protect student privacy.",
+                               styles["Normal"]))
+    else:
+        for n, key in enumerate(_keys(r), start=1):
+            q = QUESTION_BANK[key]
+            col = data[key].astype(str) if key in data else pd.Series(dtype=str)
+            answers = col[col.str.strip() != ""]
+            story.append(Paragraph(clean(f"{n}. {q['text']}  ({len(answers)} answers)"), styles["Heading4"]))
+            if q["type"] == "text":
+                story.append(Paragraph("Written answers are not included in this report.", styles["Italic"]))
+                continue
+            if q["type"] == "multiple":
+                answers = answers.str.split("; ").explode()
+            if q["type"] == "scale":
+                answers = pd.to_numeric(answers, errors="coerce").dropna().astype(int).astype(str)
+                order = ["1", "2", "3", "4", "5"]
+            else:
+                order = q.get("options", []) if q["type"] in ("choice", "multiple") else ["Yes", "No"]
+            counts = answers.value_counts().reindex(order, fill_value=0)
+            people = max(1, int((col.str.strip() != "").sum()))
+            rows = [["Answer", "Students", "%"]] + [[clean(_label(q, a)), int(k), f"{round(k / people * 100)}%"]
+                                                    for a, k in counts.items()]
+            table = Table(rows, colWidths=[260, 80, 60])
+            table.setStyle(TableStyle([("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#0F2557")),
+                                       ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
+                                       ("GRID", (0, 0), (-1, -1), 0.4, colors.HexColor("#D5DAE5")),
+                                       ("FONTSIZE", (0, 0), (-1, -1), 9)]))
+            story += [table, Spacer(1, 8)]
+    story += [Spacer(1, 10), Paragraph("All numbers are calculated by VisionMapp from anonymous answers. "
+                                       "This report contains no student names.", styles["Italic"])]
+    buf = BytesIO()
+    SimpleDocTemplate(buf, pagesize=A4, title=clean(r["title"])).build(story)
+    return buf.getvalue()
+
+
+def detail_view(sid):
+    surveys = load_surveys()
+    match = surveys[surveys["survey_id"] == sid]
+    if st.button("← Back to surveys", key="dt_back", type="tertiary"):
+        _go("list")
+        st.rerun()
+    if match.empty:
+        st.error("This survey does not exist (any more).")
+        return
+    r = match.iloc[0]
+    _show_msg()
+    text, colour = STATE_PILL[r["state"]]
+    h1, h2 = st.columns([5, 1], vertical_alignment="center")
+    h1.markdown(f"<div class='vm-pagetitle'>📝 {_e(r['title'])} &nbsp;{badge(text, colour)}</div>"
+                f"<div class='vm-small'>{_e(r['subject'])} · {_e(r['teacher'])} · {_e(r['classes'].replace(',', ', '))}"
+                f" · {_time_left(r['deadline'], r['state'])}</div>", unsafe_allow_html=True)
+    with h2.popover("⋮ Actions", use_container_width=True):
+        _menu(r, "dt")
+
+    data = survey_responses(sid)
+    expected, answered = int(r["expected"]), int(r["answered"])
+    tabs = st.tabs(["Overview", "Results", "AI Insights", "Responses", "Report"])
+    with tabs[0]:
+        rate = round(answered / expected * 100) if expected else 0
+        stat_cards([(f"{answered}/{expected}", "RESPONSES", "navy", "💬", "students who answered"),
+                    (f"{rate}%", "PARTICIPATION", "green" if rate >= 70 else "orange" if rate >= 50 else "red", "👥",
+                     "of the students in these classes"),
+                    (max(0, expected - answered), "NOT ANSWERED YET", "purple", "⏳", "number only, no names"),
+                    (_short(r["deadline"]), "DEADLINE", "blue", "📅", _time_left(r["deadline"], r["state"]))])
+        a, b = st.columns(2)
+        a.markdown(f"**Status:** {STATE_NAME[r['state']]}  \n**Course:** {_e(r['subject'])}  \n"
+                   f"**Teacher:** {_e(r['teacher'])}  \n**Topic:** {_e(r['topic'])}")
+        b.markdown(f"**Classes:** {_e(r['classes'].replace(',', ', '))}  \n**Created:** {_e(r['created'])} by Admin  \n"
+                   f"**Deadline:** {_e(r['deadline'] or 'not set')}  \n**Questions:** {len(_keys(r))}")
+        per = completions_by_survey_class()
+        sizes = class_sizes()
+        rows = [{"Class": c, "Students": sizes.get(c, 0), "Answered": per.get((sid, c), 0),
+                 "Not answered": max(0, sizes.get(c, 0) - per.get((sid, c), 0))}
+                for c in r["classes"].split(",") if c]
+        if rows:
+            st.markdown("**Participation per class** (numbers only)")
+            st.dataframe(pd.DataFrame(rows), hide_index=True, use_container_width=True)
+        if answered:
+            st.caption("🔒 Questions and settings are locked because students have answered.")
+        with st.expander("Questions"):
+            for n, key in enumerate(_keys(r), start=1):
+                q = QUESTION_BANK[key]
+                extra = f" — {' / '.join(_label(q, o) for o in q['options'])}" if q.get("options") else ""
+                st.markdown(f"{n}. {_e(q['text'])} · *{TYPE_NAMES.get(q['type'], q['type'])}{_e(extra)}*")
+    with tabs[1]:
+        _results(r, data)
+    with tabs[2]:
+        _ai_panel(r, answered, latest_insights().get(sid))
+    with tabs[3]:
+        if answered == 0:
+            st.info("No responses yet.")
+        else:
+            _responses(r, data)
+    with tabs[4]:
+        st.markdown("Download a PDF with the anonymous results of this survey. It contains **no student names** "
+                    "and no single written answers.")
+        if st.button("📄 Prepare PDF", key=f"pdf_make_{sid}"):
+            try:
+                st.session_state[f"pdf_{sid}"] = survey_pdf(r, data, expected)
+            except Exception as problem:
+                st.error(f"The PDF could not be made ({problem}).")
+        if st.session_state.get(f"pdf_{sid}"):
+            st.download_button("⬇️ Download PDF", st.session_state[f"pdf_{sid}"], type="primary",
+                               file_name=f"visionmapp_survey_{sid}.pdf", mime="application/pdf", key=f"pdf_dl_{sid}")
+
+
+# =====================================================================
+#  QUESTION BANK window
+# =====================================================================
+@st.dialog("📚 Question bank", width="large")
+def bank_dialog():
+    _guard()
+    all_q = bank_questions(include_inactive=True)
+    st.caption("Ready-made questions for your surveys. A question that already has answers is never changed: "
+               "saving it creates a new version, so old results never mix with new ones.")
+    cats = sorted({b["category"] for b in all_q})
+    f1, f2 = st.columns([2, 1])
+    find = f1.text_input("Search", key="bk_find", placeholder="Search questions…")
+    cat = f2.selectbox("Category", ["All"] + cats, key="bk_cat")
+    rows = [b for b in all_q if (cat == "All" or b["category"] == cat) and find.lower() in b["text"].lower()]
+    st.dataframe(pd.DataFrame([{"Category": b["category"], "Question": b["text"], "Type": TYPE_NAMES[b["type"]],
+                                "Options": " / ".join(b["options"]), "Version": b["version"],
+                                "Active": "Yes" if b["active"] else "No"} for b in rows]),
+                 hide_index=True, use_container_width=True, height=260)
+
+    st.markdown("**✏️ Add or change a question**")
+    choices = {None: "➕ New question"} | {b["id"]: f"{b['category']} · {b['text']}" for b in all_q if b["active"]}
+    pick = st.selectbox("Question", list(choices), format_func=choices.get, key="bk_pick")
+    cur = next((b for b in all_q if b["id"] == pick), None)
+    with st.form(f"bk_form_{pick}"):
+        c1, c2 = st.columns([1, 1])
+        category = c1.selectbox("Category", cats + ["Other"], index=(cats + ["Other"]).index(cur["category"])
+                                if cur and cur["category"] in cats else 0)
+        kind = c2.selectbox("Type", list(TYPES), index=list(TYPES).index(TYPE_NAMES[cur["type"]]) if cur else 0)
+        text = st.text_input("Question text", value=cur["text"] if cur else "", max_chars=300)
+        opts = st.text_area("Answer options (one per line, for Multiple choice / Checkboxes)",
+                            value="\n".join(cur["options"]) if cur else "", height=90)
+        s1, s2 = st.columns(2)
+        save = s1.form_submit_button("💾 Save", type="primary", use_container_width=True)
+        hide = cur is not None and s2.form_submit_button("🚫 Hide from the bank", use_container_width=True)
+    if cur is not None and bank_question_used(cur["id"]):
+        st.caption("ℹ️ This question already has answers in a survey. Saving creates version "
+                   f"{cur['version'] + 1}; the old version stays with the old surveys.")
+    if save:
+        try:
+            result = save_bank_question(category, text, TYPES[kind], opts.splitlines(), pick)
+            st.success("A new version was created." if result == "new_version" else "Saved.")
+            st.rerun()
+        except NotAllowed as problem:
+            st.error(str(problem))
+    if hide:
+        set_bank_question_active(cur["id"], False)
+        st.rerun()
+
+
+# =====================================================================
+#  AI
 # =====================================================================
 def run_ai(row):
     """Asks the AI for an analysis of one survey and saves it. Never breaks the page."""
@@ -501,30 +1063,45 @@ def run_ai(row):
         return False, f"🤖 {problem}"
 
 
+def _ai_panel(r, answered, insight):
+    sid = r["survey_id"]
+    if not ai_switched_on():
+        st.info("⏸️ **AI is turned off.** All other tabs keep working. The Admin can switch it on in AI Insights.")
+        return
+    if answered < MIN_GROUP:
+        st.info(f"🔒 An AI analysis needs at least {MIN_GROUP} responses (this protects student privacy).")
+        return
+    if insight:
+        level, note = confidence(answered)
+        (st.warning if level == "low" else st.info if level == "medium" else st.success)(note)
+        st.markdown(insight["text"])
+        st.caption(f"Created {insight['created_at']} · {insight['model']} · The numbers come from the app; "
+                   "the AI only explains them and can make mistakes.")
+    else:
+        st.caption("No AI insight for this survey yet.")
+    if st.button("🔄 Create a new AI insight" if insight else "🤖 Generate AI insight", type="primary",
+                 key=f"ai_go_{sid}"):
+        _guard()
+        ok, text = run_ai(r)
+        _msg("ok" if ok else "error", text)
+        st.rerun()
+
+
 def ai_insights_section():
+    _guard()
+    st.markdown(CSS, unsafe_allow_html=True)
     page_title("AI Insights", "🤖")
-    if st.session_state.get("survey_msg"):
-        kind, text = st.session_state.pop("survey_msg")
-        (st.success if kind == "ok" else st.error)(text)
-
-    surveys = load_data(SURVEYS_FILE, SURVEY_COLS)
-    counts = survey_response_counts()
+    _show_msg()
+    surveys = load_surveys()
     insights = latest_insights()
-    now_s = _now()
-    surveys["state"] = [survey_state(r, now_s) for _, r in surveys.iterrows()] if len(surveys) else []
-    surveys["answered"] = [counts.get(i, 0) for i in surveys["survey_id"]] if len(surveys) else []
-    usable = surveys[surveys["state"].isin(["open", "closed"]) & (surveys["answered"] > 0)] if len(surveys) \
-        else surveys
+    usable = surveys[surveys["state"].isin(["open", "closed"]) & (surveys["answered"] > 0)]
     with_ai = sum(1 for i in usable["survey_id"] if i in insights)
-    waiting = sum(1 for _, r in usable.iterrows() if r["survey_id"] not in insights and r["answered"] >= 5)
-    stat_cards([
-        ("ON" if ai_switched_on() else "OFF", "AI ASSISTANT", "green" if ai_switched_on() else "grey", "🤖",
-         "explains the numbers only"),
-        (with_ai, "SURVEYS WITH INSIGHT", "purple", "🧠", "saved analyses"),
-        (waiting, "READY TO ANALYSE", "orange", "⏳", "5 or more responses"),
-        (len(usable), "SURVEYS WITH ANSWERS", "navy", "📝", "open or closed"),
-    ])
-
+    waiting = sum(1 for _, r in usable.iterrows() if r["survey_id"] not in insights and r["answered"] >= MIN_GROUP)
+    stat_cards([("ON" if ai_switched_on() else "OFF", "AI ASSISTANT", "green" if ai_switched_on() else "grey", "🤖",
+                 "explains the numbers only"),
+                (with_ai, "SURVEYS WITH INSIGHT", "purple", "🧠", "saved analyses"),
+                (waiting, "READY TO ANALYSE", "orange", "⏳", f"{MIN_GROUP} or more responses"),
+                (len(usable), "SURVEYS WITH ANSWERS", "navy", "📝", "active or closed")])
     with st.container(border=True):
         a1, a2 = st.columns([3, 1.2], vertical_alignment="center")
         a1.markdown("**🤖 AI assistant**  \nWrites **strengths, difficulties, likely causes and suggestions** for "
@@ -534,35 +1111,30 @@ def ai_insights_section():
         if on != ai_switched_on():
             set_setting("ai_enabled", "1" if on else "0")
             st.rerun()
-
     if usable.empty:
         st.info("No survey has answers yet.")
         return
     usable = usable.sort_values("created", ascending=False)
     labels = {r["survey_id"]: f"{r['title']} · {r['subject']} · {r['answered']} responses"
-                              + (" · 🧠" if r["survey_id"] in insights else "") for _, r in usable.iterrows()}
+              + (" · 🧠" if r["survey_id"] in insights else "") for _, r in usable.iterrows()}
     sid = st.selectbox("Choose a survey", list(labels), format_func=labels.get, key="ai_pick")
-    row = usable[usable["survey_id"] == sid].iloc[0]
-    answered, insight = row["answered"], insights.get(sid)
-
+    r = usable[usable["survey_id"] == sid].iloc[0]
     with st.container(border=True):
-        st.markdown(f"#### {html.escape(row['title'])}", unsafe_allow_html=True)
-        st.caption(f"{row['subject']} · {row['topic']} · Classes: {row['classes']} · {answered} responses")
-        if answered < 5:
-            st.info("🔒 An AI analysis needs at least 5 responses (this protects student privacy).")
-        elif insight:
-            level, note = confidence(answered)
-            (st.warning if level == "low" else st.info if level == "medium" else st.success)(note)
-            st.markdown(insight["text"])
-            st.caption(f"Created {insight['created_at']} · {insight['model']} · Numbers are calculated by the app; "
-                       "the AI only explains them and can make mistakes.")
-        else:
-            st.caption("No AI insight for this survey yet.")
-        if answered >= 5:
-            if not ai_switched_on():
-                st.caption("⏸️ The AI is switched off. Switch it on above to create an insight.")
-            elif st.button("🔄 Create a new AI insight" if insight else "🤖 Generate AI insight", type="primary",
-                           key=f"ai_go_{sid}"):
-                ok, text = run_ai(row)
-                _msg("ok" if ok else "error", text)
-                st.rerun()
+        st.markdown(f"#### {_e(r['title'])}")
+        st.caption(f"{r['subject']} · {r['topic']} · Classes: {r['classes']} · {r['answered']} responses")
+        _ai_panel(r, int(r["answered"]), insights.get(sid))
+
+
+# =====================================================================
+#  PAGE ENTRY
+# =====================================================================
+def surveys_section():
+    _guard()
+    st.markdown(CSS, unsafe_allow_html=True)
+    view = st.session_state.get("sv_view", "list")
+    if view == "builder":
+        builder_view()
+    elif view == "detail" and st.session_state.get("sv_id"):
+        detail_view(st.session_state["sv_id"])
+    else:
+        list_view()

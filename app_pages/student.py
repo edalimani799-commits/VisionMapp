@@ -95,14 +95,22 @@ def survey_form(survey, form_key, old=None):
             if q["type"] in ("choice", "yesno"):
                 options = q["options"] if q["type"] == "choice" else ["Yes", "No"]
                 start = options.index(before) if before in options else None
-                answers[key] = st.radio(label, options, index=start, key=f"{form_key}_{key}")
+                shown = q.get("labels", {})  # e.g. "Yes, completely" is shown as "Fully understood"
+                answers[key] = st.radio(label, options, index=start, key=f"{form_key}_{key}",
+                                        format_func=lambda o, s=shown: s.get(o, o))
+            elif q["type"] == "multiple":  # checkboxes: more than one answer is allowed
+                st.markdown(f"**{label}**  \n*You can choose more than one.*")
+                picked_before = before.split("; ") if before else []
+                ticks = [o for o in q["options"]
+                         if st.checkbox(o, value=o in picked_before, key=f"{form_key}_{key}_{o}")]
+                answers[key] = "; ".join(ticks)
             elif q["type"] == "scale":
                 start = int(before) if before.isdigit() else 3
                 answers[key] = str(st.slider(label, 1, 5, start, key=f"{form_key}_{key}"))
             else:
                 answers[key] = st.text_area(label, value=before, max_chars=MAX_ANSWER_CHARS,
                                             key=f"{form_key}_{key}")
-                st.caption(f"Maximum {MAX_ANSWER_CHARS} characters.")
+                st.caption(f"⚠️ Do not write your name or personal information. Maximum {MAX_ANSWER_CHARS} characters.")
         wants_help = False
         if old is None:
             wants_help = st.checkbox("🆘 I would like extra help. The school may contact me.")

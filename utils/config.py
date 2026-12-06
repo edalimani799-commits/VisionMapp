@@ -45,10 +45,12 @@ SUBJECTS = _load_subjects()
 
 # Ready-made questions the host can pick from
 QUESTION_BANK = {
-    "understood": {
-        "text": "Did you understand today's lesson?",
+    "understood": {  # the saved answers keep the old values; students and reports see the labels
+        "text": "How well did you understand this lesson?",
         "type": "choice",
         "options": ["Yes, completely", "Partly", "No"],
+        "labels": {"Yes, completely": "Fully understood", "Partly": "Partially understood",
+                   "No": "Did not understand"},
     },
     "difficult_part": {
         "text": "Which part of the lesson did you find difficult?",
@@ -85,7 +87,8 @@ def _load_custom_questions():
     conn = get_conn()
     for r in conn.execute("SELECT key, text, type, options FROM custom_questions"):
         QUESTION_BANK[r["key"]] = {"text": r["text"], "type": r["type"], "custom": True,
-                                   **({"options": json.loads(r["options"] or "[]")} if r["type"] == "choice" else {})}
+                                   **({"options": json.loads(r["options"] or "[]")}
+                                      if r["type"] in ("choice", "multiple") else {})}
     conn.close()
 
 
@@ -98,3 +101,8 @@ HOST_PASSWORD = st.secrets["HOST_PASSWORD"]
 
 
 
+
+
+def answer_label(key, value):
+    """How an answer is shown on screen (e.g. 'Yes, completely' -> 'Fully understood')."""
+    return QUESTION_BANK.get(key, {}).get("labels", {}).get(value, value)

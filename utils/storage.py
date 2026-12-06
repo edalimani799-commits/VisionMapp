@@ -1423,32 +1423,188 @@ def set_setting(key, value, actor="host"):
     _run(action)
 
 
-def log_answers_view(survey_id, class_name, actor="host"):
-    """Every time the Admin opens the anonymous individual answers, it is written to the log."""
+def log_answers_view(survey_id, class_name, shown=0, actor="host"):
+    """Every time the Admin opens the anonymous individual answers, it is written to the log:
+    who, which survey, which class, how many answers were shown, and when (created_at)."""
     def action(conn):
-        log_action(conn, actor, "view_answers", "survey", survey_id, class_name)
+        log_action(conn, actor, "view_answers", "survey", survey_id, f"class: {class_name}; answers shown: {shown}")
     _run(action)
 
 
-def add_custom_question(text, qtype, options=None, actor="host"):
-    """Saves a question written in the survey builder and returns its key (e.g. c_3fa9b2)."""
-    text = (text or "").strip()
-    options = [o.strip() for o in (options or []) if o.strip()] if qtype == "choice" else []
+QUESTION_TYPES = ("choice", "text", "scale", "yesno", "multiple")
+
+
+def add_custom_question(text, qtype, options=None, bank_id=None, actor="host"):
+    """Saves ONE COPY of a question for a survey and returns its key (e.g. c_3fa9b2).
+    Copies never change, so a later change in the question bank cannot change a survey."""
+    text = (text or "").strip()[:300]
+    options = [o.strip()[:80] for o in (options or []) if o.strip()] if qtype in ("choice", "multiple") else []
     if not text:
         raise NotAllowed("A question needs some text.")
-    if qtype not in ("choice", "text", "scale", "yesno"):
+    if qtype not in QUESTION_TYPES:
         raise NotAllowed("Unknown question type.")
-    if qtype == "choice" and len(options) < 2:
+    if qtype in ("choice", "multiple") and len(options) < 2:
         raise NotAllowed("A multiple-choice question needs at least 2 options.")
-    for key, q in QUESTION_BANK.items():  # the same question already exists: use it again
-        if q["text"] == text and q["type"] == qtype and list(q.get("options", [])) == options:
+    if len(set(options)) != len(options):
+        raise NotAllowed("Two answer options are the same.")
+    for key, q in QUESTION_BANK.items():  # an identical copy exists already: use it again (it never changes)
+        if q.get("custom") and q["text"] == text and q["type"] == qtype and list(q.get("options", [])) == options:
             return key
-    key = "c_" + secrets.token_hex(3)
+    key = "c_" + secrets.token_hex(4)
 
     def action(conn):
-        conn.execute("INSERT INTO custom_questions (key, text, type, options) VALUES (?, ?, ?, ?)",
-                     (key, text, qtype, json.dumps(options) if options else None))
+        conn.execute("INSERT INTO custom_questions (key, text, type, options, bank_id) VALUES (?, ?, ?, ?, ?)",
+                     (key, text, qtype, json.dumps(options) if options else None, bank_id))
         log_action(conn, actor, "add_question", "question", key, text[:60])
     _run(action)
     QUESTION_BANK[key] = {"text": text, "type": qtype, "custom": True, **({"options": options} if options else {})}
     return key
+
+
+# =====================================================================
+#  QUESTION BANK (Admin)
+# =====================================================================
+def bank_questions(include_inactive=False):
+    conn = get_conn()
+    rows = conn.execute("SELECT * FROM question_bank" + ("" if include_inactive else " WHERE active = 1")
+                        + " ORDER BY category, id").fetchall()
+    conn.close()
+    return [dict(r, options=json.loads(r["options"]) if r["options"] else []) for r in rows]
+
+
+def bank_question_used(bank_id):
+    """True if a survey with answers uses a copy of this bank question."""
+    conn = get_conn()
+    keys = [r["key"] for r in conn.execute("SELECT key FROM custom_questions WHERE bank_id = ?", (int(bank_id),))]
+    used = False
+    for sv in conn.execute("SELECT id, questions FROM surveys").fetchall():
+        if set((sv["questions"] or "").split(",")) & set(keys) and \
+                conn.execute("SELECT 1 FROM responses WHERE survey_id = ?", (sv["id"],)).fetchone():
+            used = True
+            break
+    conn.close()
+    return used
+
+
+def save_bank_question(category, text, qtype, options, bank_id=None, actor="host"):
+    """Adds a bank question, or changes one. A question that already has answers is NOT changed:
+    a new version is created and the old one is switched off (so results never mix)."""
+    text = (text or "").strip()[:300]
+    category = (category or "General").strip()[:40]
+    options = [o.strip()[:80] for o in (options or []) if o.strip()] if qtype in ("choice", "multiple") else []
+    if not text:
+        raise NotAllowed("Please write the question.")
+    if qtype not in QUESTION_TYPES:
+        raise NotAllowed("Unknown question type.")
+    if qtype in ("choice", "multiple") and len(options) < 2:
+        raise NotAllowed("Please give at least 2 answer options.")
+    new_version = bank_id is not None and bank_question_used(bank_id)
+
+    def action(conn):
+        data = (category, text, qtype, json.dumps(options) if options else None)
+        if bank_id is None:
+            conn.execute("INSERT INTO question_bank (category, text, type, options) VALUES (?, ?, ?, ?)", data)
+            log_action(conn, actor, "bank_add", "question_bank", "", text[:60])
+        elif new_version:
+            old = conn.execute("SELECT version FROM question_bank WHERE id = ?", (int(bank_id),)).fetchone()
+            conn.execute("UPDATE question_bank SET active = 0 WHERE id = ?", (int(bank_id),))
+            conn.execute("INSERT INTO question_bank (category, text, type, options, version, replaces_id) "
+                         "VALUES (?, ?, ?, ?, ?, ?)", data + ((old["version"] if old else 1) + 1, int(bank_id)))
+            log_action(conn, actor, "bank_new_version", "question_bank", bank_id, text[:60])
+        else:
+            conn.execute("UPDATE question_bank SET category = ?, text = ?, type = ?, options = ? WHERE id = ?",
+                         data + (int(bank_id),))
+            log_action(conn, actor, "bank_edit", "question_bank", bank_id, text[:60])
+    _run(action)
+    return "new_version" if new_version else "saved"
+
+
+def set_bank_question_active(bank_id, active, actor="host"):
+    def action(conn):
+        conn.execute("UPDATE question_bank SET active = ? WHERE id = ?", (1 if active else 0, int(bank_id)))
+        log_action(conn, actor, "bank_active", "question_bank", bank_id, str(bool(active)))
+    _run(action)
+
+
+# =====================================================================
+#  SURVEY LIFECYCLE HELPERS (Admin Surveys page)
+# =====================================================================
+def survey_delete_summary(survey_id):
+    """How much would be deleted together with a survey (shown before a permanent delete)."""
+    conn = get_conn()
+    sv = conn.execute("SELECT questions FROM surveys WHERE id = ?", (survey_id,)).fetchone()
+    count = lambda sql: conn.execute(sql, (survey_id,)).fetchone()[0]
+    out = {"questions": len([q for q in ((sv["questions"] if sv else "") or "").split(",") if q]),
+           "responses": count("SELECT COUNT(*) FROM responses WHERE survey_id = ?"),
+           "submissions": count("SELECT COUNT(*) FROM completions WHERE survey_id = ?"),
+           "AI analyses": count("SELECT COUNT(*) FROM ai_insights WHERE survey_id = ?"),
+           "action plans": count("SELECT COUNT(*) FROM action_plans WHERE survey_id = ?"),
+           "help requests": count("SELECT COUNT(*) FROM help_requests WHERE survey_id = ?")}
+    conn.close()
+    return out
+
+
+def duplicate_survey(survey_id, actor="host"):
+    """Copies a survey as a new Draft (same questions, no answers, no deadline). Returns the new id."""
+    new_id = datetime.now().strftime("%Y%m%d%H%M%S") + secrets.token_hex(1)
+
+    def action(conn):
+        sv = _survey(conn, survey_id)
+        conn.execute("INSERT INTO surveys (id, title, subject_id, teacher_id, topic, questions, status, deadline, "
+                     "created_at) VALUES (?, ?, ?, ?, ?, ?, 'draft', NULL, ?)",
+                     (new_id, (sv["title"] + " (copy)")[:120], sv["subject_id"], sv["teacher_id"], sv["topic"],
+                      sv["questions"], _now_s()))
+        conn.execute("INSERT INTO survey_classes SELECT ?, class_id FROM survey_classes WHERE survey_id = ?",
+                     (new_id, survey_id))
+        log_action(conn, actor, "duplicate_survey", "survey", new_id, f"copy of {survey_id}")
+    _run(action)
+    return new_id
+
+
+def class_subject_teachers():
+    """Which subject each class has, and who teaches it there (Admin > Teachers > Manage)."""
+    conn = get_conn()
+    rows = conn.execute(
+        "SELECT c.name AS class, s.name AS subject, t.first_name || ' ' || t.last_name AS teacher "
+        "FROM teacher_classes tc JOIN classes c ON c.id = tc.class_id JOIN subjects s ON s.id = tc.subject_id "
+        "JOIN teachers t ON t.id = tc.teacher_id WHERE t.active = 1 ORDER BY c.name, s.name").fetchall()
+    conn.close()
+    return pd.DataFrame([dict(r) for r in rows], columns=["class", "subject", "teacher"])
+
+
+# =====================================================================
+#  AUTOSAVE of the survey form, and changing subject / teacher of a draft
+# =====================================================================
+def autosave_survey_form(form_id, data):
+    def action(conn):
+        conn.execute("INSERT INTO survey_autosave (id, data, updated_at) VALUES (?, ?, datetime('now', 'localtime')) "
+                     "ON CONFLICT(id) DO UPDATE SET data = excluded.data, updated_at = excluded.updated_at",
+                     (form_id, json.dumps(data)))
+    _run(action)
+
+
+def autosaved_survey_forms():
+    conn = get_conn()
+    rows = conn.execute("SELECT id, data, updated_at FROM survey_autosave ORDER BY updated_at DESC").fetchall()
+    conn.close()
+    return [{"id": r["id"], "data": json.loads(r["data"]), "updated_at": r["updated_at"]} for r in rows]
+
+
+def delete_autosave(form_id):
+    def action(conn):
+        conn.execute("DELETE FROM survey_autosave WHERE id = ?", (form_id,))
+    _run(action)
+
+
+def set_survey_owner(survey_id, subject, teacher_name, actor="host"):
+    """Changes the subject and teacher of a survey that nobody has answered yet."""
+    def action(conn):
+        _survey(conn, survey_id)
+        if _answers_count(conn, survey_id) > 0:
+            raise NotAllowed("Locked after first response.")
+        teacher_id = _teacher_ids(conn).get(teacher_name)
+        if teacher_id is None:
+            raise NotAllowed("Please choose a teacher.")
+        conn.execute("UPDATE surveys SET subject_id = ?, teacher_id = ? WHERE id = ?",
+                     (_get_or_add(conn, "subjects", subject), teacher_id, survey_id))
+    _run(action)

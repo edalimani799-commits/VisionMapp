@@ -99,8 +99,10 @@ def build_stats(data, title, subject, topic):
     from utils.config import QUESTION_BANK
     own = {}
     for key, q in QUESTION_BANK.items():
-        if q.get("custom") and key in data and q["type"] in ("choice", "yesno", "scale"):
+        if q.get("custom") and key in data and q["type"] in ("choice", "yesno", "scale", "multiple"):
             answers = data[key][data[key] != ""]
+            if q["type"] == "multiple":
+                answers = answers.str.split("; ").explode()
             if len(answers):
                 own[q["text"]] = {str(v): int(n) for v, n in answers.value_counts().items()}
     if own:

@@ -191,6 +191,8 @@ def question_charts(data, q_keys, prefix):
             continue
         if q["type"] == "scale":  # clarity is stored as a number (4.0) -> "4"
             answers = pd.to_numeric(data[key], errors="coerce").dropna().astype(int).astype(str)
+        elif q["type"] == "multiple":  # checkboxes: every ticked option is counted
+            answers = data[key][data[key] != ""].str.split("; ").explode()
         else:
             answers = data[key][data[key] != ""]
         if q["type"] == "text":
@@ -199,9 +201,10 @@ def question_charts(data, q_keys, prefix):
             continue
         if len(answers) == 0:
             continue
-        order = {"choice": q.get("options", []), "yesno": ["Yes", "No"],
-                 "scale": ["1", "2", "3", "4", "5"]}[q["type"]]
+        order = {"choice": q.get("options", []), "multiple": q.get("options", []), "yesno": ["Yes", "No"],
+                 "scale": ["1", "2", "3", "4", "5"]}.get(q["type"], sorted(answers.unique()))
         counts = answers.value_counts().reindex(order, fill_value=0).rename_axis("answer").reset_index(name="students")
+        counts["answer"] = counts["answer"].map(lambda a: q.get("labels", {}).get(a, a))
         fig = px.bar(counts, x="answer", y="students", text="students", color_discrete_sequence=[PURPLE])
         fig.update_layout(height=230, margin=dict(t=10, b=10, l=10, r=10), xaxis_title=None, yaxis_title=None)
         st.markdown(f"**{n}. {q['text']}** · {len(answers)} answers")

@@ -9,6 +9,7 @@ Privacy rule built into the tables:
   - responses   = WHAT was answered (no student, only the date)
   There is no column that links a response to a student.
 """
+import json
 import os
 import sqlite3
 
@@ -185,12 +186,34 @@ CREATE TABLE IF NOT EXISTS password_requests (
 );
 
 -- messages from the Admin to a student, teacher or parent (shown in their Notifications)
+-- the questions of a survey: COPIES (a later change in the question bank never changes a survey)
 CREATE TABLE IF NOT EXISTS custom_questions (
     key        TEXT PRIMARY KEY,
     text       TEXT NOT NULL,
-    type       TEXT NOT NULL CHECK (type IN ('choice', 'text', 'scale', 'yesno')),
+    type       TEXT NOT NULL CHECK (type IN ('choice', 'text', 'scale', 'yesno', 'multiple')),
     options    TEXT,
+    bank_id    INTEGER,
     created_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime'))
+);
+
+-- the Admin's question bank. An answered question is never changed: a new version is made instead.
+CREATE TABLE IF NOT EXISTS question_bank (
+    id          INTEGER PRIMARY KEY,
+    category    TEXT NOT NULL,
+    text        TEXT NOT NULL,
+    type        TEXT NOT NULL CHECK (type IN ('choice', 'text', 'scale', 'yesno', 'multiple')),
+    options     TEXT,
+    active      INTEGER NOT NULL DEFAULT 1,
+    version     INTEGER NOT NULL DEFAULT 1,
+    replaces_id INTEGER REFERENCES question_bank(id),
+    created_at  TEXT NOT NULL DEFAULT (datetime('now', 'localtime'))
+);
+
+-- the survey form saves itself while the Admin types (one row per survey being written)
+CREATE TABLE IF NOT EXISTS survey_autosave (
+    id         TEXT PRIMARY KEY,
+    data       TEXT NOT NULL,
+    updated_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime'))
 );
 
 CREATE TABLE IF NOT EXISTS settings (
@@ -217,6 +240,42 @@ CREATE TABLE IF NOT EXISTS deletion_history (
     deleted_at   TEXT NOT NULL DEFAULT (datetime('now', 'localtime'))
 );
 """
+
+
+# The 25 ready-made questions of the question bank: (category, text, type, options)
+SEED_QUESTIONS = [
+    ("Understanding", "Which part of the lesson was the easiest for you?", "text", None),
+    ("Understanding", "Which part of the lesson was the hardest for you?", "text", None),
+    ("Understanding", "Which topic would you like to review again?", "text", None),
+    ("Understanding", "How confident are you solving a similar problem on your own?", "choice",
+     ["Very confident", "Somewhat confident", "Not confident"]),
+    ("Understanding", "Could you explain today's topic to a friend?", "choice", ["Yes", "Partly", "No"]),
+    ("Teaching style", "How clear were the explanations? (1 = not clear, 5 = very clear)", "scale", None),
+    ("Teaching style", "Were there enough examples?", "choice", ["Yes", "Some", "No"]),
+    ("Teaching style", "How was the pace of the lesson?", "choice", ["Too slow", "Just right", "Too fast"]),
+    ("Teaching style", "Which methods helped you most?", "multiple",
+     ["Examples", "Visuals", "Group work", "Practice exercises", "Discussion"]),
+    ("Teaching style", "Does the teacher check whether you understood?", "choice", ["Always", "Sometimes", "Rarely"]),
+    ("Participation", "Do you feel comfortable asking questions in class?", "choice", ["Yes", "Sometimes", "No"]),
+    ("Participation", "Was there enough time to practise?", "choice", ["Yes", "Not enough", "No"]),
+    ("Participation", "How engaged did you feel in this lesson? (1 = not at all, 5 = very)", "scale", None),
+    ("Participation", "What made it hard to focus?", "multiple",
+     ["Noise", "Pace", "Difficult topic", "Tiredness", "Other"]),
+    ("Materials and homework", "How helpful were the lesson materials? (1 = not helpful, 5 = very helpful)",
+     "scale", None),
+    ("Materials and homework", "How was the amount of homework?", "choice", ["Too little", "Right", "Too much"]),
+    ("Materials and homework", "Was the homework related to the lesson?", "choice", ["Yes", "Partly", "No"]),
+    ("Materials and homework", "Which materials helped you most?", "multiple",
+     ["Videos", "Worksheets", "Examples", "Quizzes", "Summary notes"]),
+    ("Support", "Would you like extra practice on this topic?", "choice", ["Yes", "Maybe", "No"]),
+    ("Support", "Would a short review before the next lesson help you?", "yesno", None),
+    ("Support", "Which kind of support would help you?", "multiple",
+     ["Extra examples", "Slower pace", "Small groups", "Extra exercises", "Individual help"]),
+    ("General", "How would you rate this lesson overall? (1 = poor, 5 = excellent)", "scale", None),
+    ("General", "What did you like most about this lesson?", "text", None),
+    ("General", "What could be improved?", "text", None),
+    ("General", "Is there anything else you would like to say?", "text", None),
+]
 
 
 def get_conn(path=DB_PATH):
@@ -272,6 +331,18 @@ def init_db(path=DB_PATH):
             conn.executescript(SCHEMA)  # creates the new deletion_history
             conn.execute("INSERT INTO deletion_history SELECT * FROM deletion_history_old")
             conn.execute("DROP TABLE deletion_history_old")
+        # survey question copies: allow the 'multiple' (checkboxes) type and remember the bank question
+        sql = conn.execute("SELECT sql FROM sqlite_master WHERE name = 'custom_questions'").fetchone()[0]
+        if "'multiple'" not in sql:
+            conn.execute("ALTER TABLE custom_questions RENAME TO custom_questions_old")
+            conn.executescript(SCHEMA)
+            conn.execute("INSERT INTO custom_questions (key, text, type, options, created_at) "
+                         "SELECT key, text, type, options, created_at FROM custom_questions_old")
+            conn.execute("DROP TABLE custom_questions_old")
+        if not conn.execute("SELECT 1 FROM question_bank").fetchone():
+            for category, text, kind, options in SEED_QUESTIONS:
+                conn.execute("INSERT INTO question_bank (category, text, type, options) VALUES (?, ?, ?, ?)",
+                             (category, text, kind, json.dumps(options) if options else None))
     conn.close()
 
 
