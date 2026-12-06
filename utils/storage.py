@@ -1029,3 +1029,77 @@ def remove_assignment(teacher_id, class_name, subject_name, actor="host"):
                      (int(teacher_id), class_name, subject_name))
         log_action(conn, actor, "assign_classes", "teacher", teacher_id, f"-{class_name} {subject_name}")
     _run(action)
+
+
+# =====================================================================
+#  CLASSES (Admin): academic year, class teacher, status
+# =====================================================================
+def load_classes():
+    conn = get_conn()
+    df = pd.read_sql_query(
+        "SELECT c.id AS _id, c.name, COALESCE(c.section, '') AS section, "
+        "COALESCE(c.academic_year, '') AS academic_year, COALESCE(c.status, 'active') AS status, "
+        "COALESCE(c.class_teacher_id, '') AS class_teacher_id, "
+        "COALESCE(t.first_name || ' ' || t.last_name, '') AS class_teacher, "
+        "(SELECT COUNT(*) FROM students st WHERE st.class_id = c.id) AS students, "
+        "(SELECT COUNT(*) FROM students st WHERE st.class_id = c.id AND st.active = 1) AS active_students, "
+        "(SELECT COUNT(DISTINCT teacher_id) FROM teacher_classes tc WHERE tc.class_id = c.id) AS teachers, "
+        "(SELECT COUNT(*) FROM survey_classes sc WHERE sc.class_id = c.id) AS surveys "
+        "FROM classes c LEFT JOIN teachers t ON t.id = c.class_teacher_id ORDER BY c.name", conn)
+    conn.close()
+    return df.astype(str)
+
+
+def save_class(level, section, academic_year, class_teacher_id, status, class_id=None, actor="host"):
+    """Adds or edits a class. The name is level + section, e.g. '3A' (must be unique)."""
+    name = f"{str(level).strip()}{str(section).strip()}".upper()
+    if not str(level).strip() or not str(section).strip():
+        raise NotAllowed("Please choose the class level and the section.")
+    if not academic_year.strip():
+        raise NotAllowed("Please write the academic year, e.g. 2026-2027.")
+
+    def action(conn):
+        same = conn.execute("SELECT id FROM classes WHERE name = ?", (name,)).fetchone()
+        if same and (class_id is None or same["id"] != int(class_id)):
+            raise NotAllowed(f"Class {name} already exists.")
+        vals = (name, section.strip().upper(), academic_year.strip(),
+                int(class_teacher_id) if class_teacher_id else None, status)
+        if class_id is None:
+            cid = conn.execute("INSERT INTO classes (name, section, academic_year, class_teacher_id, status) "
+                               "VALUES (?, ?, ?, ?, ?)", vals).lastrowid
+            log_action(conn, actor, "add_class", "class", cid, name)
+            return None, name
+        old = conn.execute("SELECT name FROM classes WHERE id = ?", (int(class_id),)).fetchone()
+        if old is None:
+            raise NotAllowed("Class not found.")
+        conn.execute("UPDATE classes SET name = ?, section = ?, academic_year = ?, class_teacher_id = ?, status = ? "
+                     "WHERE id = ?", vals + (int(class_id),))
+        log_action(conn, actor, "edit_class", "class", class_id, name)
+        return old["name"], name
+    old_name, new_name = _run(action)
+    # keep the shared class list (utils.config.CLASSES) up to date for every page
+    if old_name in CLASSES:
+        CLASSES[CLASSES.index(old_name)] = new_name
+    elif new_name not in CLASSES:
+        CLASSES.append(new_name)
+    CLASSES.sort()
+
+
+def delete_class(class_id, actor="host"):
+    """Only empty classes (no students, no surveys) can be deleted."""
+    def action(conn):
+        c = conn.execute("SELECT name FROM classes WHERE id = ?", (int(class_id),)).fetchone()
+        if c is None:
+            raise NotAllowed("Class not found.")
+        if conn.execute("SELECT 1 FROM students WHERE class_id = ?", (int(class_id),)).fetchone() or \
+           conn.execute("SELECT 1 FROM survey_classes WHERE class_id = ?", (int(class_id),)).fetchone() or \
+           conn.execute("SELECT 1 FROM responses WHERE class_id = ?", (int(class_id),)).fetchone():
+            raise NotAllowed(f"Class {c['name']} has students or survey results, so it cannot be deleted. "
+                             "Set its status to Inactive instead.")
+        conn.execute("DELETE FROM teacher_classes WHERE class_id = ?", (int(class_id),))
+        conn.execute("DELETE FROM classes WHERE id = ?", (int(class_id),))
+        log_action(conn, actor, "delete_class", "class", class_id, c["name"])
+        return c["name"]
+    name = _run(action)
+    if name in CLASSES:
+        CLASSES.remove(name)

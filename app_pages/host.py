@@ -5,7 +5,7 @@ import html
 import plotly.graph_objects as go
 import hmac
 import time
-from utils.database import get_conn
+from utils.database import ACADEMIC_YEAR, get_conn
 from utils.styles import badge, menu_title, page_title, stat_cards, status_tabs, topbar, welcome_banner
 
 from reports import show_reports, teacher_pdf
@@ -25,6 +25,7 @@ from utils.storage import (
     set_teacher_classes, teacher_classes, update_student, log_report_sent,
     all_parents, link_parent, parent_link_counts, parents_of, unlink_parent, use_generic_demo_names,
     add_assignment, assignment_counts, assignments_of, remove_assignment,
+    delete_class, load_classes, save_class,
     saved_passwords, RELATIONS, children_of, delete_parent, load_parents, parent_logins, reset_parent_password, save_parent,
 )
 from utils.exports import export_buttons, paginate
@@ -319,6 +320,7 @@ ACTION_NAMES = {
     "edit_student": "Edited student", "remove_deleted_name": "Removed name from deletion history",
     "add_parent": "Added parent", "edit_parent": "Edited parent", "delete_parent": "Deleted parent",
     "link_parent": "Linked parent and child", "unlink_parent": "Unlinked parent and child",
+    "add_class": "Added class", "edit_class": "Edited class", "delete_class": "Deleted class",
     "parent_logins": "Created parent logins", "view_passwords": "Opened the password safe", "demo_names": "Generic demo names",
     "add_action_plan": "Teacher added action plan", "send_report": "Report emailed to teacher", "make_demo": "Demo data created", "migrate_csv": "Data moved to database",
 }
@@ -1575,6 +1577,159 @@ def parents_section():
                 st.rerun()
 
 
+# =====================================================================
+#  CLASSES (redesign 6 Dec): academic year, class teacher, status
+# =====================================================================
+LEVELS = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12"]
+SECTIONS = ["A", "B", "C", "D", "E"]
+
+
+def _class_form(prefix, c=None):
+    """The fields used by both Add Class and Edit Class. Returns the chosen values."""
+    teachers = load_data(TEACHERS_FILE, TEACHER_COLS)
+    teachers = teachers[teachers["active"] != "no"]
+    names = ["— No class teacher —"] + (teachers["first_name"] + " " + teachers["last_name"]).tolist()
+    ids = [""] + teachers["_id"].tolist()
+    level_now = c["name"][:-1] if c is not None else "1"
+    a, b = st.columns(2)
+    level = a.selectbox("Class level *", LEVELS, index=LEVELS.index(level_now) if level_now in LEVELS else 0,
+                        key=f"{prefix}_level")
+    section = b.selectbox("Section *", SECTIONS,
+                          index=SECTIONS.index(c["section"]) if c is not None and c["section"] in SECTIONS else 0,
+                          key=f"{prefix}_section")
+    st.caption("Class + Section must be unique, for example 3A.")
+    year = a.text_input("Academic year *", value=c["academic_year"] if c is not None else ACADEMIC_YEAR,
+                        key=f"{prefix}_year")
+    cur = ids.index(c["class_teacher_id"]) if c is not None and c["class_teacher_id"] in ids else 0
+    teacher = b.selectbox("Class teacher", names, index=cur, key=f"{prefix}_teacher")
+    status = a.selectbox("Status", ["active", "inactive"],
+                         index=0 if c is None or c["status"] != "inactive" else 1, key=f"{prefix}_status")
+    return level, section, year, ids[names.index(teacher)], status
+
+
+@st.dialog("🏫 Add class", width="large")
+def add_class_dialog():
+    level, section, year, teacher_id, status = _class_form("ac")
+    c1, c2 = st.columns(2)
+    if c1.button("Cancel", use_container_width=True, key="ac_cancel"):
+        st.rerun()
+    if c2.button("Add Class", type="primary", use_container_width=True, key="ac_add"):
+        try:
+            save_class(level, section, year, teacher_id, status)
+            st.session_state["people_msg"] = ("ok", f"Class {level}{section} was added. "
+                                                    "Assign teachers with ⚙️ Manage on the Teachers page.")
+            st.rerun()
+        except NotAllowed as problem:
+            st.error(str(problem))
+
+
+@st.dialog("✏️ Edit class", width="large")
+def edit_class_dialog(c):
+    level, section, year, teacher_id, status = _class_form("ec", c)
+    if st.button("💾 Save changes", type="primary", key="ec_save"):
+        try:
+            save_class(level, section, year, teacher_id, status, class_id=c["_id"])
+            st.session_state["people_msg"] = ("ok", f"Class {level}{section} was updated.")
+            st.rerun()
+        except NotAllowed as problem:
+            st.error(str(problem))
+
+
+@st.dialog("🎓 Students of the class", width="large")
+def class_students_dialog(c):
+    students = load_data(STUDENTS_FILE, STUDENT_COLS)
+    mine = students[students["class"] == c["name"]]
+    st.markdown(f"**Class {html.escape(c['name'])}** · {html.escape(c['academic_year'])} · "
+                f"{len(mine)} student(s)")
+    if mine.empty:
+        st.info("No students in this class yet.")
+    for _, s in mine.iterrows():
+        status = badge("ACTIVE", "green") if s["active"] != "no" else badge("INACTIVE", "grey")
+        st.markdown(f'<span class="vm-avatar-sm">{html.escape(s["first_name"][:1].upper())}</span> '
+                    f'<b>{html.escape(s["first_name"] + " " + s["last_name"])}</b> · '
+                    f'{html.escape(s["gender"] or "—")} {status}', unsafe_allow_html=True)
+
+
+@st.dialog("Are you sure?")
+def delete_class_dialog(c):
+    st.markdown(f'Delete class **"{html.escape(c["name"])}"**?')
+    st.caption("Only empty classes (no students and no surveys) can be deleted.")
+    c1, c2 = st.columns(2)
+    if c1.button("Cancel", use_container_width=True, key="dc_cancel"):
+        st.rerun()
+    if c2.button("Yes, Delete", type="primary", use_container_width=True, key="dc_yes"):
+        try:
+            delete_class(c["_id"])
+            st.session_state["people_msg"] = ("ok", f"Class {c['name']} was deleted.")
+            st.rerun()
+        except NotAllowed as problem:
+            st.error(str(problem))
+
+
+def classes_section():
+    classes = load_classes()
+    t1, t2 = st.columns([4, 1])
+    with t1:
+        page_title("Classes", "🏫")
+    if t2.button("➕ Add Class", type="primary", use_container_width=True):
+        add_class_dialog()
+    if st.session_state.get("people_msg"):
+        kind, text = st.session_state.pop("people_msg")
+        (st.success if kind == "ok" else st.error)(text)
+
+    active_n = int((classes["status"] != "inactive").sum())
+    stat_cards([
+        (len(classes), "Classes", "navy", "🏫"),
+        (active_n, "Active classes", "green", "✅"),
+        (int(classes["students"].astype(int).sum()), "Students in classes", "blue", "🎓"),
+        (int((classes["class_teacher"] != "").sum()), "Class teachers", "orange", "⭐"),
+    ])
+    years = sorted(classes["academic_year"].unique())
+    f1, f2, _ = st.columns([2, 2, 4])
+    year = f1.selectbox("Academic year", ["All years"] + years, key="cf_year")
+    status = f2.selectbox("Status", ["All", "Active", "Inactive"], key="cf_status")
+    view = classes.copy()
+    if year != "All years":
+        view = view[view["academic_year"] == year]
+    if status != "All":
+        view = view[(view["status"] != "inactive") == (status == "Active")]
+
+    export = pd.DataFrame({
+        "Class": "Class " + view["name"], "Academic year": view["academic_year"], "Students": view["students"],
+        "Class teacher": view["class_teacher"].replace("", "—"), "Teachers": view["teachers"],
+        "Status": view["status"].str.capitalize(),
+    })
+    export_buttons(export, "Classes", "classes")
+    page = paginate(view, "classes")
+
+    widths = [1.6, 1.6, 1.4, 2.2, 1.2, 1.2, 2]
+    with st.container(key="vm_thead_classes"):
+        for col, title in zip(st.columns(widths), ["Class", "Academic year", "Students", "Class teacher",
+                                                   "Teachers", "Status", "Actions"]):
+            col.markdown(f"**{title.upper()}**")
+    if page.empty:
+        st.info("No classes match these filters.")
+    for _, c in page.iterrows():
+        with st.container(key=f"vm_row_c{c['_id']}"):
+            r = st.columns(widths, vertical_alignment="center")
+            r[0].markdown(f"**Class {html.escape(c['name'])}**")
+            r[1].markdown(badge(c["academic_year"] or "—", "blue"), unsafe_allow_html=True)
+            r[2].write(f"{c['active_students']} / {c['students']}")
+            r[3].markdown(f"⭐ {html.escape(c['class_teacher'])}" if c["class_teacher"] else "—")
+            r[4].markdown(badge(c["teachers"], "purple"), unsafe_allow_html=True)
+            r[5].markdown(badge("ACTIVE", "green") if c["status"] != "inactive" else badge("INACTIVE", "grey"),
+                          unsafe_allow_html=True)
+            a1, a2, a3 = r[6].columns(3)
+            if a1.button("🎓", key=f"cst_{c['_id']}", help="Students"):
+                class_students_dialog(c)
+            if a2.button("✏️", key=f"ced_{c['_id']}", help="Edit"):
+                edit_class_dialog(c)
+            if a3.button("🗑️", key=f"cdel_{c['_id']}", help="Delete"):
+                delete_class_dialog(c)
+    st.caption("Students = active / all. A class with students or survey results cannot be deleted; "
+               "set it to Inactive instead.")
+
+
 def surveys_section():
     teachers = load_data(TEACHERS_FILE, TEACHER_COLS)
     st.subheader("Create a new survey")
@@ -1670,14 +1825,14 @@ def history_section():
 # ---------------- Admin menu (left sidebar) ----------------
 MENU = {
     "OVERVIEW": ["Dashboard", "Reports"],
-    "RECORDS": ["Students", "Parents", "Teachers", "Surveys"],
+    "RECORDS": ["Students", "Parents", "Teachers", "Classes", "Surveys"],
     "SYSTEM": ["Archive"],
 }
-ICONS = {"Dashboard": "📊", "Reports": "📈", "Students": "🎓", "Parents": "👪", "Teachers": "👩‍🏫",
+ICONS = {"Dashboard": "📊", "Reports": "📈", "Students": "🎓", "Parents": "👪", "Classes": "🏫", "Teachers": "👩‍🏫",
          "Surveys": "📝", "Archive": "🗂️"}
 SECTIONS = {
     "Dashboard": dashboard_section, "Reports": reports_section, "Students": students_section,
-    "Parents": parents_section,
+    "Parents": parents_section, "Classes": classes_section,
     "Teachers": teachers_section, "Surveys": surveys_section, "Archive": history_section,
 }
 

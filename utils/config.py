@@ -20,7 +20,18 @@ STUDENT_COLS = ["first_name", "last_name", "class", "username", "password"]
 RESPONSE_COLS = ["timestamp", "class", "student", "subject", "teacher",
                  "understood", "difficult_part", "clarity", "needs_example",
                  "organised", "enjoyed", "repeat", "survey_id", "code"]
-CLASSES = ["1A", "1B", "2A", "2B"]
+def _load_classes():
+    """Class names come from the database (Admin > Classes). The list is changed in place
+    when the Admin adds or removes a class, so every page sees the new list at once."""
+    from utils.database import get_conn, init_db
+    init_db()
+    conn = get_conn()
+    names = [r["name"] for r in conn.execute("SELECT name FROM classes ORDER BY name")]
+    conn.close()
+    return names
+
+
+CLASSES = _load_classes()
 SUBJECTS = ["Turkish", "Math", "English"]
 
 # Ready-made questions the host can pick from

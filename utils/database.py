@@ -13,11 +13,17 @@ import os
 import sqlite3
 
 DB_PATH = os.path.join("data", "visionmap.db")
+DEFAULT_CLASSES = ["1A", "1B", "2A", "2B", "3A", "3B", "4A", "4B"]
+ACADEMIC_YEAR = "2026-2027"
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS classes (
-    id   INTEGER PRIMARY KEY,
-    name TEXT NOT NULL UNIQUE
+    id               INTEGER PRIMARY KEY,
+    name             TEXT NOT NULL UNIQUE,   -- e.g. "1A"
+    section          TEXT,                   -- e.g. "A"
+    academic_year    TEXT,                   -- e.g. "2026-2027"
+    class_teacher_id INTEGER REFERENCES teachers(id) ON DELETE SET NULL,
+    status           TEXT DEFAULT 'active'
 );
 
 CREATE TABLE IF NOT EXISTS subjects (
@@ -196,6 +202,18 @@ def init_db(path=DB_PATH):
         for col in ("gender", "email"):
             if col not in cols:
                 conn.execute(f"ALTER TABLE students ADD COLUMN {col} TEXT")
+        # classes: section, academic year, class teacher, status (added 6 Dec) + the 8 school classes
+        have = [r["name"] for r in conn.execute("PRAGMA table_info(classes)")]
+        for col, kind in (("section", "TEXT"), ("academic_year", "TEXT"),
+                          ("class_teacher_id", "INTEGER REFERENCES teachers(id) ON DELETE SET NULL"),
+                          ("status", "TEXT DEFAULT 'active'")):
+            if col not in have:
+                conn.execute(f"ALTER TABLE classes ADD COLUMN {col} {kind}")
+        for name in DEFAULT_CLASSES:
+            conn.execute("INSERT OR IGNORE INTO classes (name) VALUES (?)", (name,))
+        conn.execute("UPDATE classes SET section = substr(name, -1) WHERE section IS NULL")
+        conn.execute("UPDATE classes SET academic_year = ? WHERE academic_year IS NULL", (ACADEMIC_YEAR,))
+        conn.execute("UPDATE classes SET status = 'active' WHERE status IS NULL")
         # encrypted copy of new passwords, for the Admin's password safe (see utils/secret_box.py)
         for table in ("students", "teachers", "parents"):
             if "password_secret" not in [r["name"] for r in conn.execute(f"PRAGMA table_info({table})")]:
