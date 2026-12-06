@@ -847,14 +847,14 @@ def add_teacher_dialog():
     fn = a.text_input("First name *", key="at_fn")
     ln = b.text_input("Last name *", key="at_ln")
     subj = a.selectbox("Specialization (subject) *", SUBJECTS, key="at_subj")
-    email = b.text_input("Email *", placeholder="teacher@gmail.com", key="at_email")
+    email = b.text_input("Email", placeholder="empty = demo email", key="at_email")
     st.caption("The new teacher is assigned to every class for this subject. Change it later with ⚙️ Manage.")
     c1, c2 = st.columns(2)
     if c1.button("Cancel", use_container_width=True, key="at_cancel"):
         st.rerun()
     if c2.button("Add Teacher", type="primary", use_container_width=True, key="at_add"):
-        if not fn.strip() or not ln.strip() or not _email_ok(email):
-            st.error("Please fill in the name and a valid email address.")
+        if not fn.strip() or not ln.strip() or (email.strip() and not _email_ok(email)):
+            st.error("Please fill in the name. If you type an email, it must be a valid address.")
             return
         teachers = load_data(TEACHERS_FILE, TEACHER_COLS)
         new = pd.DataFrame([{"first_name": fn.strip(), "last_name": ln.strip(), "subject": subj,
@@ -1224,7 +1224,7 @@ def add_student_dialog():
         a, b = st.columns(2)
         fn = a.text_input("First name *")
         ln = b.text_input("Last name *")
-        email = st.text_input("Email", placeholder="student@gmail.com")
+        email = st.text_input("Email", placeholder="empty = demo email")
         gender = a.selectbox("Gender", GENDERS)
         cl = b.selectbox("Class *", CLASSES)
         if st.form_submit_button("Add student", type="primary"):
@@ -1353,7 +1353,7 @@ def add_parent_dialog():
     ln = b.text_input("Last name *", key="ap_ln")
     with a:
         rel = _relation_input("ap")
-    email = b.text_input("Email", placeholder="parent@gmail.com", key="ap_email")
+    email = b.text_input("Email", placeholder="empty = demo email", key="ap_email")
     status = b.selectbox("Status", ["Active", "Inactive"], key="ap_status")
     st.caption("No phone numbers are stored. The parent gets a login in 'Parent logins'.")
     c1, c2 = st.columns(2)

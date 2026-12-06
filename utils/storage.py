@@ -1,5 +1,6 @@
 import json
 import os
+import re
 import secrets
 import sqlite3
 from datetime import datetime, timedelta
@@ -184,6 +185,56 @@ def _save_people(conn, df, table):
     for row in conn.execute(f"SELECT id FROM {table}").fetchall():
         if row["id"] not in kept:
             conn.execute(f"DELETE FROM {table} WHERE id = ?", (row["id"],))
+    _tidy_identity(conn, table)
+
+
+# ---------------------------------------------------------------------
+#  Tidy names and emails (runs after every add / edit of a person)
+# ---------------------------------------------------------------------
+_DEMO_WORD = {"students": "Student", "teachers": "Teacher", "parents": "Parent"}
+
+
+def _tidy_identity(conn, table):
+    """Keeps the demo list neat, automatically:
+    - an email is always saved without spaces and in small letters;
+    - a name with the word "demo" in it (e.g. "Teacher Demo5") becomes "Teacher 4 Demo",
+      using the next free number;
+    - an EMPTY email gets a demo email like teacher4@example.com.
+    An email the Admin typed is never replaced (teachers need their real email for reports)."""
+    word = _DEMO_WORD[table]
+    pattern = re.compile(rf"^{word} (\d+)$")
+    rows = conn.execute(f"SELECT id, first_name, last_name, COALESCE(email, '') AS email FROM {table} "
+                        "ORDER BY id").fetchall()
+    used_names = {int(m.group(1)) for r in rows
+                  if r["last_name"] == "Demo" and (m := pattern.match(r["first_name"] or ""))}
+    used_mails = {r["email"].strip().lower() for r in rows}
+
+    def free(used, start=1):
+        n = start
+        while n in used:
+            n += 1
+        return n
+
+    for r in rows:
+        first, last, email = r["first_name"] or "", r["last_name"] or "", r["email"].strip().lower()
+        m = pattern.match(first)
+        number = int(m.group(1)) if (m and last == "Demo") else None
+        if number is None and "demo" in f"{first} {last}".lower():
+            number = free(used_names)
+            used_names.add(number)
+            first, last = f"{word} {number}", "Demo"
+        if not email:
+            mail_numbers = {int(x[len(word):-len("@example.com")]) for x in used_mails
+                            if re.match(rf"^{word.lower()}\d+@example\.com$", x)}
+            n = number if number is not None else free(used_names | mail_numbers)
+            while f"{word.lower()}{n}@example.com" in used_mails:
+                n += 1
+            used_names.add(n)
+            email = f"{word.lower()}{n}@example.com"
+            used_mails.add(email)
+        if (first, last, email) != (r["first_name"], r["last_name"], r["email"]):
+            conn.execute(f"UPDATE {table} SET first_name = ?, last_name = ?, email = ? WHERE id = ?",
+                         (first, last, email, r["id"]))
 
 
 def _assign_all_classes(conn, teacher_id, subject_id):
@@ -721,6 +772,7 @@ def update_student(student_id, first_name, last_name, class_name, active, gender
                      "gender = COALESCE(?, gender), email = COALESCE(?, email) WHERE id = ?",
                      (first_name.strip(), last_name.strip(), _get_or_add(conn, "classes", class_name),
                       1 if active else 0, gender or None, email, int(student_id)))
+        _tidy_identity(conn, "students")
         log_action(conn, actor, "edit_student", "student", student_id,
                    "disabled" if (old["active"] and not active) else "")
     _run(action)
@@ -920,6 +972,7 @@ def save_parent(first_name, last_name, relation, email, active=True, parent_id=N
             conn.execute("UPDATE parents SET first_name = ?, last_name = ?, relation = ?, email = ?, active = ?, "
                          "session_version = session_version + ? WHERE id = ?", vals + (bump, int(parent_id)))
             log_action(conn, actor, "edit_parent", "parent", parent_id)
+        _tidy_identity(conn, "parents")
     _run(action)
 
 
