@@ -109,7 +109,8 @@ def build_stats(data, title, subject, topic):
         stats["other_questions_answer_counts"] = own
     comments = {}
     from utils.config import QUESTION_BANK as BANK
-    fields = dict(TEXT_FIELDS, **{k: q["text"] for k, q in BANK.items() if q.get("custom") and q["type"] == "text"})
+    fields = dict(TEXT_FIELDS, **{k: q["text"] for k, q in BANK.items()
+                                     if q.get("custom") and q["type"] in ("text", "paragraph")})
     for key, label in fields.items():
         if key in data:
             texts = [str(t).strip()[:200] for t in data[key] if str(t).strip()]

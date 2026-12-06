@@ -195,7 +195,7 @@ def question_charts(data, q_keys, prefix):
             answers = data[key][data[key] != ""].str.split("; ").explode()
         else:
             answers = data[key][data[key] != ""]
-        if q["type"] == "text":
+        if q["type"] in ("text", "paragraph"):
             st.markdown(f"**{n}. {q['text']}** · {len(answers)} written answers "
                         "(not shown one by one; they are summarised in the AI insight)")
             continue

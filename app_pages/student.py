@@ -107,8 +107,9 @@ def survey_form(survey, form_key, old=None):
             elif q["type"] == "scale":
                 start = int(before) if before.isdigit() else 3
                 answers[key] = str(st.slider(label, 1, 5, start, key=f"{form_key}_{key}"))
-            else:
+            else:  # short answer, or paragraph (a bigger box)
                 answers[key] = st.text_area(label, value=before, max_chars=MAX_ANSWER_CHARS,
+                                            height=160 if q["type"] == "paragraph" else None,
                                             key=f"{form_key}_{key}")
                 st.caption(f"⚠️ Do not write your name or personal information. Maximum {MAX_ANSWER_CHARS} characters.")
         wants_help = False

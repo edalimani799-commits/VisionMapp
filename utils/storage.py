@@ -1431,7 +1431,7 @@ def log_answers_view(survey_id, class_name, shown=0, actor="host"):
     _run(action)
 
 
-QUESTION_TYPES = ("choice", "text", "scale", "yesno", "multiple")
+QUESTION_TYPES = ("choice", "text", "scale", "yesno", "multiple", "paragraph")
 
 
 def add_custom_question(text, qtype, options=None, bank_id=None, actor="host"):

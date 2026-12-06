@@ -190,7 +190,7 @@ CREATE TABLE IF NOT EXISTS password_requests (
 CREATE TABLE IF NOT EXISTS custom_questions (
     key        TEXT PRIMARY KEY,
     text       TEXT NOT NULL,
-    type       TEXT NOT NULL CHECK (type IN ('choice', 'text', 'scale', 'yesno', 'multiple')),
+    type       TEXT NOT NULL CHECK (type IN ('choice', 'text', 'scale', 'yesno', 'multiple', 'paragraph')),
     options    TEXT,
     bank_id    INTEGER,
     created_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime'))
@@ -201,7 +201,7 @@ CREATE TABLE IF NOT EXISTS question_bank (
     id          INTEGER PRIMARY KEY,
     category    TEXT NOT NULL,
     text        TEXT NOT NULL,
-    type        TEXT NOT NULL CHECK (type IN ('choice', 'text', 'scale', 'yesno', 'multiple')),
+    type        TEXT NOT NULL CHECK (type IN ('choice', 'text', 'scale', 'yesno', 'multiple', 'paragraph')),
     options     TEXT,
     active      INTEGER NOT NULL DEFAULT 1,
     version     INTEGER NOT NULL DEFAULT 1,
@@ -331,14 +331,19 @@ def init_db(path=DB_PATH):
             conn.executescript(SCHEMA)  # creates the new deletion_history
             conn.execute("INSERT INTO deletion_history SELECT * FROM deletion_history_old")
             conn.execute("DROP TABLE deletion_history_old")
-        # survey question copies: allow the 'multiple' (checkboxes) type and remember the bank question
-        sql = conn.execute("SELECT sql FROM sqlite_master WHERE name = 'custom_questions'").fetchone()[0]
-        if "'multiple'" not in sql:
-            conn.execute("ALTER TABLE custom_questions RENAME TO custom_questions_old")
-            conn.executescript(SCHEMA)
-            conn.execute("INSERT INTO custom_questions (key, text, type, options, created_at) "
-                         "SELECT key, text, type, options, created_at FROM custom_questions_old")
-            conn.execute("DROP TABLE custom_questions_old")
+        # question tables: allow every question type (checkboxes, paragraph ...). Old rows are copied over.
+        for table in ("custom_questions", "question_bank"):
+            sql = conn.execute("SELECT sql FROM sqlite_master WHERE name = ?", (table,)).fetchone()[0]
+            if "'paragraph'" not in sql:
+                old_cols = [r["name"] for r in conn.execute(f"PRAGMA table_info({table})")]
+                conn.execute("PRAGMA foreign_keys = OFF")
+                conn.execute(f"ALTER TABLE {table} RENAME TO {table}_old")
+                conn.executescript(SCHEMA)
+                new_cols = [r["name"] for r in conn.execute(f"PRAGMA table_info({table})")]
+                cols = ", ".join(c for c in old_cols if c in new_cols)
+                conn.execute(f"INSERT INTO {table} ({cols}) SELECT {cols} FROM {table}_old")
+                conn.execute(f"DROP TABLE {table}_old")
+                conn.execute("PRAGMA foreign_keys = ON")
         if not conn.execute("SELECT 1 FROM question_bank").fetchone():
             for category, text, kind, options in SEED_QUESTIONS:
                 conn.execute("INSERT INTO question_bank (category, text, type, options) VALUES (?, ?, ?, ?)",

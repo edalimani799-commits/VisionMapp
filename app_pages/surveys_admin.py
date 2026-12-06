@@ -36,7 +36,8 @@ from utils.storage import (
     set_setting, set_survey_owner, survey_delete_summary, survey_response_counts, survey_responses, survey_state,
     update_survey,
 )
-from utils.styles import BLUE, GREEN, ORANGE, PURPLE, RED, _html, badge, page_title, stat_cards
+from utils.styles import BLUE, GREEN, NAVY, ORANGE, PINK, PURPLE, RED, _html, badge, page_title, stat_cards, \
+    status_tabs
 
 try:  # drag and drop for the question order (pip install streamlit-sortables)
     from streamlit_sortables import sort_items
@@ -46,8 +47,9 @@ except ImportError:
 MAX_QUESTIONS = 10
 MIN_GROUP = 5
 STANDARD = "understood"
-TYPES = {"Multiple choice": "choice", "Checkboxes": "multiple", "Short answer": "text",
+TYPES = {"Multiple choice": "choice", "Checkboxes": "multiple", "Short answer": "text", "Paragraph": "paragraph",
          "Rating 1–5": "scale", "Yes / No": "yesno"}
+WRITTEN = ("text", "paragraph")
 TYPE_NAMES = {v: k for k, v in TYPES.items()}
 STATE_NAME = {"draft": "Draft", "open": "Active", "closed": "Closed", "archived": "Archived"}
 STATE_PILL = {"draft": ("DRAFT", "grey"), "open": ("ACTIVE", "green"), "closed": ("CLOSED", "orange"),
@@ -68,9 +70,20 @@ TEMPLATES = {
 CSS = _html(f"""
 <style>
 .vm-pill.dark {{ background:#3A4256; color:#fff; }}
+[class*="st-key-vm_row_sv"] .vm-pill {{ white-space:nowrap; }}
 .vm-bar {{ height:7px; background:#E6E9F0; border-radius:6px; overflow:hidden; margin-top:3px; }}
 .vm-bar span {{ display:block; height:100%; background:{GREEN}; border-radius:6px; }}
 .vm-small {{ font-size:.8rem; color:#6B7489; }}
+.vm-sv-cell {{ display:flex; align-items:center; gap:11px; }}
+.vm-sv-av {{ min-width:38px; height:38px; border-radius:11px; color:#fff; font-weight:800; font-size:.8rem;
+  display:flex; align-items:center; justify-content:center; box-shadow:0 2px 6px rgba(15,37,87,.18); }}
+.vm-sv-t {{ font-weight:700; color:#172033; font-size:.93rem; line-height:1.25; }}
+.vm-sv-txt {{ font-size:.86rem; color:#2B3447; }}
+.vm-cls {{ display:flex; flex-wrap:wrap; gap:3px; }}
+.vm-head-card {{ background:#fff; border-radius:16px; padding:16px 20px; display:flex; align-items:center; gap:16px;
+  box-shadow:0 2px 12px rgba(15,37,87,.08); margin-bottom:10px; }}
+.vm-head-card .vm-sv-av {{ min-width:54px; height:54px; font-size:1.05rem; border-radius:14px; }}
+.vm-head-card h2 {{ margin:0; padding:0; font-size:1.4rem; color:{NAVY}; }}
 .vm-err {{ color:{RED}; font-size:.82rem; font-weight:600; margin:-8px 0 8px 0; }}
 .vm-steps2 {{ display:flex; gap:8px; margin:4px 0 14px 0; }}
 .vm-steps2 div {{ flex:1; text-align:center; padding:8px; border-radius:10px; background:#E6E9F0; color:#5C6577;
@@ -84,7 +97,12 @@ CSS = _html(f"""
 [class*="st-key-vm_preview"] {{ background:#fff; border-radius:16px; padding:18px 22px; max-width:640px;
   margin:auto; box-shadow:0 2px 14px rgba(15,37,87,.10); }}
 @media (max-width: 700px) {{ [class*="st-key-vm_thead_sv"] {{ display:none; }}
-  [class*="st-key-vm_row_sv"] {{ border-radius:14px; margin-bottom:10px; }} }}
+  [class*="st-key-vm_row_sv"] {{ border-radius:14px; margin-bottom:10px; }}
+  [class*="st-key-vm_row_sv"] [data-testid="stHorizontalBlock"] {{ gap:10px !important; }}
+  [class*="st-key-vm_row_sv"] [data-testid="stColumn"] [data-testid="stHorizontalBlock"] {{
+    flex-direction:row !important; flex-wrap:nowrap !important; }}
+  [class*="st-key-vm_row_sv"] [data-testid="stColumn"] [data-testid="stHorizontalBlock"] > [data-testid="stColumn"] {{
+    min-width:0 !important; width:auto !important; flex:0 0 auto !important; }} }}
 </style>
 """)
 
@@ -168,6 +186,21 @@ def _progress(n, total):
     pct = min(100, round(n / total * 100)) if total else 0
     return (f"<span style='font-size:.85rem'><b>{n}</b>/{total}</span>"
             f"<div class='vm-bar'><span style='width:{pct}%'></span></div>")
+
+
+AVATAR_COLOURS = [PURPLE, BLUE, GREEN, ORANGE, PINK, NAVY, "#16A3A3", "#C2410C"]
+
+
+def _avatar(subject):
+    words = [w for w in str(subject).split() if w]
+    letters = ("".join(w[0] for w in words[:2]) if len(words) > 1 else str(subject)[:2]).upper() or "?"
+    colour = AVATAR_COLOURS[sum(map(ord, str(subject))) % len(AVATAR_COLOURS)]
+    return f"<span class='vm-sv-av' style='background:{colour}'>{_e(letters)}</span>"
+
+
+def _class_pills(classes):
+    names = [c for c in str(classes).split(",") if c]
+    return "<div class='vm-cls'>" + "".join(badge(c, "purple") for c in names) + "</div>" if names else "—"
 
 
 def _keys(row):
@@ -296,7 +329,7 @@ def _student_preview(keys):
             elif q["type"] == "scale":
                 st.slider(label, 1, 5, 3, disabled=True, key=uid)
             else:
-                st.text_area(label, disabled=True, key=uid, height=70)
+                st.text_area(label, disabled=True, key=uid, height=130 if q["type"] == "paragraph" else 70)
                 st.caption("⚠️ Do not write your name or personal information.")
         st.checkbox("🆘 I would like extra help. The school may contact me.", disabled=True, key=f"pvh_{secrets.token_hex(2)}")
         st.button("Submit", disabled=True, key=f"pvs_{secrets.token_hex(2)}")
@@ -348,7 +381,8 @@ def _menu(r, prefix):
 #  LIST
 # =====================================================================
 def _clear_filters():
-    for k in ("svf_search", "svf_grade", "svf_class", "svf_course", "svf_teacher", "svf_dates", "svf_sort"):
+    for k in ("svf_search", "svf_status", "svf_grade", "svf_class", "svf_course", "svf_teacher", "svf_dates",
+              "svf_sort"):
         st.session_state.pop(k, None)
 
 
@@ -391,21 +425,20 @@ def list_view():
                 (n.get("closed", 0), "CLOSED", "orange", "🔒", "results are final"),
                 (n.get("archived", 0), "ARCHIVED", "#3A4256", "🗄️", "kept with all answers")])
 
-    tabs = ["All", "Draft", "Active", "Closed", "Archived"]
-    count = {"All": len(surveys), "Draft": n.get("draft", 0), "Active": n.get("open", 0),
-             "Closed": n.get("closed", 0), "Archived": n.get("archived", 0)}
-    tab = st.segmented_control("Status", tabs, default="All", key="sv_tab", label_visibility="collapsed",
-                               format_func=lambda t: f"{t} ({count[t]})") or "All"
+    status_tabs([("All", len(surveys), "navy"), ("Draft", n.get("draft", 0), "grey"),
+                 ("Active", n.get("open", 0), "green"), ("Closed", n.get("closed", 0), "orange"),
+                 ("Archived", n.get("archived", 0), "#3A4256")])
 
     with st.container(border=True):
         st.markdown("**▽ Filters**")
-        f = st.columns([2.4, 1, 1.1, 1.6, 1.8])
+        f = st.columns([2.2, 1.2, 0.9, 1, 1.5, 1.6])
         search = f[0].text_input("Search", placeholder="Survey title…", key="svf_search")
-        grade = f[1].selectbox("Grade", ["All"] + sorted({c[0] for c in CLASSES}), key="svf_grade")
-        cls = f[2].selectbox("Class", ["All"] + CLASSES, key="svf_class")
-        course = f[3].selectbox("Course", ["All"] + sorted(s for s in surveys["subject"].unique() if s),
+        tab = f[1].selectbox("Status", ["All", "Draft", "Active", "Closed", "Archived"], key="svf_status")
+        grade = f[2].selectbox("Grade", ["All"] + sorted({c[0] for c in CLASSES}), key="svf_grade")
+        cls = f[3].selectbox("Class", ["All"] + CLASSES, key="svf_class")
+        course = f[4].selectbox("Course", ["All"] + sorted(s for s in surveys["subject"].unique() if s),
                                 key="svf_course")
-        teacher = f[4].selectbox("Teacher", ["All"] + sorted(t for t in surveys["teacher"].unique() if t),
+        teacher = f[5].selectbox("Teacher", ["All"] + sorted(t for t in surveys["teacher"].unique() if t),
                                  key="svf_teacher")
         g = st.columns([2.4, 1.8, 0.9])
         first = (_parse(surveys["created"].min()) or datetime.now()).date() if len(surveys) else date.today()
@@ -447,10 +480,10 @@ def list_view():
     export_buttons(export, "Surveys", "surveys")
     page = paginate(view, "surveys")
 
-    widths = [2.6, 1.3, 1.2, 1.5, 1.0, 1.5, 1.3, 0.7]
+    widths = [2.7, 1.6, 1.2, 1.3, 1.1, 1.3, 1.2, 1.9]
     with st.container(key="vm_thead_sv"):
-        for col, head in zip(st.columns(widths), ["Survey", "Course", "Class", "Teacher", "Status",
-                                                   "Deadline", "Responses", ""]):
+        for col, head in zip(st.columns(widths), ["Survey", "Course", "Classes", "Teacher", "Status",
+                                                   "Deadline", "Responses", "Actions"]):
             col.markdown(f"**{head.upper()}**")
     if page.empty:
         if surveys.empty:
@@ -461,22 +494,30 @@ def list_view():
         sid = r["survey_id"]
         with st.container(key=f"vm_row_sv{sid}"):
             c = st.columns(widths, vertical_alignment="center")
-            if c[0].button(r["title"], key=f"sv_open_{sid}", type="tertiary", help="Open survey details"):
-                _go("detail", sid)
-                st.rerun()
-            c[0].markdown(f"<div class='vm-small' style='margin-top:-10px'>{_e(r['topic'])}</div>",
+            c[0].markdown(f"<div class='vm-sv-cell'>{_avatar(r['subject'])}<div>"
+                          f"<div class='vm-sv-t'>{_e(r['title'])}</div>"
+                          f"<div class='vm-small'>{_e(r['topic'])} · {_short(r['created'])[:6]}</div></div></div>",
                           unsafe_allow_html=True)
-            c[1].write(r["subject"] or "—")
-            c[2].markdown(f"<span style='font-size:.85rem'>{_e(r['classes'].replace(',', ', ')) or '—'}</span>",
-                          unsafe_allow_html=True)
-            c[3].write(r["teacher"] or "—")
+            c[1].markdown(badge(r["subject"].upper() or "—", "blue"), unsafe_allow_html=True)
+            c[2].markdown(_class_pills(r["classes"]), unsafe_allow_html=True)
+            c[3].markdown(f"<span class='vm-sv-txt'>{_e(r['teacher'] or '—')}</span>", unsafe_allow_html=True)
             text, colour = STATE_PILL[r["state"]]
             c[4].markdown(badge(text, colour), unsafe_allow_html=True)
-            c[5].markdown(f"<span style='font-size:.85rem'>{_short(r['deadline'])}</span><br>"
+            c[5].markdown(f"<span class='vm-sv-txt' style='white-space:nowrap'>{_short(r['deadline'])}</span><br>"
                           f"<span class='vm-small'>{_time_left(r['deadline'], r['state'])}</span>",
                           unsafe_allow_html=True)
             c[6].markdown(_progress(r["answered"], r["expected"]), unsafe_allow_html=True)
-            with c[7].popover("⋮", help="Actions"):
+            a1, a2, a3 = c[7].columns(3)
+            if a1.button("👁️", key=f"sv_open_{sid}", help="Overview and results"):
+                _go("detail", sid)
+                st.rerun()
+            can_edit = r["state"] in ("draft", "open") and r["answered"] == 0
+            why = None if can_edit else ("Locked after first response" if r["answered"]
+                                         else "Only Draft and Active surveys can be edited")
+            if a2.button("✏️", key=f"sv_edit_{sid}", help=why or "Edit", disabled=not can_edit):
+                _open_builder(r)
+                st.rerun()
+            with a3.popover("⋮", help="More actions"):
                 _menu(r, "ls")
 
 
@@ -679,6 +720,8 @@ def _step_questions(w):
                                        key=_bind(f"wq_o_{q['uid']}", "\n".join(q["options"]) or "Option 1\nOption 2"))
                     q["options"] = [o.strip()[:80] for o in txt.splitlines() if o.strip()]
                 hint = {"text": "✍️ Short answer · students see: “Do not write your name or personal information”.",
+                        "paragraph": "📝 Longer written answer · students see: “Do not write your name or personal "
+                                     "information”.",
                         "scale": "⭐ Students choose 1 (low) to 5 (high).", "yesno": "🔘 Students choose Yes or No.",
                         "multiple": "☑️ Students can tick more than one option.",
                         "choice": "🔘 Students choose one option."}[q["type"]]
@@ -835,7 +878,7 @@ def _results(r, data):
         with st.container(border=True):
             st.markdown(f"**{n}. {_e(q['text'])}** &nbsp; {badge(f'{len(answers)} answers', 'blue')}",
                         unsafe_allow_html=True)
-            if q["type"] == "text":
+            if q["type"] in WRITTEN:
                 st.caption("Written answers are not charted. Read them (anonymously) in the Responses tab.")
                 continue
             if len(answers) == 0:
@@ -917,7 +960,7 @@ def survey_pdf(r, data, expected):
             col = data[key].astype(str) if key in data else pd.Series(dtype=str)
             answers = col[col.str.strip() != ""]
             story.append(Paragraph(clean(f"{n}. {q['text']}  ({len(answers)} answers)"), styles["Heading4"]))
-            if q["type"] == "text":
+            if q["type"] in WRITTEN:
                 story.append(Paragraph("Written answers are not included in this report.", styles["Italic"]))
                 continue
             if q["type"] == "multiple":
@@ -957,9 +1000,10 @@ def detail_view(sid):
     _show_msg()
     text, colour = STATE_PILL[r["state"]]
     h1, h2 = st.columns([5, 1], vertical_alignment="center")
-    h1.markdown(f"<div class='vm-pagetitle'>📝 {_e(r['title'])} &nbsp;{badge(text, colour)}</div>"
-                f"<div class='vm-small'>{_e(r['subject'])} · {_e(r['teacher'])} · {_e(r['classes'].replace(',', ', '))}"
-                f" · {_time_left(r['deadline'], r['state'])}</div>", unsafe_allow_html=True)
+    h1.markdown(f"<div class='vm-head-card'>{_avatar(r['subject'])}<div><h2>{_e(r['title'])} &nbsp;"
+                f"{badge(text, colour)}</h2><div class='vm-small' style='margin-top:4px'>{badge(r['subject'].upper(), 'blue')}"
+                f" &nbsp;👩‍🏫 {_e(r['teacher'])} &nbsp;·&nbsp; 🏫 {_e(r['classes'].replace(',', ', '))} &nbsp;·&nbsp; "
+                f"⏰ {_time_left(r['deadline'], r['state'])}</div></div></div>", unsafe_allow_html=True)
     with h2.popover("⋮ Actions", use_container_width=True):
         _menu(r, "dt")
 
@@ -974,18 +1018,25 @@ def detail_view(sid):
                     (max(0, expected - answered), "NOT ANSWERED YET", "purple", "⏳", "number only, no names"),
                     (_short(r["deadline"]), "DEADLINE", "blue", "📅", _time_left(r["deadline"], r["state"]))])
         a, b = st.columns(2)
-        a.markdown(f"**Status:** {STATE_NAME[r['state']]}  \n**Course:** {_e(r['subject'])}  \n"
-                   f"**Teacher:** {_e(r['teacher'])}  \n**Topic:** {_e(r['topic'])}")
-        b.markdown(f"**Classes:** {_e(r['classes'].replace(',', ', '))}  \n**Created:** {_e(r['created'])} by Admin  \n"
-                   f"**Deadline:** {_e(r['deadline'] or 'not set')}  \n**Questions:** {len(_keys(r))}")
+        with a.container(border=True):
+            st.markdown(f"**📌 Status:** {STATE_NAME[r['state']]}  \n**📚 Course:** {_e(r['subject'])}  \n"
+                        f"**👩‍🏫 Teacher:** {_e(r['teacher'])}  \n**💡 Topic:** {_e(r['topic'])}")
+        with b.container(border=True):
+            st.markdown(f"**🏫 Classes:** {_e(r['classes'].replace(',', ', '))}  \n"
+                        f"**🗓️ Created:** {_e(r['created'])} by Admin  \n"
+                        f"**⏰ Deadline:** {_e(r['deadline'] or 'not set')}  \n**❓ Questions:** {len(_keys(r))}")
         per = completions_by_survey_class()
         sizes = class_sizes()
         rows = [{"Class": c, "Students": sizes.get(c, 0), "Answered": per.get((sid, c), 0),
                  "Not answered": max(0, sizes.get(c, 0) - per.get((sid, c), 0))}
                 for c in r["classes"].split(",") if c]
         if rows:
-            st.markdown("**Participation per class** (numbers only)")
-            st.dataframe(pd.DataFrame(rows), hide_index=True, use_container_width=True)
+            st.markdown("**👥 Participation per class** (numbers only)")
+            table = pd.DataFrame(rows)
+            table["Participation"] = [round(a / s * 100) if s else 0 for a, s in zip(table["Answered"], table["Students"])]
+            st.dataframe(table, hide_index=True, use_container_width=True, column_config={
+                "Participation": st.column_config.ProgressColumn("Participation", min_value=0, max_value=100,
+                                                                 format="%d%%")})
         if answered:
             st.caption("🔒 Questions and settings are locked because students have answered.")
         with st.expander("Questions"):
