@@ -1093,7 +1093,7 @@ def students_section():
 
     links = parent_link_counts()
     export = pd.DataFrame({
-        "Student": view["first_name"] + " " + view["last_name"], "Email": view["email"], "Gender": view["gender"],
+        "Student": view["first_name"] + " " + view["last_name"], "Gender": view["gender"], "Email": view["email"],
         "Class": view["class"], "Status": view["active"].map(lambda a: "Inactive" if a == "no" else "Active"),
         "Parents linked": [links.get(str(i), 0) for i in view["_id"]],
     })
@@ -1101,9 +1101,10 @@ def students_section():
     page = paginate(view, "students")
 
     # ---- Table ----
-    widths = [3, 1.3, 1, 1.3, 1.2, 2.6]
+    widths = [2.6, 1.1, 2.4, 0.9, 1.2, 1.2, 2.6]
     with st.container(key="vm_thead_students"):
-        for col, title in zip(st.columns(widths), ["Student", "Gender", "Class", "Status", "Parents", "Actions"]):
+        for col, title in zip(st.columns(widths),
+                              ["Student", "Gender", "Email", "Class", "Status", "Parents", "Actions"]):
             col.markdown(f"**{title.upper()}**")
     if page.empty:
         st.info("No students match these filters.")
@@ -1111,16 +1112,16 @@ def students_section():
         with st.container(key=f"vm_row_s{s['_id']}"):
             c = st.columns(widths, vertical_alignment="center")
             initial = html.escape((s["first_name"] or "?")[0].upper())
-            mail = f"<br><span style='color:#6B7488;font-size:0.78rem;margin-left:38px'>{html.escape(s['email'])}</span>" \
-                if s["email"] else ""
-            c[0].markdown(f'<span class="vm-avatar-sm">{initial}</span> <b>{html.escape(_name(s))}</b>{mail}',
+            c[0].markdown(f'<span class="vm-avatar-sm">{initial}</span> <b>{html.escape(_name(s))}</b>',
                           unsafe_allow_html=True)
             c[1].write(s["gender"] or "—")
-            c[2].write(s["class"])
-            c[3].markdown(badge("ACTIVE", "green") if s["active"] != "no" else badge("INACTIVE", "grey"),
+            c[2].markdown(f"<span style='font-size:0.85rem;word-break:break-all'>{html.escape(s['email']) or '—'}</span>",
                           unsafe_allow_html=True)
-            c[4].markdown(badge(f"{links.get(str(s['_id']), 0)} linked", "blue"), unsafe_allow_html=True)
-            a1, a2, a3, a4 = c[5].columns(4)
+            c[3].write(s["class"])
+            c[4].markdown(badge("ACTIVE", "green") if s["active"] != "no" else badge("INACTIVE", "grey"),
+                          unsafe_allow_html=True)
+            c[5].markdown(badge(f"{links.get(str(s['_id']), 0)} linked", "blue"), unsafe_allow_html=True)
+            a1, a2, a3, a4 = c[6].columns(4)
             if a1.button("👁️", key=f"view_{s['_id']}", help="Overview"):
                 student_view_dialog(s)
             if a2.button("✏️", key=f"edit_{s['_id']}", help="Edit"):
