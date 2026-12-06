@@ -169,7 +169,7 @@ CREATE TABLE IF NOT EXISTS parent_children (
 CREATE TABLE IF NOT EXISTS deletion_history (
     id           INTEGER PRIMARY KEY,
     display_name TEXT,
-    role         TEXT NOT NULL CHECK (role IN ('student', 'teacher', 'survey')),
+    role         TEXT NOT NULL CHECK (role IN ('student', 'teacher', 'survey', 'parent')),
     deleted_by   TEXT NOT NULL,
     deleted_at   TEXT NOT NULL DEFAULT (datetime('now', 'localtime'))
 );
@@ -196,6 +196,13 @@ def init_db(path=DB_PATH):
         for col in ("gender", "email"):
             if col not in cols:
                 conn.execute(f"ALTER TABLE students ADD COLUMN {col} TEXT")
+        # deletion_history must also accept 'parent' (older databases only knew student/teacher/survey)
+        sql = conn.execute("SELECT sql FROM sqlite_master WHERE name = 'deletion_history'").fetchone()[0]
+        if "'parent'" not in sql:
+            conn.execute("ALTER TABLE deletion_history RENAME TO deletion_history_old")
+            conn.executescript(SCHEMA)  # creates the new deletion_history
+            conn.execute("INSERT INTO deletion_history SELECT * FROM deletion_history_old")
+            conn.execute("DROP TABLE deletion_history_old")
     conn.close()
 
 

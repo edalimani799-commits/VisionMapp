@@ -853,3 +853,151 @@ def use_generic_demo_names(actor="host"):
         log_action(conn, actor, "demo_names")
     _run(action)
     return pd.DataFrame(logins)
+
+
+# =====================================================================
+#  PARENTS (Admin only). A parent never sees any survey answer.
+# =====================================================================
+RELATIONS = ["Father", "Mother", "Grandmother", "Grandfather", "Guardian", "Other"]
+
+
+def load_parents():
+    conn = get_conn()
+    df = pd.read_sql_query(
+        "SELECT p.id AS _id, p.first_name, p.last_name, COALESCE(p.relation, '') AS relation, "
+        "COALESCE(p.email, '') AS email, COALESCE(p.username, '') AS username, "
+        "CASE p.active WHEN 1 THEN 'yes' ELSE 'no' END AS active, "
+        "(SELECT COUNT(*) FROM parent_children pc WHERE pc.parent_id = p.id) AS children "
+        "FROM parents p ORDER BY p.id", conn)
+    conn.close()
+    return df.astype(str)
+
+
+def save_parent(first_name, last_name, relation, email, active=True, parent_id=None, actor="host"):
+    """Adds a new parent (parent_id=None) or updates one."""
+    if not first_name.strip() or not last_name.strip():
+        raise NotAllowed("Please fill in the first and last name.")
+
+    def action(conn):
+        vals = (first_name.strip(), last_name.strip(), relation.strip() or None, email.strip() or None,
+                1 if active else 0)
+        if parent_id is None:
+            pid = conn.execute("INSERT INTO parents (first_name, last_name, relation, email, active) "
+                               "VALUES (?, ?, ?, ?, ?)", vals).lastrowid
+            log_action(conn, actor, "add_parent", "parent", pid)
+        else:
+            old = conn.execute("SELECT active FROM parents WHERE id = ?", (int(parent_id),)).fetchone()
+            if old is None:
+                raise NotAllowed("Parent not found.")
+            bump = 1 if (old["active"] and not active) else 0  # disabled: open logins end
+            conn.execute("UPDATE parents SET first_name = ?, last_name = ?, relation = ?, email = ?, active = ?, "
+                         "session_version = session_version + ? WHERE id = ?", vals + (bump, int(parent_id)))
+            log_action(conn, actor, "edit_parent", "parent", parent_id)
+    _run(action)
+
+
+def children_of(parent_id):
+    conn = get_conn()
+    rows = conn.execute("SELECT st.id, st.first_name, st.last_name, COALESCE(c.name, '') AS class "
+                        "FROM students st JOIN parent_children pc ON pc.student_id = st.id "
+                        "LEFT JOIN classes c ON c.id = st.class_id WHERE pc.parent_id = ? "
+                        "ORDER BY st.first_name", (int(parent_id),)).fetchall()
+    conn.close()
+    return [dict(r) for r in rows]
+
+
+def delete_parent(parent_id, actor="host"):
+    """Deletes the parent account and its links. The children's data is NOT touched."""
+    def action(conn):
+        p = conn.execute("SELECT first_name, last_name FROM parents WHERE id = ?", (int(parent_id),)).fetchone()
+        if p is None:
+            raise NotAllowed("Parent not found.")
+        conn.execute("DELETE FROM parents WHERE id = ?", (int(parent_id),))  # links go too (CASCADE)
+        conn.execute("INSERT INTO deletion_history (display_name, role, deleted_by) VALUES (?, 'parent', ?)",
+                     (f"{p['first_name']} {p['last_name']}", actor))
+        log_action(conn, actor, "delete_parent", "parent", parent_id)
+    _run(action)
+
+
+def parent_logins(reset=False, actor="host"):
+    """Gives parents a username and password (only missing ones, or everyone with reset=True).
+    Passwords are shown once and never saved in a file."""
+    logins = []
+
+    def action(conn):
+        taken = {r["username"] for r in conn.execute("SELECT username FROM parents WHERE username IS NOT NULL")}
+        for p in conn.execute("SELECT id, first_name, last_name, username FROM parents ORDER BY id").fetchall():
+            if p["username"] and not reset:
+                continue
+            username = p["username"] or make_username(p["first_name"], p["last_name"], taken)
+            taken.add(username)
+            password = new_password()
+            conn.execute("UPDATE parents SET username = ?, password_hash = ?, session_version = session_version + 1 "
+                         "WHERE id = ?", (username, hash_password(password), p["id"]))
+            logins.append({"name": f"{p['first_name']} {p['last_name']}", "username": username,
+                           "password": password})
+        if logins:
+            log_action(conn, actor, "parent_logins", "parent", "", f"{len(logins)} logins")
+    _run(action)
+    return pd.DataFrame(logins)
+
+
+def reset_parent_password(parent_id, actor="host"):
+    password = new_password()
+
+    def action(conn):
+        p = conn.execute("SELECT username, first_name, last_name FROM parents WHERE id = ?",
+                         (int(parent_id),)).fetchone()
+        if p is None:
+            raise NotAllowed("Parent not found.")
+        username = p["username"]
+        if not username:
+            taken = {r["username"] for r in conn.execute("SELECT username FROM parents WHERE username IS NOT NULL")}
+            username = make_username(p["first_name"], p["last_name"], taken)
+        conn.execute("UPDATE parents SET username = ?, password_hash = ?, session_version = session_version + 1 "
+                     "WHERE id = ?", (username, hash_password(password), int(parent_id)))
+        log_action(conn, actor, "reset_password", "parent", parent_id)
+        return username
+    username = _run(action)
+    return username, password
+
+
+# =====================================================================
+#  TEACHER ASSIGNMENTS: which class + subject a teacher teaches (Admin)
+# =====================================================================
+def assignments_of(teacher_id):
+    conn = get_conn()
+    rows = conn.execute("SELECT c.name AS class, s.name AS subject FROM teacher_classes tc "
+                        "JOIN classes c ON c.id = tc.class_id JOIN subjects s ON s.id = tc.subject_id "
+                        "WHERE tc.teacher_id = ? ORDER BY c.name, s.name", (int(teacher_id),)).fetchall()
+    conn.close()
+    return [dict(r) for r in rows]
+
+
+def assignment_counts():
+    """{teacher_id: (number of classes, number of subjects, number of assignments)}"""
+    conn = get_conn()
+    rows = conn.execute("SELECT teacher_id, COUNT(DISTINCT class_id) AS c, COUNT(DISTINCT subject_id) AS s, "
+                        "COUNT(*) AS n FROM teacher_classes GROUP BY teacher_id").fetchall()
+    conn.close()
+    return {str(r["teacher_id"]): (r["c"], r["s"], r["n"]) for r in rows}
+
+
+def add_assignment(teacher_id, class_name, subject_name, actor="host"):
+    def action(conn):
+        if conn.execute("SELECT 1 FROM teachers WHERE id = ?", (int(teacher_id),)).fetchone() is None:
+            raise NotAllowed("Teacher not found.")
+        conn.execute("INSERT OR IGNORE INTO teacher_classes VALUES (?, ?, ?)",
+                     (int(teacher_id), _get_or_add(conn, "classes", class_name),
+                      _get_or_add(conn, "subjects", subject_name)))
+        log_action(conn, actor, "assign_classes", "teacher", teacher_id, f"+{class_name} {subject_name}")
+    _run(action)
+
+
+def remove_assignment(teacher_id, class_name, subject_name, actor="host"):
+    def action(conn):
+        conn.execute("DELETE FROM teacher_classes WHERE teacher_id = ? AND class_id = "
+                     "(SELECT id FROM classes WHERE name = ?) AND subject_id = (SELECT id FROM subjects WHERE name = ?)",
+                     (int(teacher_id), class_name, subject_name))
+        log_action(conn, actor, "assign_classes", "teacher", teacher_id, f"-{class_name} {subject_name}")
+    _run(action)
