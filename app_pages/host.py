@@ -1599,7 +1599,7 @@ def parents_section():
 #  CLASSES (redesign 6 Dec): academic year, class teacher, status
 # =====================================================================
 LEVELS = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12"]
-SECTIONS = ["A", "B", "C", "D", "E"]
+CLASS_SECTIONS = ["A", "B"]  # sections of a class level (1A, 1B ...)
 
 
 def _class_form(prefix, c=None):
@@ -1612,8 +1612,8 @@ def _class_form(prefix, c=None):
     a, b = st.columns(2)
     level = a.selectbox("Class level *", LEVELS, index=LEVELS.index(level_now) if level_now in LEVELS else 0,
                         key=f"{prefix}_level")
-    section = b.selectbox("Section *", SECTIONS,
-                          index=SECTIONS.index(c["section"]) if c is not None and c["section"] in SECTIONS else 0,
+    section = b.selectbox("Section *", CLASS_SECTIONS,
+                          index=CLASS_SECTIONS.index(c["section"]) if c is not None and c["section"] in CLASS_SECTIONS else 0,
                           key=f"{prefix}_section")
     st.caption("Class + Section must be unique, for example 3A.")
     year = a.text_input("Academic year *", value=c["academic_year"] if c is not None else ACADEMIC_YEAR,
