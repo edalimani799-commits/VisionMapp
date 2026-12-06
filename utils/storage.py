@@ -12,6 +12,7 @@ from utils.config import (
     STUDENTS_FILE, STUDENT_COLS, SURVEYS_FILE, TEACHERS_FILE, TEACHER_COLS,
 )
 from utils.database import get_conn, init_db, log_action
+from utils.secret_box import lock, unlock
 
 init_db()  # makes sure data/visionmap.db and all tables exist
 
@@ -410,7 +411,30 @@ def create_logins(df, path, columns, reset=False):
         new_logins.append({"name": f"{row['first_name']} {row['last_name']}",
                            "username": username, "password": password})
     save_data(df, path)
+    _keep_secrets("teachers" if path == TEACHERS_FILE else "students",
+                  [(x["username"], x["password"]) for x in new_logins])
     return pd.DataFrame(new_logins)
+
+
+def _keep_secrets(table, pairs):
+    """Stores the encrypted copy of new passwords (nothing is stored if the safe is not set up)."""
+    conn = get_conn()
+    with conn:
+        for username, password in pairs:
+            conn.execute(f"UPDATE {table} SET password_secret = ? WHERE username = ?", (lock(password), username))
+    conn.close()
+
+
+def saved_passwords(table, log=True, actor="host"):
+    """{id: password} for the Admin's password safe. Opening the safe goes into the audit log."""
+    assert table in ("students", "teachers", "parents")
+    conn = get_conn()
+    with conn:
+        rows = conn.execute(f"SELECT id, password_secret FROM {table}").fetchall()
+        if log:
+            log_action(conn, actor, "view_passwords", table[:-1], "", f"{len(rows)} accounts")
+    conn.close()
+    return {str(r["id"]): unlock(r["password_secret"]) for r in rows}
 
 
 # =====================================================================
@@ -710,8 +734,9 @@ def reset_password(table, person_id, actor="host"):
     def action(conn):
         if conn.execute(f"SELECT 1 FROM {table} WHERE id = ?", (int(person_id),)).fetchone() is None:
             raise NotAllowed("Account not found.")
-        conn.execute(f"UPDATE {table} SET password_hash = ?, session_version = session_version + 1 WHERE id = ?",
-                     (hash_password(password), int(person_id)))
+        conn.execute(f"UPDATE {table} SET password_hash = ?, password_secret = ?, "
+                     "session_version = session_version + 1 WHERE id = ?",
+                     (hash_password(password), lock(password), int(person_id)))
         log_action(conn, actor, "reset_password", table[:-1], person_id)
     _run(action)
     return password
@@ -844,8 +869,9 @@ def use_generic_demo_names(actor="host"):
                 username = f"{word.lower()}{n}"
                 conn.execute(f"UPDATE {table} SET username = NULL WHERE username = ?", (username,))
                 conn.execute(f"UPDATE {table} SET first_name = ?, last_name = 'Demo', username = ?, "
-                             "password_hash = ?, session_version = session_version + 1 WHERE id = ?",
-                             (f"{word} {n}", username, hash_password(password), row["id"]))
+                             "password_hash = ?, password_secret = ?, session_version = session_version + 1 "
+                             "WHERE id = ?", (f"{word} {n}", username, hash_password(password), lock(password),
+                                              row["id"]))
                 if table == "students":  # demo genders, clearly sample data
                     conn.execute("UPDATE students SET gender = COALESCE(gender, ?) WHERE id = ?",
                                  ("Female" if n % 2 else "Male", row["id"]))
@@ -932,8 +958,9 @@ def parent_logins(reset=False, actor="host"):
             username = p["username"] or make_username(p["first_name"], p["last_name"], taken)
             taken.add(username)
             password = new_password()
-            conn.execute("UPDATE parents SET username = ?, password_hash = ?, session_version = session_version + 1 "
-                         "WHERE id = ?", (username, hash_password(password), p["id"]))
+            conn.execute("UPDATE parents SET username = ?, password_hash = ?, password_secret = ?, "
+                         "session_version = session_version + 1 WHERE id = ?",
+                         (username, hash_password(password), lock(password), p["id"]))
             logins.append({"name": f"{p['first_name']} {p['last_name']}", "username": username,
                            "password": password})
         if logins:
@@ -954,8 +981,9 @@ def reset_parent_password(parent_id, actor="host"):
         if not username:
             taken = {r["username"] for r in conn.execute("SELECT username FROM parents WHERE username IS NOT NULL")}
             username = make_username(p["first_name"], p["last_name"], taken)
-        conn.execute("UPDATE parents SET username = ?, password_hash = ?, session_version = session_version + 1 "
-                     "WHERE id = ?", (username, hash_password(password), int(parent_id)))
+        conn.execute("UPDATE parents SET username = ?, password_hash = ?, password_secret = ?, "
+                     "session_version = session_version + 1 WHERE id = ?",
+                     (username, hash_password(password), lock(password), int(parent_id)))
         log_action(conn, actor, "reset_password", "parent", parent_id)
         return username
     username = _run(action)

@@ -196,6 +196,10 @@ def init_db(path=DB_PATH):
         for col in ("gender", "email"):
             if col not in cols:
                 conn.execute(f"ALTER TABLE students ADD COLUMN {col} TEXT")
+        # encrypted copy of new passwords, for the Admin's password safe (see utils/secret_box.py)
+        for table in ("students", "teachers", "parents"):
+            if "password_secret" not in [r["name"] for r in conn.execute(f"PRAGMA table_info({table})")]:
+                conn.execute(f"ALTER TABLE {table} ADD COLUMN password_secret TEXT")
         # deletion_history must also accept 'parent' (older databases only knew student/teacher/survey)
         sql = conn.execute("SELECT sql FROM sqlite_master WHERE name = 'deletion_history'").fetchone()[0]
         if "'parent'" not in sql:

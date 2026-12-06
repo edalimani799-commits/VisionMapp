@@ -3,6 +3,8 @@ import pandas as pd
 from datetime import datetime, timedelta
 import html
 import plotly.graph_objects as go
+import hmac
+import time
 from utils.database import get_conn
 from utils.styles import badge, menu_title, page_title, stat_cards, status_tabs, topbar, welcome_banner
 
@@ -23,9 +25,10 @@ from utils.storage import (
     set_teacher_classes, teacher_classes, update_student, log_report_sent,
     all_parents, link_parent, parent_link_counts, parents_of, unlink_parent, use_generic_demo_names,
     add_assignment, assignment_counts, assignments_of, remove_assignment,
-    RELATIONS, children_of, delete_parent, load_parents, parent_logins, reset_parent_password, save_parent,
+    saved_passwords, RELATIONS, children_of, delete_parent, load_parents, parent_logins, reset_parent_password, save_parent,
 )
 from utils.exports import export_buttons, paginate
+from utils.secret_box import available as secret_box_ready
 from utils.ai import AIUnavailable, ai_ready, generate_insight
 
 
@@ -316,7 +319,7 @@ ACTION_NAMES = {
     "edit_student": "Edited student", "remove_deleted_name": "Removed name from deletion history",
     "add_parent": "Added parent", "edit_parent": "Edited parent", "delete_parent": "Deleted parent",
     "link_parent": "Linked parent and child", "unlink_parent": "Unlinked parent and child",
-    "parent_logins": "Created parent logins", "demo_names": "Generic demo names",
+    "parent_logins": "Created parent logins", "view_passwords": "Opened the password safe", "demo_names": "Generic demo names",
     "add_action_plan": "Teacher added action plan", "send_report": "Report emailed to teacher", "make_demo": "Demo data created", "migrate_csv": "Data moved to database",
 }
 
@@ -1012,7 +1015,9 @@ def teachers_section():
         "Classes": [counts.get(str(i), (0, 0, 0))[0] for i in view["_id"]],
         "Subjects": [counts.get(str(i), (0, 0, 0))[1] for i in view["_id"]],
         "Status": view["active"].map(lambda a: "Inactive" if a == "no" else "Active"),
+        "Username": view["username"],
     })
+    export = password_bar("teachers", export, view["_id"])
     export_buttons(export, "Teachers", "teachers")
     page = paginate(view, "teachers")
 
@@ -1051,6 +1056,54 @@ def teachers_section():
     st.divider()
     with st.expander("🔑 Teacher logins"):
         login_tools(teachers, TEACHERS_FILE, TEACHER_COLS, "teachers", "teachers")
+
+
+# =====================================================================
+#  PASSWORD SAFE: the Admin can see saved passwords after typing the
+#  Admin password again (10 minutes). Every opening is in the audit log.
+# =====================================================================
+UNLOCK_MINUTES = 10
+
+
+def _passwords_unlocked():
+    return st.session_state.get("pw_unlocked_until", 0) > time.time()
+
+
+@st.dialog("🔒 Show usernames & passwords")
+def unlock_passwords_dialog():
+    st.caption(f"Passwords are stored encrypted. Type the Admin password again to see them for "
+               f"{UNLOCK_MINUTES} minutes. 🔍 This access is logged.")
+    pwd = st.text_input("Admin password", type="password", key="unlock_pwd")
+    if st.button("Unlock", type="primary", key="unlock_btn"):
+        if hmac.compare_digest(pwd.encode(), str(HOST_PASSWORD).encode()):
+            st.session_state["pw_unlocked_until"] = time.time() + UNLOCK_MINUTES * 60
+            st.session_state.pop("pw_logged", None)
+            st.rerun()
+        st.error("Wrong password.")
+
+
+def password_bar(table, export, ids):
+    """Adds a Password column to the CSV / PDF / PRINT export while the safe is unlocked."""
+    if not secret_box_ready():
+        st.caption("🔒 Password safe is off. To turn it on: `./venv/bin/pip install cryptography` "
+                   "and add PASSWORD_KEY to secrets.toml.")
+        return export
+    if not _passwords_unlocked():
+        if st.button("🔑 Show usernames & passwords", key=f"unlock_{table}"):
+            unlock_passwords_dialog()
+        return export
+    logged = st.session_state.setdefault("pw_logged", set())
+    pw = saved_passwords(table, log=table not in logged)
+    logged.add(table)
+    export = export.copy()
+    export["Password"] = [pw.get(str(i)) or "— (create a new one to see it)" for i in ids]
+    left = int((st.session_state["pw_unlocked_until"] - time.time()) // 60) + 1
+    c1, c2 = st.columns([4, 1])
+    c1.warning(f"🔓 Passwords are visible in CSV / PDF / PRINT for {left} more minute(s). This access is logged.")
+    if c2.button("🔒 Hide", key=f"lock_{table}", use_container_width=True):
+        st.session_state.pop("pw_unlocked_until", None)
+        st.rerun()
+    return export
 
 
 # =====================================================================
@@ -1240,7 +1293,9 @@ def students_section():
         "Student": view["first_name"] + " " + view["last_name"], "Gender": view["gender"], "Email": view["email"],
         "Class": view["class"], "Status": view["active"].map(lambda a: "Inactive" if a == "no" else "Active"),
         "Parents linked": [links.get(str(i), 0) for i in view["_id"]],
+        "Username": view["username"],
     })
+    export = password_bar("students", export, view["_id"])
     export_buttons(export, "Students", "students")
     page = paginate(view, "students")
 
@@ -1459,7 +1514,9 @@ def parents_section():
         "Relation": view["relation"] if len(view) else [], "Email": view["email"] if len(view) else [],
         "Children": view["children"] if len(view) else [],
         "Status": view["active"].map(lambda a: "Inactive" if a == "no" else "Active") if len(view) else [],
+        "Username": view["username"] if len(view) else [],
     })
+    export = password_bar("parents", export, view["_id"] if len(view) else [])
     export_buttons(export, "Parents", "parents")
     page = paginate(view, "parents")
 
