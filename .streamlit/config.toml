@@ -7,3 +7,8 @@ backgroundColor = "#EEF1F7"
 secondaryBackgroundColor = "#FFFFFF"
 textColor = "#172033"
 font = "sans serif"
+
+# Changed code files are noticed and loaded automatically (no restart needed).
+[server]
+fileWatcherType = "poll"
+runOnSave = true

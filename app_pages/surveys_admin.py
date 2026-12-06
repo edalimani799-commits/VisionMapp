@@ -376,7 +376,9 @@ def list_view():
         b1, b2, b3 = st.columns([5, 1.2, 1])
         b1.info(f"💾 You have an unfinished survey: **{name}** (saved automatically {saved['updated_at'][:16]}).")
         if b2.button("Continue", key=f"as_go_{saved['id']}", use_container_width=True):
-            st.session_state["wiz"] = saved["data"]
+            for k in [k for k in st.session_state if str(k).startswith(("w_", "wq_"))]:
+                del st.session_state[k]
+            st.session_state["wiz"] = dict(saved["data"], errors={})
             _go("builder")
             st.rerun()
         if b3.button("Discard", key=f"as_del_{saved['id']}", use_container_width=True):
@@ -506,13 +508,28 @@ def _open_builder(r):
                "teacher": r["teacher"], "day": str(d.date() if d and d > datetime.now() else
                                                    date.today() + timedelta(days=3)),
                "qs": qs, "errors": {}, "status": r["status"]}
+    for k in [k for k in st.session_state if str(k).startswith(("w_", "wq_"))]:
+        del st.session_state[k]
     st.session_state["wiz"] = wiz
     _go("builder")
 
 
-def _err(w, field):
-    if w["errors"].get(field):
-        st.markdown(f"<div class='vm-err'>⚠ {_e(w['errors'][field])}</div>", unsafe_allow_html=True)
+def _bind(key, value, options=None):
+    """Gives a form box its starting value once. Streamlit then keeps what the Admin types."""
+    if key not in st.session_state:
+        st.session_state[key] = value
+    if options is not None and st.session_state[key] not in options:
+        st.session_state[key] = None
+    return key
+
+
+def _err(w, field, check=None):
+    """Red message under a field. After the first Next click it updates while the Admin types."""
+    if not w["errors"]:
+        return
+    text = (check(w) if check else w["errors"]).get(field)
+    if text:
+        st.markdown(f"<div class='vm-err'>⚠ {_e(text)}</div>", unsafe_allow_html=True)
 
 
 def _check_details(w):
@@ -561,38 +578,38 @@ def _back(w):
 def _step_details(w):
     pairs = class_subject_teachers()
     with st.container(key="vm_form_head_w"):
-        w["title"] = st.text_input("Survey title *", value=w["title"], max_chars=120, key="w_title",
+        w["title"] = st.text_input("Survey title *", max_chars=120, key=_bind("w_title", w["title"]),
                                    placeholder="e.g. Equations – week 3")
-        _err(w, "title")
-        w["topic"] = st.text_input("Lesson topic *", value=w["topic"], max_chars=120, key="w_topic",
+        _err(w, "title", _check_details)
+        w["topic"] = st.text_input("Lesson topic *", max_chars=120, key=_bind("w_topic", w["topic"]),
                                    placeholder="What was the lesson about?")
-        _err(w, "topic")
-        w["classes"] = st.multiselect("Class(es) *", CLASSES, default=[c for c in w["classes"] if c in CLASSES],
-                                      key="w_classes", placeholder="Choose the class(es)")
-        _err(w, "classes")
+        _err(w, "topic", _check_details)
+        _bind("w_classes", [c for c in w["classes"] if c in CLASSES])
+        w["classes"] = st.multiselect("Class(es) *", CLASSES, key="w_classes", placeholder="Choose the class(es)")
+        _err(w, "classes", _check_details)
         # only courses that are taught in EVERY chosen class (Admin > Teachers > Manage)
         chosen = pairs[pairs["class"].isin(w["classes"])]
         courses = sorted(s for s, g in chosen.groupby("subject") if set(w["classes"]) <= set(g["class"]))
         c1, c2 = st.columns(2)
-        w["subject"] = c1.selectbox("Course *", courses, index=courses.index(w["subject"]) if w["subject"] in courses
-                                    else None, key="w_subject", placeholder="Choose classes first" if not w["classes"]
-                                    else "Choose a course")
+        w["subject"] = c1.selectbox("Course *", courses, key=_bind("w_subject", w["subject"], courses),
+                                    placeholder="Choose a course")
         teachers = sorted(chosen[chosen["subject"] == w["subject"]]["teacher"].unique()) if w["subject"] else []
-        w["teacher"] = c2.selectbox("Teacher *", teachers, index=teachers.index(w["teacher"]) if w["teacher"]
-                                    in teachers else (0 if len(teachers) == 1 else None), key="w_teacher",
+        if len(teachers) == 1 and st.session_state.get("w_teacher") not in teachers:
+            st.session_state["w_teacher"] = teachers[0]  # only one teacher: choose it automatically
+        w["teacher"] = c2.selectbox("Teacher *", teachers, key=_bind("w_teacher", w["teacher"], teachers),
                                     placeholder="Choose a teacher")
         e1, e2 = st.columns(2)
         with e1:
-            _err(w, "subject")
+            _err(w, "subject", _check_details)
         with e2:
-            _err(w, "teacher")
+            _err(w, "teacher", _check_details)
         if w["classes"] and not courses:
             st.warning("No course is assigned to all of these classes. Check Teachers → ⚙️ Manage.")
-        day = st.date_input("Deadline * (closes at 23:59)", value=datetime.strptime(w["day"], "%Y-%m-%d").date()
-                            if w["day"] >= str(date.today()) else date.today() + timedelta(days=3),
-                            min_value=date.today(), key="w_day")
+        start_day = datetime.strptime(w["day"], "%Y-%m-%d").date() if w["day"] >= str(date.today()) \
+            else date.today() + timedelta(days=3)
+        day = st.date_input("Deadline * (closes at 23:59)", min_value=date.today(), key=_bind("w_day", start_day))
         w["day"] = str(day)
-        _err(w, "day")
+        _err(w, "day", _check_details)
 
 
 def _move(w, i, step):
@@ -627,7 +644,7 @@ def _step_questions(w):
     total = len(w["qs"]) + 1
     st.markdown(f"#### Questions &nbsp; {badge(f'{total}/{MAX_QUESTIONS}', 'red' if total > MAX_QUESTIONS else 'purple')}",
                 unsafe_allow_html=True)
-    _err(w, "count")
+    _err(w, "count", _check_questions)
     t = st.columns(len(TEMPLATES) + 1)
     t[0].markdown("<div class='vm-small' style='padding-top:8px'>Ready-made templates:</div>", unsafe_allow_html=True)
     for i, name in enumerate(TEMPLATES, start=1):
@@ -653,14 +670,13 @@ def _step_questions(w):
         for i, q in enumerate(w["qs"]):
             with st.container(key=f"vm_q_{q['uid']}"):
                 top = st.columns([6, 2.6], vertical_alignment="bottom")
-                q["text"] = top[0].text_input(f"Question {i + 2}", value=q["text"], max_chars=300,
-                                              key=f"wq_t_{q['uid']}", placeholder="Untitled question")
-                names = list(TYPES)
-                q["type"] = TYPES[top[1].selectbox("Type", names, index=names.index(TYPE_NAMES[q["type"]]),
-                                                   key=f"wq_y_{q['uid']}")]
+                q["text"] = top[0].text_input(f"Question {i + 2}", max_chars=300, placeholder="Untitled question",
+                                              key=_bind(f"wq_t_{q['uid']}", q["text"]))
+                q["type"] = TYPES[top[1].selectbox("Type", list(TYPES),
+                                                   key=_bind(f"wq_y_{q['uid']}", TYPE_NAMES[q["type"]]))]
                 if q["type"] in ("choice", "multiple"):
-                    txt = st.text_area("Answer options (one per line)", value="\n".join(q["options"]), height=96,
-                                       key=f"wq_o_{q['uid']}")
+                    txt = st.text_area("Answer options (one per line)", height=96,
+                                       key=_bind(f"wq_o_{q['uid']}", "\n".join(q["options"]) or "Option 1\nOption 2"))
                     q["options"] = [o.strip()[:80] for o in txt.splitlines() if o.strip()]
                 hint = {"text": "✍️ Short answer · students see: “Do not write your name or personal information”.",
                         "scale": "⭐ Students choose 1 (low) to 5 (high).", "yesno": "🔘 Students choose Yes or No.",
@@ -669,7 +685,7 @@ def _step_questions(w):
                 st.markdown(f"<div class='vm-small'>{hint}"
                             + (" · copied from the question bank" if q.get("bank_id") else "") + "</div>",
                             unsafe_allow_html=True)
-                _err(w, q["uid"])
+                _err(w, q["uid"], _check_questions)
                 b = st.columns([1, 1, 1, 6])
                 if not sort_items:
                     b[0].button("⬆", key=f"wq_u_{q['uid']}", disabled=i == 0, on_click=_move, args=(w, i, -1),
