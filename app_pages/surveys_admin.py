@@ -97,6 +97,9 @@ CSS = _html(f"""
 .vm-bubble {{ border-radius:14px; padding:9px 12px; margin:6px 0; font-size:.88rem; line-height:1.45; }}
 .vm-bubble.me {{ background:{NAVY}; color:#fff; margin-left:18%; }}
 .vm-bubble.ai {{ background:#F3F0FD; color:#2B3447; margin-right:6%; border:1px solid #E5DCFB; }}
+.vm-bubble.ai p {{ margin:0 0 8px 0; }} .vm-bubble.ai p:last-child {{ margin-bottom:0; }}
+.vm-bubble.ai ul {{ margin:4px 0 8px 0; padding-left:18px; }} .vm-bubble.ai li {{ margin-bottom:5px; }}
+.vm-bubble.me {{ width:fit-content; max-width:82%; margin-left:auto; }}
 .vm-review-head {{ display:flex; justify-content:space-between; align-items:center; background:#fff; border-radius:16px;
   padding:14px 20px; box-shadow:0 2px 12px rgba(15,37,87,.08); margin-bottom:14px; border-left:6px solid {PURPLE}; }}
 .vm-review-head h3 {{ margin:2px 0 0 0; padding:0; font-size:1.3rem; }}
@@ -1315,6 +1318,32 @@ def _school_facts():
     return facts
 
 
+def _answer_html(text):
+    """Shows the AI answer neatly: paragraphs, bullet lists and bold text, each on its own line."""
+    import re
+    out, items = [], []
+
+    def flush():
+        if items:
+            out.append("<ul>" + "".join(f"<li>{i}</li>" for i in items) + "</ul>")
+            items.clear()
+    for raw in str(text).splitlines():
+        line = _e(raw.strip())
+        line = re.sub(r"\*\*(.+?)\*\*", r"<b>\1</b>", line)
+        line = re.sub(r"(?<![*\w])_(.+?)_(?!\w)", r"<i>\1</i>", line)
+        if not line:
+            flush()
+            continue
+        bullet = re.match(r"^(?:[-•*]|\d+[.)])\s+(.*)", line)
+        if bullet:
+            items.append(bullet.group(1))
+        else:
+            flush()
+            out.append(f"<p>{line}</p>")
+    flush()
+    return "".join(out)
+
+
 QUICK_QUESTIONS = ["How did today go?", "Which survey needs attention?", "Compare the classes",
                    "Which topics are the hardest?"]
 
@@ -1337,7 +1366,7 @@ def _assistant():
             if role == "user":
                 box.markdown(f"<div class='vm-bubble me'>{_e(text)}</div>", unsafe_allow_html=True)
             else:
-                box.markdown(text)
+                box.markdown(f"<div class='vm-bubble ai'>{_answer_html(text)}</div>", unsafe_allow_html=True)
         q = st.columns(2)
         picked = None
         for i, text in enumerate(QUICK_QUESTIONS):

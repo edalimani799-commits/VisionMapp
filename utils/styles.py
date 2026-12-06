@@ -94,7 +94,10 @@ def apply_styles():
         align-items:center; gap:12px; letter-spacing:-0.3px; }}
     .vm-pt-icon {{ width:40px; height:40px; border-radius:12px; display:inline-flex; align-items:center; justify-content:center;
         background:linear-gradient(135deg,var(--vm-purple),var(--vm-blue)); color:#fff; box-shadow:0 4px 12px rgba(123,63,228,.25); }}
-    .vm-topbar .school {{ display:inline-flex; align-items:center; gap:6px; }}
+    .vm-topbar .who {{ display:inline-flex; align-items:center; gap:12px; white-space:nowrap; }}
+    .vm-topbar .school {{ display:inline-flex; align-items:center; gap:7px; font-weight:600; color:var(--vm-text); }}
+    .vm-topbar .school svg {{ color:var(--vm-purple); }}
+    .vm-topbar .sep {{ width:1px; height:18px; background:var(--vm-border); }}
     .vm-brand .logo {{ width:34px; height:34px; border-radius:10px; display:inline-flex; align-items:center; justify-content:center;
         background:linear-gradient(135deg,var(--vm-purple),var(--vm-green)); }}
     /* hide Streamlit's own Deploy button and the three-dot menu */
@@ -197,8 +200,9 @@ def greeting():
 
 def topbar(title, user_name):
     st.markdown(f'<div class="vm-topbar"><span class="title">{_e(title)}</span>'
-                f'<span class="who"><span class="school">{svg_icon("school", 16)} {_e(school_name())}</span>'
-                f'&nbsp;·&nbsp; Welcome, <b>{_e(user_name)}</b></span></div>', unsafe_allow_html=True)
+                f'<span class="who"><span class="school">{svg_icon("school", 16)}<span>{_e(school_name())}</span></span>'
+                f'<span class="sep"></span><span>Welcome, <b>{_e(user_name)}</b></span></span></div>',
+                unsafe_allow_html=True)
 
 
 def page_title(text, icon=""):
