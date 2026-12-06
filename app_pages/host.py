@@ -32,6 +32,7 @@ from utils.storage import (
     get_setting, set_setting, log_answers_view,
 )
 from app_pages.analytics import analytics_section
+from app_pages.surveys_admin import ai_insights_section, surveys_section
 from utils.exports import export_buttons, paginate
 from utils.secret_box import available as secret_box_ready
 from utils.ai import AIUnavailable, ai_ready, ai_switched_on, confidence, generate_insight
@@ -71,190 +72,6 @@ def login_tools(people, path, columns, who, key):
         if st.button("✅ I saved the list", key=f"saved_{key}"):
             st.session_state.pop(f"logins_{key}", None)
             st.rerun()
-
-
-BADGES = {"draft": "📝 Draft", "open": "✅ Open", "closed": "🔒 Closed", "archived": "🗄️ Archived"}
-
-
-def _do(action, ok_text):
-    """Runs a survey action and shows the result after the page reloads."""
-    try:
-        action()
-        st.session_state["survey_msg"] = ("ok", ok_text)
-    except NotAllowed as problem:
-        st.session_state["survey_msg"] = ("error", str(problem))
-    st.rerun()
-
-
-def _deadline_input(label, key, default_days=3):
-    day = st.date_input(label, value=datetime.now().date() + timedelta(days=default_days), key=key)
-    return f"{day} 23:59"
-
-
-def run_ai(row):
-    """Asks the AI for an analysis of one survey and saves it. Never breaks the page."""
-    try:
-        with st.spinner("🤖 The AI is reading the anonymous results..."):
-            text, used_model = generate_insight(survey_responses(row["survey_id"]), row["title"],
-                                                row["subject"], row["topic"])
-        save_insight(row["survey_id"], used_model, text)
-        return True, "🤖 AI insight created."
-    except AIUnavailable as problem:
-        return False, f"🤖 {problem}"
-
-
-def ai_box(row, answered, insight):
-    """Shows the saved AI insight of a survey and a button to create a new one."""
-    st.markdown("**🤖 AI insight** · strengths, difficulties, likely causes, suggestions")
-    if insight:
-        level, note = confidence(answered)
-        (st.warning if level == "low" else st.info if level == "medium" else st.success)(note)
-        st.markdown(insight["text"])
-        st.caption(f"Created {insight['created_at']} · {insight['model']} · Numbers are calculated by the app; "
-                   "the AI only explains them and can make mistakes.")
-    elif answered < 5:
-        st.caption("🔒 An AI analysis needs at least 5 responses (this protects student privacy).")
-    if not ai_switched_on():
-        st.caption("⏸️ The AI is switched off. Switch it on at the top of the Surveys page.")
-        return
-    if answered >= 5 and st.button("🤖 Generate AI insight" if not insight else "🔄 Create a new AI insight",
-                                   key=f"ai_{row['survey_id']}"):
-        ok, text = run_ai(row)
-        st.session_state["survey_msg"] = ("ok" if ok else "error", text)
-        st.rerun()
-
-
-def anonymous_answers(row):
-    """H1: the Host can read individual answers, but never who wrote them.
-    No names, no dates, shuffled order, and classes with fewer than 5 answers stay hidden."""
-    data = survey_responses(row["survey_id"])
-    q_keys = [k for k in str(row["questions"]).split(",") if k in QUESTION_BANK]
-    counts = data["class"].value_counts()
-    ok_classes = sorted(c for c, n in counts.items() if n >= 5)
-    hidden = sorted(c for c, n in counts.items() if n < 5)
-    pick = st.selectbox("Class", ["All classes"] + ok_classes, key=f"anon_cls_{row['survey_id']}")
-    # small classes are left out of "All classes" too, so they cannot be found by subtracting
-    view = data[data["class"].isin(ok_classes)] if pick == "All classes" else data[data["class"] == pick]
-    if len(view) < 5:
-        st.info("🔒 Fewer than 5 answers. They are hidden to protect student privacy.")
-        return
-    st.warning("👁️ **This access is logged.** Answers are anonymous: no names, no dates, random order. "
-               "Use them only to improve teaching.")
-    logged = st.session_state.setdefault("answers_logged", set())
-    if (row["survey_id"], pick) not in logged:  # one log line per survey and class in each session
-        log_answers_view(row["survey_id"], pick)
-        logged.add((row["survey_id"], pick))
-    table = view[[k for k in q_keys if k in view.columns]].sample(frac=1, random_state=7)
-    table.columns = [f"{n}. {QUESTION_BANK[k]['text']}" for n, k in enumerate(table.columns, start=1)]
-    st.dataframe(table.fillna("").astype(str).replace({"": "–", "None": "–", "nan": "–"}), hide_index=True)
-    st.caption(f"{len(view)} anonymous answers in random order, without names or dates. "
-               + (f"Not shown (fewer than 5 answers): {', '.join(hidden)}." if hidden else ""))
-
-
-def survey_card(row, state, answered, insight=None):
-    """One survey in the Host's list, with the actions allowed in its current state."""
-    sid, title = row["survey_id"], row["title"]
-    with st.expander(f"{BADGES[state]} · {title} · {row['subject']} · {answered} response{'' if answered == 1 else 's'}",
-                     expanded=(state == "draft")):
-        st.markdown(
-            f"**Subject:** {row['subject']}  \n**Teacher:** {row['teacher'] or '–'}  \n"
-            f"**Topic:** {row['topic']}  \n**Classes:** {row['classes'] or '–'}  \n"
-            f"**Created:** {row['created']}  \n**Deadline:** {row['deadline'] or 'not set'}  \n"
-            f"**Responses:** {answered}")
-        q_list = [k for k in str(row["questions"]).split(",") if k in QUESTION_BANK]
-        st.markdown(f"**Questions ({len(q_list)}):**")
-        for n, key in enumerate(q_list, start=1):
-            st.write(f"{n}. {QUESTION_BANK[key]['text']}  ·  *{QUESTION_BANK[key]['type']}*")
-        if answered:
-            st.caption("🔒 Questions are locked because students have already answered. "
-                       "To change them, close this survey and create a new one.")
-
-        # ---- edit (only before the first response) ----
-        if state in ("draft", "open") and answered == 0:
-            with st.form(f"edit_{sid}"):
-                st.markdown("**✏️ Edit survey**")
-                e1, e2 = st.columns(2)
-                new_title = e1.text_input("Survey title", value=title)
-                new_topic = e2.text_input("Lesson topic", value=row["topic"])
-                old_classes = [c for c in str(row["classes"]).split(",") if c in CLASSES]
-                new_classes = st.multiselect("Send to classes", CLASSES, default=old_classes)
-                new_q = st.multiselect("Questions (max 10)", list(QUESTION_BANK.keys()),
-                                       default=q_list or DEFAULT_QUESTIONS,
-                                       format_func=lambda k: QUESTION_BANK[k]["text"])
-                old_day = (datetime.strptime(row["deadline"][:10], "%Y-%m-%d").date()
-                           if row["deadline"] and row["deadline"] > datetime.now().strftime("%Y-%m-%d %H:%M")
-                           else datetime.now().date() + timedelta(days=3))
-                new_day = st.date_input("Deadline (closes at 23:59)", value=old_day)
-                if st.form_submit_button("💾 Save changes"):
-                    new_q = ["understood"] + [k for k in new_q if k != "understood"]
-                    _do(lambda: update_survey(sid, new_title, new_topic, new_classes, new_q, f"{new_day} 23:59"),
-                        f"“{new_title}” was updated.")
-
-        # ---- actions for each state ----
-        if state == "draft":
-            st.warning("This survey has not been sent to students yet.")
-            needs_date = not row["deadline"] or row["deadline"] <= datetime.now().strftime("%Y-%m-%d %H:%M")
-            new_deadline = _deadline_input("Deadline (closes at 23:59)", f"pub_day_{sid}") if needs_date else None
-            if st.button("🚀 Publish survey", key=f"pub_{sid}"):
-                _do(lambda: publish_survey(sid, new_deadline), f"“{title}” is published. Students can answer it now.")
-        elif state == "open":
-            st.success("Open. Students can open this link:")
-            st.code(f"http://localhost:8501/?survey={sid}")
-            if st.button("🔒 Close survey now", key=f"close_{sid}"):
-                try:
-                    close_survey(sid)
-                    text = f"“{title}” is closed. Answers already sent are kept."
-                    if answered >= 5 and ai_ready():  # A3: the AI analysis runs when a survey closes
-                        ok, ai_text = run_ai(row)
-                        text += " " + ai_text
-                    st.session_state["survey_msg"] = ("ok", text)
-                except NotAllowed as problem:
-                    st.session_state["survey_msg"] = ("error", str(problem))
-                st.rerun()
-        elif state == "closed":
-            st.info("🔒 Closed. Students can no longer answer or change their answers.")
-            c1, c2 = st.columns([2, 1])
-            with c1:
-                new_deadline = _deadline_input("New deadline for reopening", f"reopen_day_{sid}")
-            if c2.button("🔓 Reopen survey", key=f"reopen_{sid}"):
-                _do(lambda: reopen_survey(sid, new_deadline),
-                    f"“{title}” is open again. Only students who have not answered yet can answer.")
-        elif state == "archived":
-            st.info("🗄️ Archived. Its questions, responses and reports are kept.")
-            if st.button("♻️ Restore as draft", key=f"restore_{sid}"):
-                _do(lambda: restore_survey(sid),
-                    f"“{title}” is a draft again. Set a new deadline before publishing.")
-
-        if state in ("open", "closed"):
-            st.divider()
-            ai_box(row, answered, insight)
-            if answered >= 5 and st.checkbox("👁️ Show individual responses (anonymous, access is logged)",
-                                             key=f"anon_{sid}"):
-                anonymous_answers(row)
-            st.divider()
-
-        if state != "archived":
-            if st.button("🗄️ Archive", key=f"archive_{sid}"):
-                _do(lambda: archive_survey(sid), f"“{title}” was archived. You can find it under archived surveys.")
-        else:
-            confirm_key = f"confirm_delete_{sid}"
-            if not st.session_state.get(confirm_key):
-                if st.button("🗑️ Delete permanently…", key=f"del_{sid}"):
-                    st.session_state[confirm_key] = True
-                    st.rerun()
-            else:
-                st.error(
-                    f"**Delete “{title}” permanently?** This cannot be undone.\n\n"
-                    f"**Will be deleted:** the survey, its questions, its {answered} responses, "
-                    "its reports and its AI analyses.\n\n"
-                    "**Will be kept:** all other surveys and their results, and all student and teacher accounts.")
-                d1, d2 = st.columns(2)
-                if d1.button("Delete Permanently", key=f"del_yes_{sid}"):
-                    st.session_state.pop(confirm_key, None)
-                    _do(lambda: delete_survey(sid), f"“{title}” was deleted permanently.")
-                if d2.button("Cancel", key=f"del_no_{sid}"):
-                    st.session_state.pop(confirm_key, None)
-                    st.rerun()
 
 
 def delete_box(table, person_id, name):
@@ -1874,117 +1691,6 @@ def notifications_section():
                         f"{m['created_at'][:16]} · {seen}")
 
 
-@st.dialog("➕ Create a new survey", width="large")
-def add_survey_dialog():
-    teachers = load_data(TEACHERS_FILE, TEACHER_COLS)
-    if teachers.empty:
-        st.info("Please add teachers first (Teachers tab).")
-    else:
-        with st.form("add_survey", clear_on_submit=True):
-            a, b = st.columns(2)
-            title = a.text_input("Survey title")
-            subj = b.selectbox("Subject", SUBJECTS)
-            topic = a.text_input("Lesson topic")
-            deadline_day = b.date_input("Deadline (closes at 23:59)",
-                                        value=datetime.now().date() + timedelta(days=3))
-            chosen_classes = st.multiselect("Send to classes", CLASSES, default=CLASSES)
-            active_t = teachers[teachers["active"] != "no"]
-            t_labels = (active_t["first_name"] + " " + active_t["last_name"] + " (" + active_t["subject"] + ")").tolist()
-            teacher_pick = st.selectbox("Teacher", t_labels)
-            picked = st.multiselect(
-                "Questions (max 10)",
-                options=list(QUESTION_BANK.keys()),
-                default=DEFAULT_QUESTIONS,
-                format_func=lambda k: QUESTION_BANK[k]["text"],
-            )
-            ok = st.form_submit_button("Create survey")
-
-        if ok:
-            # rule 84: every survey has the standard understanding question, as question 1
-            picked = ["understood"] + [k for k in picked if k != "understood"]
-            match = active_t.iloc[[t_labels.index(teacher_pick)]] if teacher_pick in t_labels else active_t.iloc[0:0]
-            if not title or not topic:
-                st.warning("Please fill in all fields.")
-            elif not picked:
-                st.warning("Please choose at least one question.")
-            elif len(picked) > 10:
-                st.warning("A survey can have at most 10 questions.")
-            elif not chosen_classes:
-                st.warning("Please choose at least one class.")
-            elif deadline_day < datetime.now().date():
-                st.warning("The deadline cannot be in the past.")
-            elif match.empty:
-                st.warning("Please choose a teacher.")
-            elif match.iloc[0]["subject"] != subj:
-                st.warning(f"{teacher_pick} does not teach {subj}. Choose a {subj} teacher.")
-            else:
-                teacher_name = match.iloc[0]["first_name"] + " " + match.iloc[0]["last_name"]
-                old = load_data(SURVEYS_FILE, SURVEY_COLS)
-                new = pd.DataFrame([{
-                    "survey_id": datetime.now().strftime("%Y%m%d%H%M%S"),
-                    "title": title, "subject": subj, "teacher": teacher_name,
-                    "topic": topic,
-                    "classes": ",".join(chosen_classes),
-                    "questions": ",".join(picked),
-                    "status": "draft",
-                    "created": datetime.now().strftime("%Y-%m-%d %H:%M"),
-                    "deadline": f"{deadline_day} 23:59",
-                }])
-                save_data(pd.concat([old, new], ignore_index=True), SURVEYS_FILE)
-                st.session_state["survey_msg"] = ("ok", f"Draft “{title}” created. Check it below and publish it when ready.")
-                st.rerun()
-
-
-
-def surveys_section():
-    surveys = load_data(SURVEYS_FILE, SURVEY_COLS)
-    now_s = datetime.now().strftime("%Y-%m-%d %H:%M")
-    counts = survey_response_counts()
-    insights = latest_insights()
-    surveys["state"] = [survey_state(r, now_s) for _, r in surveys.iterrows()] if len(surveys) else []
-    n = surveys["state"].value_counts().to_dict() if len(surveys) else {}
-
-    t1, t2 = st.columns([2, 1], vertical_alignment="center")
-    with t1:
-        page_title("Surveys", "📝")
-    if t2.button("➕ Create Survey", type="primary", use_container_width=True, key="new_survey"):
-        add_survey_dialog()
-    if st.session_state.get("survey_msg"):
-        kind, text = st.session_state.pop("survey_msg")
-        (st.success if kind == "ok" else st.error)(text)
-
-    stat_cards([
-        (n.get("draft", 0), "DRAFTS", "grey", "📝", "not sent yet"),
-        (n.get("open", 0), "OPEN", "green", "✅", "students can answer"),
-        (n.get("closed", 0), "CLOSED", "navy", "🔒", "results are final"),
-        (sum(counts.get(i, 0) for i in surveys["survey_id"]) if len(surveys) else 0, "RESPONSES", "purple", "💬",
-         "in all surveys"),
-    ])
-
-    with st.container(border=True):
-        a1, a2 = st.columns([3, 2])
-        a1.markdown("**🤖 AI assistant**  \nWrites strengths, difficulties, likely causes and suggestions for each "
-                    "survey. It never invents numbers. When it is off, everything else keeps working.")
-        on = a2.toggle("AI is on" if ai_switched_on() else "AI is off", value=ai_switched_on(), key="ai_toggle")
-        if on != ai_switched_on():
-            set_setting("ai_enabled", "1" if on else "0")
-            st.rerun()
-
-    names = ["All", "Draft", "Open", "Closed", "Archived"]
-    choice = st.segmented_control(
-        "Show", names, key="survey_filter", default="All", label_visibility="collapsed",
-        format_func=lambda x: f"{x} ({len(surveys) - n.get('archived', 0) if x == 'All' else n.get(x.lower(), 0)})")
-    choice = choice or "All"
-    view = surveys[surveys["state"] != "archived"] if choice == "All" else surveys[surveys["state"] == choice.lower()]
-    st.caption("The question \"Did you understand today's lesson?\" is always question 1. "
-               "Archived surveys are kept with all their answers.")
-    if view.empty:
-        st.info(f"No {choice.lower()} surveys." if choice != "All" else "No surveys yet. Click ➕ Create Survey.")
-    for _, row in view.iloc[::-1].iterrows():
-        survey_card(row, survey_state(row, now_s), counts.get(row["survey_id"], 0),
-                    insights.get(row["survey_id"]))
-
-
 def reports_section():
     page_title("Reports", "📊")
     st.caption("School-wide results for each subject, and the teacher reports. For class comparison, trends and "
@@ -2000,14 +1706,14 @@ def history_section():
 
 # ---------------- Admin menu (left sidebar) ----------------
 MENU = {
-    "OVERVIEW": ["Dashboard", "Analytics", "Reports"],
+    "OVERVIEW": ["Dashboard", "Analytics", "AI Insights", "Reports"],
     "RECORDS": ["Students", "Parents", "Teachers", "Classes", "Surveys"],
     "SYSTEM": ["Notifications", "Archive"],
 }
-ICONS = {"Dashboard": "📊", "Analytics": "📈", "Reports": "📑", "Students": "🎓", "Parents": "👪", "Classes": "🏫", "Notifications": "🔔", "Teachers": "👩‍🏫",
+ICONS = {"Dashboard": "📊", "Analytics": "📈", "AI Insights": "🤖", "Reports": "📑", "Students": "🎓", "Parents": "👪", "Classes": "🏫", "Notifications": "🔔", "Teachers": "👩‍🏫",
          "Surveys": "📝", "Archive": "🗂️"}
 SECTIONS = {
-    "Dashboard": dashboard_section, "Analytics": analytics_section, "Reports": reports_section, "Students": students_section,
+    "Dashboard": dashboard_section, "Analytics": analytics_section, "AI Insights": ai_insights_section, "Reports": reports_section, "Students": students_section,
     "Parents": parents_section, "Classes": classes_section, "Notifications": notifications_section,
     "Teachers": teachers_section, "Surveys": surveys_section, "Archive": history_section,
 }

@@ -295,7 +295,7 @@ def _save_responses(conn, df):
     teachers = _teacher_ids(conn)
     old = {str(r["id"]): r["answers"] for r in conn.execute("SELECT id, answers FROM responses")}
     for r in _rows(df):
-        answers = {k: r[k] for k in ANSWER_KEYS if r.get(k, "") != ""}
+        answers = {k: r[k] for k in QUESTION_BANK if r.get(k, "") != ""}  # also the Admin's own questions
         if r["_id"]:
             if r["_id"] in old and json.loads(old[r["_id"]]) != answers:
                 conn.execute("UPDATE responses SET answers = ? WHERE id = ?", (json.dumps(answers), int(r["_id"])))
@@ -1428,3 +1428,27 @@ def log_answers_view(survey_id, class_name, actor="host"):
     def action(conn):
         log_action(conn, actor, "view_answers", "survey", survey_id, class_name)
     _run(action)
+
+
+def add_custom_question(text, qtype, options=None, actor="host"):
+    """Saves a question written in the survey builder and returns its key (e.g. c_3fa9b2)."""
+    text = (text or "").strip()
+    options = [o.strip() for o in (options or []) if o.strip()] if qtype == "choice" else []
+    if not text:
+        raise NotAllowed("A question needs some text.")
+    if qtype not in ("choice", "text", "scale", "yesno"):
+        raise NotAllowed("Unknown question type.")
+    if qtype == "choice" and len(options) < 2:
+        raise NotAllowed("A multiple-choice question needs at least 2 options.")
+    for key, q in QUESTION_BANK.items():  # the same question already exists: use it again
+        if q["text"] == text and q["type"] == qtype and list(q.get("options", [])) == options:
+            return key
+    key = "c_" + secrets.token_hex(3)
+
+    def action(conn):
+        conn.execute("INSERT INTO custom_questions (key, text, type, options) VALUES (?, ?, ?, ?)",
+                     (key, text, qtype, json.dumps(options) if options else None))
+        log_action(conn, actor, "add_question", "question", key, text[:60])
+    _run(action)
+    QUESTION_BANK[key] = {"text": text, "type": qtype, "custom": True, **({"options": options} if options else {})}
+    return key

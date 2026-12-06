@@ -185,6 +185,14 @@ CREATE TABLE IF NOT EXISTS password_requests (
 );
 
 -- messages from the Admin to a student, teacher or parent (shown in their Notifications)
+CREATE TABLE IF NOT EXISTS custom_questions (
+    key        TEXT PRIMARY KEY,
+    text       TEXT NOT NULL,
+    type       TEXT NOT NULL CHECK (type IN ('choice', 'text', 'scale', 'yesno')),
+    options    TEXT,
+    created_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime'))
+);
+
 CREATE TABLE IF NOT EXISTS settings (
     key   TEXT PRIMARY KEY,
     value TEXT

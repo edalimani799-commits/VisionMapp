@@ -96,8 +96,19 @@ def build_stats(data, title, subject, topic):
     for key, label in [("needs_example", "want_another_example"), ("organised", "lesson_was_organised")]:
         if key in data and (data[key] != "").any():
             stats[label] = _pct(data[key], "Yes")
+    from utils.config import QUESTION_BANK
+    own = {}
+    for key, q in QUESTION_BANK.items():
+        if q.get("custom") and key in data and q["type"] in ("choice", "yesno", "scale"):
+            answers = data[key][data[key] != ""]
+            if len(answers):
+                own[q["text"]] = {str(v): int(n) for v, n in answers.value_counts().items()}
+    if own:
+        stats["other_questions_answer_counts"] = own
     comments = {}
-    for key, label in TEXT_FIELDS.items():
+    from utils.config import QUESTION_BANK as BANK
+    fields = dict(TEXT_FIELDS, **{k: q["text"] for k, q in BANK.items() if q.get("custom") and q["type"] == "text"})
+    for key, label in fields.items():
         if key in data:
             texts = [str(t).strip()[:200] for t in data[key] if str(t).strip()]
             random.shuffle(texts)  # no order that could point to a student

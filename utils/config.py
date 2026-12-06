@@ -76,6 +76,21 @@ QUESTION_BANK = {
     },
 }
 
+
+
+def _load_custom_questions():
+    """Questions the Admin wrote in the survey builder are added to the bank (kept in the database)."""
+    import json
+    from utils.database import get_conn
+    conn = get_conn()
+    for r in conn.execute("SELECT key, text, type, options FROM custom_questions"):
+        QUESTION_BANK[r["key"]] = {"text": r["text"], "type": r["type"], "custom": True,
+                                   **({"options": json.loads(r["options"] or "[]")} if r["type"] == "choice" else {})}
+    conn.close()
+
+
+_load_custom_questions()
+
 DEFAULT_QUESTIONS = ["understood", "difficult_part", "clarity", "needs_example"]
 MAX_ANSWER_CHARS = 500
 HOST_PASSWORD = st.secrets["HOST_PASSWORD"]
