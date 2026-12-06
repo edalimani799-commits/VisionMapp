@@ -141,6 +141,28 @@ CREATE TABLE IF NOT EXISTS audit_log (
     created_at  TEXT NOT NULL DEFAULT (datetime('now', 'localtime'))
 );
 
+-- parents: accounts are created only by the Admin (a parent cannot sign up)
+CREATE TABLE IF NOT EXISTS parents (
+    id              INTEGER PRIMARY KEY,
+    first_name      TEXT NOT NULL,
+    last_name       TEXT NOT NULL,
+    relation        TEXT,                     -- Father, Mother, Grandmother, Other ...
+    email           TEXT,
+    username        TEXT UNIQUE,
+    password_hash   TEXT,
+    active          INTEGER NOT NULL DEFAULT 1,
+    session_version INTEGER NOT NULL DEFAULT 1,
+    created_at      TEXT NOT NULL DEFAULT (datetime('now', 'localtime'))
+);
+
+-- which parent may see which child (only links made by the Admin).
+-- Deleting a parent or a child removes the link, never the child's data.
+CREATE TABLE IF NOT EXISTS parent_children (
+    parent_id  INTEGER NOT NULL REFERENCES parents(id) ON DELETE CASCADE,
+    student_id INTEGER NOT NULL REFERENCES students(id) ON DELETE CASCADE,
+    PRIMARY KEY (parent_id, student_id)
+);
+
 -- limited record of deleted accounts (name can be removed -> "Deleted Student")
 CREATE TABLE IF NOT EXISTS deletion_history (
     id           INTEGER PRIMARY KEY,

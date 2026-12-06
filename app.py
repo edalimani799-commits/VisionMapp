@@ -6,18 +6,19 @@ from app_pages.student import student_page
 from app_pages.teacher import teacher_page
 from utils.config import STUDENTS_FILE, STUDENT_COLS, TEACHERS_FILE, TEACHER_COLS
 from utils.storage import load_data
-from utils.styles import _html, apply_styles, sidebar_profile
+from app_pages.parent import parent_name, parent_page
+from utils.styles import CAP_SVG, _html, apply_styles, sidebar_profile
 
 st.set_page_config(page_title="VisionMapp", page_icon="🗺️", layout="wide")
 apply_styles()
 
 ROLES = {
-    "Admin":   ("👑", "School administration: accounts, classes, surveys, reports."),
+    "Admin":   (CAP_SVG, "School administration: accounts, classes, surveys, reports."),
     "Teacher": ("👩‍🏫", "Your classes' anonymous feedback, insights and action plans."),
     "Student": ("🎓", "Answer your surveys anonymously and ask for help."),
     "Parent":  ("👪", "Follow your child's survey participation and support plans."),
 }
-LOGIN_KEYS = ["host_ok", "teacher_user", "teacher_version", "student_user", "student_version", "last_code"]
+LOGIN_KEYS = ["parent_user", "parent_version", "host_ok", "teacher_user", "teacher_version", "student_user", "student_version", "last_code"]
 
 
 def logged_in_name(role):
@@ -31,6 +32,8 @@ def logged_in_name(role):
             me = people[people["username"] == st.session_state[key]]
             if not me.empty:
                 return f"{me.iloc[0]['first_name']} {me.iloc[0]['last_name']}"
+    if role == "Parent":
+        return parent_name()
     return None
 
 
@@ -57,11 +60,6 @@ def landing():
             if st.button(f"Continue as {role}", key=f"role_{role}", use_container_width=True):
                 st.session_state["role"] = role
                 st.rerun()
-
-
-def parent_page():
-    st.markdown("### 👪 Parent Login")
-    st.info("Parent accounts are created by the school Admin. The Parent portal is being prepared.")
 
 
 # ---------------- page routing ----------------

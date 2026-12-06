@@ -26,6 +26,11 @@ ORANGE = "#F39C12"
 GREY = "#8A94A6"
 BG = "#EEF1F7"
 
+# white graduation cap (like a school logo), used as the Admin profile picture
+CAP_SVG = ('<svg width="38" height="38" viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" stroke-width="1.6" '
+           'stroke-linecap="round" stroke-linejoin="round"><path d="M2 9l10-5 10 5-10 5-10-5z"/>'
+           '<path d="M6 11v5c0 1.5 2.7 3 6 3s6-1.5 6-3v-5"/><path d="M22 9v5"/></svg>')
+
 CARD_COLOURS = {"navy": NAVY, "green": GREEN, "blue": BLUE, "purple": PURPLE,
                 "pink": PINK, "red": RED, "orange": ORANGE, "grey": GREY}
 
@@ -138,7 +143,8 @@ def apply_styles():
     .vm-hero p {{ color:#C9D4EE; font-size:1.02rem; margin:8px 0 0 0; }}
     .vm-rolecard {{ background:#FFFFFF; border:1px solid var(--vm-border); border-radius:14px; padding:22px 18px 12px 18px;
         text-align:center; border-top:5px solid var(--vm-navy); }}
-    .vm-rolecard .ico {{ font-size:2.2rem; }}
+    .vm-rolecard .ico {{ width:64px; height:64px; margin:0 auto; border-radius:50%; background:var(--vm-navy);
+        display:flex; align-items:center; justify-content:center; font-size:1.9rem; border:3px solid #C9D4EE; }}
     .vm-rolecard .t {{ font-weight:800; color:var(--vm-text); font-size:1.08rem; margin-top:6px; }}
     .vm-rolecard .d {{ color:var(--vm-muted); font-size:0.82rem; min-height:38px; margin-top:4px; }}
     .vm-demo {{ background:#FFF6E0; border:1px solid #F5D58A; color:#7A5300; border-radius:10px; padding:8px 14px;
