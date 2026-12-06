@@ -2,6 +2,8 @@ import hashlib
 import secrets
 
 import streamlit as st
+
+from utils.styles import topbar, welcome_banner
 import pandas as pd
 from datetime import datetime, timedelta
 
@@ -115,24 +117,19 @@ def survey_form(survey, form_key, old=None):
 
 # ---------- Student page ----------
 def student_page():
-    st.header("Student Section")
     teachers = load_data(TEACHERS_FILE, TEACHER_COLS)
     students = load_data(STUDENTS_FILE, STUDENT_COLS)
 
     if teachers.empty or students.empty:
-        st.info("The host has not added teachers and students yet.")
+        st.info("The Admin has not added teachers and students yet.")
         return
 
     me = student_login()
     if me is None:
         return
 
-    top1, top2 = st.columns([4, 1])
-    top1.success(f"Welcome, **{me['first_name']} {me['last_name']}** · Class **{me['class']}**")
-    if top2.button("Log out"):
-        st.session_state.pop("student_user", None)
-        st.session_state.pop("last_code", None)
-        st.rerun()
+    topbar("Student Panel", f"{me['first_name']} {me['last_name']}")
+    welcome_banner(f"{me['first_name']} {me['last_name']}", f"Class {me['class']} · Here are your surveys for today.")
 
     my_class = me["class"]
     student_id = f"{me['first_name']} {me['last_name']} ({my_class})"

@@ -3,6 +3,7 @@ import pandas as pd
 from datetime import datetime, timedelta
 import html
 import plotly.graph_objects as go
+from utils.styles import topbar, welcome_banner
 
 from reports import show_reports, teacher_pdf
 from utils.mailer import MailUnavailable, mail_ready, send_report, valid_email
@@ -315,7 +316,7 @@ ACTION_NAMES = {
 def history_tab():
     """Deletion history and admin log. Only the Host can open this panel (rules 67-70, 112)."""
     st.subheader("🗂️ Deletion history")
-    st.caption("Only visible to the Host. Removing a name does not bring the account back "
+    st.caption("Only visible to the Admin. Removing a name does not bring the account back "
                "and does not delete any survey answers.")
     rows = deletion_history()
     if not rows:
@@ -392,17 +393,22 @@ def teacher_reports():
 
 
 def host_page():
-    st.header("Host Panel")
-
     if not st.session_state.get("host_ok"):
-        pwd = st.text_input("Host password", type="password")
-        if st.button("Log in"):
+        st.markdown("### 👑 Admin Login")
+        st.caption("Only the school administration can open this panel.")
+        with st.form("admin_login"):
+            pwd = st.text_input("Admin password", type="password")
+            ok = st.form_submit_button("Log in")
+        if ok:
             if pwd == HOST_PASSWORD:
                 st.session_state["host_ok"] = True
                 st.rerun()
             else:
                 st.error("Wrong password.")
         return
+
+    topbar("Admin Panel", "Admin User")
+    welcome_banner("Admin User", "Here is the complete picture of your school today. You have full administrative control.")
 
     tab1, tab2, tab3, tab_surveys, tab4, tab_history = st.tabs(
         ["📊 Dashboard", "👩‍🏫 Teachers", "🎓 Students", "📝 Surveys", "📈 Reports", "🗂️ History"])

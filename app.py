@@ -4,25 +4,96 @@ from reports import DEMO_MODE
 from app_pages.host import host_page
 from app_pages.student import student_page
 from app_pages.teacher import teacher_page
-from utils.styles import apply_styles
+from utils.config import STUDENTS_FILE, STUDENT_COLS, TEACHERS_FILE, TEACHER_COLS
+from utils.storage import load_data
+from utils.styles import apply_styles, sidebar_profile
 
 st.set_page_config(page_title="VisionMapp", page_icon="🗺️", layout="wide")
 apply_styles()
 
+ROLES = {
+    "Admin":   ("👑", "School administration: accounts, classes, surveys, reports."),
+    "Teacher": ("👩‍🏫", "Your classes' anonymous feedback, insights and action plans."),
+    "Student": ("🎓", "Answer your surveys anonymously and ask for help."),
+    "Parent":  ("👪", "Follow your child's survey participation and support plans."),
+}
+LOGIN_KEYS = ["host_ok", "teacher_user", "teacher_version", "student_user", "student_version", "last_code"]
+
+
+def logged_in_name(role):
+    """Returns the name of the logged-in user for this role, or None if nobody is logged in."""
+    if role == "Admin" and st.session_state.get("host_ok"):
+        return "Admin User"
+    for r, key, path, cols in [("Teacher", "teacher_user", TEACHERS_FILE, TEACHER_COLS),
+                               ("Student", "student_user", STUDENTS_FILE, STUDENT_COLS)]:
+        if role == r and st.session_state.get(key):
+            people = load_data(path, cols)
+            me = people[people["username"] == st.session_state[key]]
+            if not me.empty:
+                return f"{me.iloc[0]['first_name']} {me.iloc[0]['last_name']}"
+    return None
+
+
+def log_out():
+    for key in LOGIN_KEYS + ["role"]:
+        st.session_state.pop(key, None)
+    st.rerun()
+
+
+def landing():
+    """First screen: choose how you want to log in."""
+    st.markdown("""
+    <div class="vm-hero">
+      <h1>🗺️ VisionMapp</h1>
+      <p>Understand Better. Teach Smarter. Improve Together.</p>
+      <p style="margin-top:14px;font-size:0.9rem">Anonymous student feedback, turned into clear insights for teachers and schools.</p>
+    </div>""", unsafe_allow_html=True)
+    st.markdown("#### Continue as")
+    cols = st.columns(4)
+    for col, (role, (icon, text)) in zip(cols, ROLES.items()):
+        with col:
+            st.markdown(f'<div class="vm-rolecard"><div class="ico">{icon}</div><div class="t">{role}</div>'
+                        f'<div class="d">{text}</div></div>', unsafe_allow_html=True)
+            if st.button(f"Continue as {role}", key=f"role_{role}", use_container_width=True):
+                st.session_state["role"] = role
+                st.rerun()
+
+
+def parent_page():
+    st.markdown("### 👪 Parent Login")
+    st.info("Parent accounts are created by the school Admin. The Parent portal is being prepared.")
+
+
+# ---------------- page routing ----------------
 if DEMO_MODE:
-    st.warning("🧪 **Demo mode:** the students, teachers and answers shown here are sample data "
-               "created for the competition prototype. They are not real student feedback.")
+    st.markdown('<div class="vm-demo">🧪 <b>Demo mode:</b> all students, teachers and answers are sample data '
+                'created for the competition prototype. They are not real student feedback.</div>',
+                unsafe_allow_html=True)
 
-st.sidebar.title("VisionMapp 🗺️")
-page = st.sidebar.radio("Go to", ["Student Section", "Host Panel", "Teacher Section"])
+role = st.session_state.get("role")
+if role not in ROLES:
+    landing()
+    st.stop()
 
-st.sidebar.divider()
-st.sidebar.caption("**VisionMapp** · firSTep 2026 prototype")
-st.sidebar.caption("Anonymous student feedback → clear reports for teachers.")
-
-if page == "Student Section":
-    student_page()
-elif page == "Host Panel":
-    host_page()
+name = logged_in_name(role)
+icon = ROLES[role][0]
+if name:
+    sidebar_profile(name, role, icon)
 else:
+    sidebar_profile("Not logged in", role, icon)
+    if st.sidebar.button("← Choose another role"):
+        log_out()
+
+if role == "Admin":
+    host_page()
+elif role == "Teacher":
     teacher_page()
+elif role == "Student":
+    student_page()
+else:
+    parent_page()
+
+if name:
+    st.sidebar.markdown("<br>", unsafe_allow_html=True)
+    if st.sidebar.button("⏻ Log out"):
+        log_out()

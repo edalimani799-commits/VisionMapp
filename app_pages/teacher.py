@@ -4,6 +4,8 @@ import pandas as pd
 import plotly.express as px
 import streamlit as st
 
+from utils.styles import topbar, welcome_banner
+
 from reports import ai_conclusion, class_breakdown, mind_map, smart_summary, teacher_pdf
 from utils.auth import check_password
 from utils.config import (
@@ -60,7 +62,6 @@ def teacher_login():
 
 
 def teacher_page():
-    st.header("Teacher Section")
     teachers = load_data(TEACHERS_FILE, TEACHER_COLS)
     if teachers.empty:
         st.info("No teachers registered yet.")
@@ -71,11 +72,8 @@ def teacher_page():
         return
 
     me = f"{my_row['first_name']} {my_row['last_name']}"
-    top1, top2 = st.columns([4, 1])
-    top1.success(f"Welcome, **{me}** · Subject: **{my_row['subject']}**")
-    if top2.button("Log out", key="teacher_logout"):
-        st.session_state.pop("teacher_user", None)
-        st.rerun()
+    topbar("Teacher Panel", me)
+    welcome_banner(me, f"Subject: {my_row['subject']} · Here is how your classes are doing.")
 
     # ---- only the classes this teacher is assigned to (rule 91) ----
     my_classes = teacher_classes(my_row["_id"])
