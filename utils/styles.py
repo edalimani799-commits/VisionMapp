@@ -124,6 +124,16 @@ def apply_styles():
     .vm-pill.grey {{ background:#EEF0F4; color:#5C6577; }} .vm-pill.blue {{ background:#E2F1FB; color:#1B7DB0; }}
     .vm-pill.orange {{ background:#FDF1DE; color:#B86E00; }} .vm-pill.purple {{ background:#EFE7FD; color:#5B2DB8; }}
 
+    /* ---------- tables made of Streamlit rows (they can hold buttons) ---------- */
+    [class*="st-key-vm_thead"] {{ background:var(--vm-navy); border-radius:10px 10px 0 0; padding:10px 14px 2px 14px; margin-bottom:-14px; }}
+    [class*="st-key-vm_thead"] p {{ color:#FFFFFF !important; font-size:0.74rem; letter-spacing:0.6px; }}
+    [class*="st-key-vm_row_"] {{ background:#FFFFFF; border-bottom:1px solid var(--vm-border); padding:6px 14px; margin-bottom:-14px; }}
+    [class*="st-key-vm_row_"]:hover {{ background:#F6F8FC; }}
+    [class*="st-key-vm_row_"] .stButton > button {{ background:#F1F4FA; color:var(--vm-navy); border:1px solid var(--vm-border);
+        padding:2px 8px; min-height:32px; }}
+    [class*="st-key-vm_row_"] .stButton > button:hover {{ background:#E3E9F6; color:var(--vm-navy); }}
+    .vm-avatar-sm {{ display:inline-flex; width:30px; height:30px; border-radius:50%; background:var(--vm-navy); color:#FFFFFF;
+        align-items:center; justify-content:center; font-weight:700; font-size:0.8rem; margin-right:6px; }}
     /* ---------- white boxes, buttons, inputs ---------- */
     div[data-testid="stForm"], div[data-testid="stDataFrame"], .js-plotly-plot, div[data-testid="stExpander"] {{
         background:var(--vm-card); border:1px solid var(--vm-border); border-radius:12px; }}

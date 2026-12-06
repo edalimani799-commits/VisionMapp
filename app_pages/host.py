@@ -4,7 +4,7 @@ from datetime import datetime, timedelta
 import html
 import plotly.graph_objects as go
 from utils.database import get_conn
-from utils.styles import menu_title, stat_cards, topbar, welcome_banner
+from utils.styles import badge, menu_title, page_title, stat_cards, status_tabs, topbar, welcome_banner
 
 from reports import show_reports, teacher_pdf
 from utils.mailer import MailUnavailable, mail_ready, send_report, valid_email
@@ -21,7 +21,9 @@ from utils.storage import (
     latest_insights, save_insight, survey_responses, survey_state, update_survey,
     delete_person, deletion_history, deletion_summary, recent_actions, remove_history_name, reset_password,
     set_teacher_classes, teacher_classes, update_student, log_report_sent,
+    all_parents, link_parent, parent_link_counts, parents_of, unlink_parent, use_generic_demo_names,
 )
+from utils.exports import export_buttons, paginate
 from utils.ai import AIUnavailable, ai_ready, generate_insight
 
 
@@ -809,6 +811,22 @@ def dashboard_section():
         if st.button("Load demo teachers & students", disabled=not sure):
             load_demo_data()
             st.success("Demo data loaded. Create new logins in the Teachers and Students tabs.")
+        st.divider()
+        st.markdown("**Use generic demo names** (Student 1 Demo, Teacher 1 Demo …)")
+        st.caption("Renames every student and teacher, gives everyone a new login (student1, teacher1 …) "
+                   "and keeps all survey answers. Old passwords stop working.")
+        sure2 = st.checkbox("I understand, everyone gets a new password", key="names_sure")
+        if st.button("Rename to generic demo names", disabled=not sure2):
+            st.session_state["logins_generic"] = use_generic_demo_names()
+            st.rerun()
+        new = st.session_state.get("logins_generic")
+        if new is not None and len(new):
+            st.warning(f"🔑 {len(new)} new logins. Download the list now. It cannot be shown again.")
+            st.download_button("⬇️ Download login list (CSV)", new.to_csv(index=False).encode("utf-8-sig"),
+                               file_name="visionmapp_demo_logins.csv", mime="text/csv", key="dl_generic")
+            if st.button("✅ I saved the list", key="saved_generic"):
+                st.session_state.pop("logins_generic", None)
+                st.rerun()
 
 
 def teachers_section():
@@ -891,28 +909,211 @@ def teachers_section():
                  hide_index=True)
 
 
+# =====================================================================
+#  STUDENTS (redesign 6 Dec): status counters, filters, table, pop-up windows
+# =====================================================================
+GENDERS = ["Female", "Male", "Other"]
+
+
+def _name(s):
+    return f"{s['first_name']} {s['last_name']}"
+
+
+def _field(label, value):
+    return (f'<div style="margin-bottom:12px"><div style="font-size:0.7rem;color:#6B7488;font-weight:700;'
+            f'letter-spacing:0.6px;text-transform:uppercase">{html.escape(label)}</div>'
+            f'<div style="font-size:1rem;color:#172033">{value}</div></div>')
+
+
+@st.dialog("👁️ Student overview", width="large")
+def student_view_dialog(s):
+    info = deletion_summary("students", s["_id"])
+    parents = parents_of(s["_id"])
+    status = badge("ACTIVE", "green") if s["active"] != "no" else badge("INACTIVE", "grey")
+    left = (_field("Name", html.escape(_name(s))) + _field("Gender", html.escape(s["gender"] or "—"))
+            + _field("Class", html.escape(s["class"])) + _field("Status", status))
+    right = (_field("Username", html.escape(s["username"] or "No login yet"))
+             + _field("Surveys submitted", info["submitted"]) + _field("Help requests", info["help"])
+             + _field("Linked parents", html.escape(", ".join(
+                 f"{p['first_name']} {p['last_name']} ({p['relation'] or 'Parent'})" for p in parents) or "None")))
+    c1, c2 = st.columns(2)
+    c1.markdown(left, unsafe_allow_html=True)
+    c2.markdown(right, unsafe_allow_html=True)
+    st.caption("🔒 Survey answers are anonymous and are never shown here.")
+
+
+@st.dialog("✏️ Edit student", width="large")
+def student_edit_dialog(s):
+    with st.form("edit_student_dialog"):
+        e1, e2 = st.columns(2)
+        first = e1.text_input("First name *", value=s["first_name"])
+        last = e2.text_input("Last name *", value=s["last_name"])
+        gender = e1.selectbox("Gender", GENDERS, index=GENDERS.index(s["gender"]) if s["gender"] in GENDERS else 0)
+        cls = e2.selectbox("Class *", CLASSES, index=CLASSES.index(s["class"]) if s["class"] in CLASSES else 0)
+        active = st.selectbox("Status", ["Active", "Inactive"], index=0 if s["active"] != "no" else 1)
+        if st.form_submit_button("💾 Save changes", type="primary"):
+            try:
+                update_student(s["_id"], first, last, cls, active == "Active", gender=gender)
+                st.session_state["people_msg"] = ("ok", f"{first} {last} was updated.")
+                st.rerun()
+            except NotAllowed as problem:
+                st.error(str(problem))
+    st.markdown("**🔑 Password** · only the Admin can change student passwords.")
+    if st.button("Create a new password", key="dlg_reset_pw"):
+        st.session_state["dlg_new_pw"] = reset_password("students", s["_id"])
+    if st.session_state.get("dlg_new_pw"):
+        st.warning(f"New password for **{_name(s)}**: `{st.session_state['dlg_new_pw']}`")
+        st.caption("Write it down now. It will not be shown again. Old logins of this student have ended.")
+
+
+@st.dialog("👪 Linked parents", width="large")
+def student_parents_dialog(s):
+    st.markdown(f"**{html.escape(_name(s))}** · Class {html.escape(s['class'])}")
+    linked = parents_of(s["_id"])
+    if not linked:
+        st.info("No parents linked yet.")
+    for p in linked:
+        c1, c2 = st.columns([5, 1])
+        c1.markdown(f"**{html.escape(p['first_name'] + ' ' + p['last_name'])}** "
+                    f"{badge((p['relation'] or 'Parent').upper(), 'blue')}<br>"
+                    f"<span style='color:#6B7488;font-size:0.85rem'>{html.escape(p['email'] or 'No email')}</span>",
+                    unsafe_allow_html=True)
+        if c2.button("Unlink", key=f"unlink_{p['id']}"):
+            unlink_parent(p["id"], s["_id"])
+            st.rerun()
+    choices = [p for p in all_parents() if p["id"] not in {x["id"] for x in linked}]
+    st.markdown("**Link another parent**")
+    if not choices:
+        st.caption("No other parents yet. Add parents in the Parents page.")
+        return
+    labels = [f"{p['first_name']} {p['last_name']} ({p['relation'] or 'Parent'})" for p in choices]
+    c1, c2 = st.columns([4, 1])
+    pick = c1.selectbox("Parent", labels, label_visibility="collapsed")
+    if c2.button("🔗 Link", type="primary"):
+        link_parent(choices[labels.index(pick)]["id"], s["_id"])
+        st.rerun()
+
+
+@st.dialog("Are you sure?")
+def student_delete_dialog(s):
+    info = deletion_summary("students", s["_id"])
+    st.markdown(f"Delete student **{html.escape(_name(s))}**?")
+    st.caption(f"Will be deleted: name, login, profile, parent links and {info['help']} help request(s). "
+               f"Will be kept: the {info['submitted']} survey answer(s) as anonymous class statistics "
+               "(nobody can link them to this student any more). The deletion is saved in the Archive.")
+    c1, c2 = st.columns(2)
+    if c1.button("Cancel", use_container_width=True):
+        st.rerun()
+    if c2.button("Yes, Delete", type="primary", use_container_width=True, key="yes_delete_student"):
+        try:
+            delete_person("students", s["_id"])
+            st.session_state["people_msg"] = ("ok", f"{_name(s)} was deleted. You can see it in the Archive.")
+        except NotAllowed as problem:
+            st.session_state["people_msg"] = ("error", str(problem))
+        st.rerun()
+
+
+@st.dialog("➕ Add student", width="large")
+def add_student_dialog():
+    with st.form("add_student_dialog"):
+        a, b = st.columns(2)
+        fn = a.text_input("First name *")
+        ln = b.text_input("Last name *")
+        gender = a.selectbox("Gender", GENDERS)
+        cl = b.selectbox("Class *", CLASSES)
+        if st.form_submit_button("Add student", type="primary"):
+            if not fn.strip() or not ln.strip():
+                st.error("Please fill in the first and last name.")
+                return
+            students = load_data(STUDENTS_FILE, STUDENT_COLS)
+            new = pd.DataFrame([{"first_name": fn.strip(), "last_name": ln.strip(), "class": cl, "gender": gender}])
+            save_data(pd.concat([students, new], ignore_index=True), STUDENTS_FILE)
+            st.session_state["people_msg"] = ("ok", f"{fn} {ln} was added. Create a login in 'Student logins'.")
+            st.rerun()
+
+
+def _clear_student_filters():
+    for k in ("sf_search", "sf_class", "sf_gender", "sf_status"):
+        st.session_state.pop(k, None)
+
+
 def students_section():
     students = load_data(STUDENTS_FILE, STUDENT_COLS)
-    manage_students(students)
+    t1, t2 = st.columns([4, 1])
+    with t1:
+        page_title("Students Management", "🎓")
+    if t2.button("➕ Add Student", type="primary", use_container_width=True):
+        add_student_dialog()
+    if st.session_state.get("people_msg"):
+        kind, text = st.session_state.pop("people_msg")
+        (st.success if kind == "ok" else st.error)(text)
+    st.session_state.pop("dlg_new_pw", None)  # a shown password disappears when the window is closed
+
+    active_n = int((students["active"] != "no").sum())
+    status_tabs([("All", len(students), "navy"), ("Active", active_n, "green"),
+                 ("Inactive", len(students) - active_n, "grey")])
+
+    # ---- Filters ----
+    with st.container(border=True):
+        st.markdown("**▽ Filters**")
+        f1, f2, f3, f4, f5 = st.columns([3, 2, 2, 2, 1])
+        search = f1.text_input("Search", placeholder="Search students…", key="sf_search")
+        cls = f2.selectbox("Class", ["All Classes"] + CLASSES, key="sf_class")
+        gen = f3.selectbox("Gender", ["All Genders"] + GENDERS, key="sf_gender")
+        status = f4.selectbox("Status", ["All", "Active", "Inactive"], key="sf_status")
+        f5.markdown("<div style='height:28px'></div>", unsafe_allow_html=True)
+        f5.button("✕ Clear", on_click=_clear_student_filters, use_container_width=True)
+
+    view = students.copy()
+    if search:
+        view = view[(view["first_name"] + " " + view["last_name"]).str.contains(search, case=False, regex=False)]
+    if cls != "All Classes":
+        view = view[view["class"] == cls]
+    if gen != "All Genders":
+        view = view[view["gender"] == gen]
+    if status != "All":
+        view = view[(view["active"] != "no") == (status == "Active")]
+
+    links = parent_link_counts()
+    export = pd.DataFrame({
+        "Student": view["first_name"] + " " + view["last_name"], "Gender": view["gender"],
+        "Class": view["class"], "Status": view["active"].map(lambda a: "Inactive" if a == "no" else "Active"),
+        "Parents linked": [links.get(str(i), 0) for i in view["_id"]],
+    })
+    export_buttons(export, "Students", "students")
+    page = paginate(view, "students")
+
+    # ---- Table ----
+    widths = [3, 1.3, 1, 1.3, 1.2, 2.6]
+    with st.container(key="vm_thead_students"):
+        for col, title in zip(st.columns(widths), ["Student", "Gender", "Class", "Status", "Parents", "Actions"]):
+            col.markdown(f"**{title.upper()}**")
+    if page.empty:
+        st.info("No students match these filters.")
+    for _, s in page.iterrows():
+        with st.container(key=f"vm_row_s{s['_id']}"):
+            c = st.columns(widths, vertical_alignment="center")
+            initial = html.escape((s["first_name"] or "?")[0].upper())
+            c[0].markdown(f'<span class="vm-avatar-sm">{initial}</span> <b>{html.escape(_name(s))}</b>',
+                          unsafe_allow_html=True)
+            c[1].write(s["gender"] or "—")
+            c[2].write(s["class"])
+            c[3].markdown(badge("ACTIVE", "green") if s["active"] != "no" else badge("INACTIVE", "grey"),
+                          unsafe_allow_html=True)
+            c[4].markdown(badge(f"{links.get(str(s['_id']), 0)} linked", "blue"), unsafe_allow_html=True)
+            a1, a2, a3, a4 = c[5].columns(4)
+            if a1.button("👁️", key=f"view_{s['_id']}", help="Overview"):
+                student_view_dialog(s)
+            if a2.button("✏️", key=f"edit_{s['_id']}", help="Edit"):
+                student_edit_dialog(s)
+            if a3.button("👪", key=f"par_{s['_id']}", help="Linked parents"):
+                student_parents_dialog(s)
+            if a4.button("🗑️", key=f"delst_{s['_id']}", help="Delete"):
+                student_delete_dialog(s)
+
     st.divider()
-    login_tools(students, STUDENTS_FILE, STUDENT_COLS, "students", "students")
-    st.divider()
-    with st.form("add_student", clear_on_submit=True):
-        a, b, c = st.columns(3)
-        fn = a.text_input("First name")
-        ln = b.text_input("Last name")
-        cl = c.selectbox("Class", CLASSES)
-        ok = st.form_submit_button("Save student")
-    if ok:
-        if fn and ln:
-            new = pd.DataFrame([{"first_name": fn, "last_name": ln, "class": cl}])
-            students = pd.concat([students, new], ignore_index=True)
-            save_data(students, STUDENTS_FILE)
-            st.success("Student saved.")
-        else:
-            st.warning("Please fill in all fields.")
-    st.dataframe(students.drop(columns=["password", "_id", "session_version"], errors="ignore"),
-                 hide_index=True)
+    with st.expander("🔑 Student logins"):
+        login_tools(students, STUDENTS_FILE, STUDENT_COLS, "students", "students")
 
 
 def surveys_section():

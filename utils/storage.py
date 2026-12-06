@@ -43,6 +43,7 @@ LOAD_SQL = {
         FROM teachers t LEFT JOIN subjects s ON s.id = t.subject_id ORDER BY t.id""",
     STUDENTS_FILE: """
         SELECT st.id AS _id, st.first_name, st.last_name, COALESCE(c.name, '') AS class,
+               COALESCE(st.gender, '') AS gender,
                COALESCE(st.username, '') AS username, COALESCE(st.password_hash, '') AS password,
                CASE st.active WHEN 1 THEN 'yes' ELSE 'no' END AS active, st.session_version
         FROM students st LEFT JOIN classes c ON c.id = st.class_id ORDER BY st.id""",
@@ -147,6 +148,7 @@ def _save_people(conn, df, table):
                  else _get_or_add(conn, "classes", r.get("class", "")))
         group_col = "subject_id" if is_teacher else "class_id"
         email = r.get("email", "") if is_teacher else None
+        extra_col, extra_val = ("email", email) if is_teacher else ("gender", r.get("gender", "") or None)
         if r["_id"]:
             pid = int(r["_id"])
             old = conn.execute(f"SELECT password_hash, {group_col} AS g FROM {table} WHERE id = ?",
@@ -158,9 +160,9 @@ def _save_people(conn, df, table):
             conn.execute(
                 f"UPDATE {table} SET first_name = ?, last_name = ?, {group_col} = ?, username = ?, "
                 f"password_hash = ?, active = ?, session_version = session_version + ?"
-                + (", email = ?" if is_teacher else "") + " WHERE id = ?",
-                (r["first_name"], r["last_name"], group, r.get("username", "") or None, new_pw, active, bump)
-                + ((email,) if is_teacher else ()) + (pid,))
+                + f", {extra_col} = ? WHERE id = ?",
+                (r["first_name"], r["last_name"], group, r.get("username", "") or None, new_pw, active, bump,
+                 extra_val, pid))
             if is_teacher and old["g"] != group:
                 conn.execute("DELETE FROM teacher_classes WHERE teacher_id = ?", (pid,))
                 _assign_all_classes(conn, pid, group)
@@ -168,9 +170,8 @@ def _save_people(conn, df, table):
             cols = ["first_name", "last_name", group_col, "username", "password_hash", "active"]
             vals = [r["first_name"], r["last_name"], group, r.get("username", "") or None,
                     r.get("password", "") or None, active]
-            if is_teacher:
-                cols.append("email")
-                vals.append(email)
+            cols.append(extra_col)
+            vals.append(extra_val)
             pid = conn.execute(f"INSERT INTO {table} ({', '.join(cols)}) VALUES ({', '.join('?' * len(cols))})",
                                vals).lastrowid
             if is_teacher:
@@ -360,19 +361,21 @@ def session_ok(row, saved_version):
 
 
 def load_demo_data():
+    """DEMO ONLY: generic sample people (Teacher 1 Demo, Student 1 Demo ...)."""
     teachers = pd.DataFrame([
-        {"first_name": "Ayse", "last_name": "Yilmaz", "subject": "Turkish", "email": "ayse@example.com"},
-        {"first_name": "Mehmet", "last_name": "Kaya", "subject": "Math", "email": "mehmet@example.com"},
-        {"first_name": "Emma", "last_name": "Brown", "subject": "English", "email": "emma@example.com"},
+        {"first_name": "Teacher 1", "last_name": "Demo", "subject": "Turkish", "email": "teacher1@example.com"},
+        {"first_name": "Teacher 2", "last_name": "Demo", "subject": "Math", "email": "teacher2@example.com"},
+        {"first_name": "Teacher 3", "last_name": "Demo", "subject": "English", "email": "teacher3@example.com"},
     ])
-    first = ["Ali", "Zeynep", "Can", "Elif", "Deniz", "Mert", "Selin", "Burak", "Defne", "Kerem"]
-    last = ["Demir", "Sahin", "Celik", "Arslan", "Polat", "Aydin", "Koc", "Ozturk", "Yildiz", "Aksoy"]
     rows = []
     for ci, c in enumerate(CLASSES):
         for i in range(10):
-            rows.append({"first_name": first[i], "last_name": last[(i + ci) % 10], "class": c})
+            n = ci * 10 + i + 1
+            rows.append({"first_name": f"Student {n}", "last_name": "Demo", "class": c,
+                         "gender": "Female" if n % 2 else "Male"})
     save_data(teachers, TEACHERS_FILE)
     save_data(pd.DataFrame(rows), STUDENTS_FILE)
+
 
 def make_username(first, last, taken):
     """Creates a username like ali.demir, adds a number if it is already used."""
@@ -679,7 +682,7 @@ def set_teacher_classes(teacher_id, class_names, actor="host"):
     _run(action)
 
 
-def update_student(student_id, first_name, last_name, class_name, active, actor="host"):
+def update_student(student_id, first_name, last_name, class_name, active, gender=None, actor="host"):
     if not first_name.strip() or not last_name.strip():
         raise NotAllowed("Please fill in the first and last name.")
 
@@ -687,9 +690,10 @@ def update_student(student_id, first_name, last_name, class_name, active, actor=
         old = conn.execute("SELECT active FROM students WHERE id = ?", (int(student_id),)).fetchone()
         if old is None:
             raise NotAllowed("Student not found.")
-        conn.execute("UPDATE students SET first_name = ?, last_name = ?, class_id = ?, active = ? WHERE id = ?",
+        conn.execute("UPDATE students SET first_name = ?, last_name = ?, class_id = ?, active = ?, "
+                     "gender = COALESCE(?, gender) WHERE id = ?",
                      (first_name.strip(), last_name.strip(), _get_or_add(conn, "classes", class_name),
-                      1 if active else 0, int(student_id)))
+                      1 if active else 0, gender or None, int(student_id)))
         log_action(conn, actor, "edit_student", "student", student_id,
                    "disabled" if (old["active"] and not active) else "")
     _run(action)
@@ -779,3 +783,70 @@ def log_report_sent(teacher_id, actor="host"):
     def action(conn):
         log_action(conn, actor, "send_report", "teacher", teacher_id)
     _run(action)
+
+
+# =====================================================================
+#  PARENT LINKS AND DEMO NAMES (added 6 Dec)
+# =====================================================================
+def parents_of(student_id):
+    """Parents the Admin linked to this student."""
+    conn = get_conn()
+    rows = conn.execute("SELECT p.id, p.first_name, p.last_name, COALESCE(p.relation, '') AS relation, "
+                        "COALESCE(p.email, '') AS email FROM parents p JOIN parent_children pc ON pc.parent_id = p.id "
+                        "WHERE pc.student_id = ? ORDER BY p.first_name", (int(student_id),)).fetchall()
+    conn.close()
+    return [dict(r) for r in rows]
+
+
+def all_parents():
+    conn = get_conn()
+    rows = conn.execute("SELECT id, first_name, last_name, COALESCE(relation, '') AS relation FROM parents "
+                        "ORDER BY first_name, last_name").fetchall()
+    conn.close()
+    return [dict(r) for r in rows]
+
+
+def link_parent(parent_id, student_id, actor="host"):
+    def action(conn):
+        conn.execute("INSERT OR IGNORE INTO parent_children VALUES (?, ?)", (int(parent_id), int(student_id)))
+        log_action(conn, actor, "link_parent", "student", student_id)
+    _run(action)
+
+
+def unlink_parent(parent_id, student_id, actor="host"):
+    def action(conn):
+        conn.execute("DELETE FROM parent_children WHERE parent_id = ? AND student_id = ?",
+                     (int(parent_id), int(student_id)))
+        log_action(conn, actor, "unlink_parent", "student", student_id)
+    _run(action)
+
+
+def parent_link_counts():
+    """{student_id: number of linked parents}"""
+    conn = get_conn()
+    rows = conn.execute("SELECT student_id, COUNT(*) AS n FROM parent_children GROUP BY student_id").fetchall()
+    conn.close()
+    return {str(r["student_id"]): r["n"] for r in rows}
+
+
+def use_generic_demo_names(actor="host"):
+    """DEMO ONLY: renames everyone to 'Student 1 Demo', 'Teacher 1 Demo' ... and gives new logins
+    (student1, teacher1 ...). Survey answers are not touched. Returns the new login list once."""
+    logins = []
+
+    def action(conn):
+        for table, word in (("students", "Student"), ("teachers", "Teacher")):
+            for n, row in enumerate(conn.execute(f"SELECT id FROM {table} ORDER BY id").fetchall(), start=1):
+                password = new_password()
+                username = f"{word.lower()}{n}"
+                conn.execute(f"UPDATE {table} SET username = NULL WHERE username = ?", (username,))
+                conn.execute(f"UPDATE {table} SET first_name = ?, last_name = 'Demo', username = ?, "
+                             "password_hash = ?, session_version = session_version + 1 WHERE id = ?",
+                             (f"{word} {n}", username, hash_password(password), row["id"]))
+                if table == "students":  # demo genders, clearly sample data
+                    conn.execute("UPDATE students SET gender = COALESCE(gender, ?) WHERE id = ?",
+                                 ("Female" if n % 2 else "Male", row["id"]))
+                logins.append({"name": f"{word} {n} Demo", "username": username, "password": password})
+        log_action(conn, actor, "demo_names")
+    _run(action)
+    return pd.DataFrame(logins)
