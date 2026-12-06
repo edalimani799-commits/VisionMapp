@@ -1204,3 +1204,129 @@ def student_id_by_label(label):
     ids = _student_ids(conn)
     conn.close()
     return ids.get(label)
+
+
+# =====================================================================
+#  PARENT PANEL DATA. Every function checks on the server that the child
+#  is really linked to this parent. Survey answers are never returned.
+# =====================================================================
+class NotYourChild(Exception):
+    """Raised when a parent asks for a child that is not linked to them."""
+
+
+def _check_child(conn, parent_id, student_id):
+    if not conn.execute("SELECT 1 FROM parent_children WHERE parent_id = ? AND student_id = ?",
+                        (int(parent_id), int(student_id))).fetchone():
+        raise NotYourChild("This child is not linked to your account.")
+
+
+def parent_child_info(parent_id, student_id):
+    conn = get_conn()
+    try:
+        _check_child(conn, parent_id, student_id)
+        row = conn.execute(
+            "SELECT st.id, st.first_name, st.last_name, COALESCE(c.name, '') AS class, "
+            "COALESCE(c.academic_year, '') AS academic_year, "
+            "COALESCE(t.first_name || ' ' || t.last_name, '') AS class_teacher "
+            "FROM students st LEFT JOIN classes c ON c.id = st.class_id "
+            "LEFT JOIN teachers t ON t.id = c.class_teacher_id WHERE st.id = ?", (int(student_id),)).fetchone()
+        return dict(row)
+    finally:
+        conn.close()
+
+
+def parent_child_surveys(parent_id, student_id, now_s=None):
+    """Surveys sent to the child's class: title, subject, teacher, deadline and status
+    (Completed / Pending / Closed). No questions and no answers."""
+    now_s = now_s or _now_s()
+    conn = get_conn()
+    try:
+        _check_child(conn, parent_id, student_id)
+        rows = conn.execute(
+            "SELECT sv.id, sv.title, COALESCE(sb.name, '') AS subject, "
+            "COALESCE(t.first_name || ' ' || t.last_name, '') AS teacher, COALESCE(sv.deadline, '') AS deadline, "
+            "sv.status, (SELECT cp.submitted_at FROM completions cp WHERE cp.survey_id = sv.id AND cp.student_id = st.id) "
+            "AS submitted FROM students st JOIN survey_classes sc ON sc.class_id = st.class_id "
+            "JOIN surveys sv ON sv.id = sc.survey_id LEFT JOIN subjects sb ON sb.id = sv.subject_id "
+            "LEFT JOIN teachers t ON t.id = sv.teacher_id "
+            "WHERE st.id = ? AND sv.status IN ('published', 'closed') ORDER BY sv.created_at DESC",
+            (int(student_id),)).fetchall()
+    finally:
+        conn.close()
+    out = []
+    for r in rows:
+        r = dict(r)
+        open_now = r["status"] == "published" and (not r["deadline"] or now_s <= r["deadline"])
+        r["state"] = "Completed" if r["submitted"] else ("Pending" if open_now else "Closed")
+        out.append(r)
+    return out
+
+
+def parent_class_overview(parent_id, student_id, minimum=5):
+    """Grouped understanding per subject for the child's whole class. Fewer than 5 answers: hidden."""
+    conn = get_conn()
+    try:
+        _check_child(conn, parent_id, student_id)
+        cls = conn.execute("SELECT class_id FROM students WHERE id = ?", (int(student_id),)).fetchone()["class_id"]
+        rows = conn.execute("SELECT COALESCE(sb.name, '') AS subject, r.answers FROM responses r "
+                            "LEFT JOIN subjects sb ON sb.id = r.subject_id WHERE r.class_id = ?", (cls,)).fetchall()
+    finally:
+        conn.close()
+    groups = {}
+    for r in rows:
+        understood = json.loads(r["answers"] or "{}").get("understood", "")
+        if understood:
+            groups.setdefault(r["subject"], []).append(understood)
+    result = []
+    for subject, vals in sorted(groups.items()):
+        n = len(vals)
+        if n < minimum:
+            result.append({"subject": subject, "responses": n, "hidden": True})
+            continue
+        pct = lambda v: round(sum(1 for x in vals if x == v) / n * 100)
+        result.append({"subject": subject, "responses": n, "hidden": False,
+                       "Fully understood": pct("Yes, completely"), "Partially": pct("Partly"),
+                       "Did not understand": pct("No")})
+    return result
+
+
+def parent_support_plans(parent_id, student_id):
+    """Only plans the Admin marked 'Visible to parents', for the child's class (or all classes)."""
+    conn = get_conn()
+    try:
+        _check_child(conn, parent_id, student_id)
+        cls = conn.execute("SELECT class_id FROM students WHERE id = ?", (int(student_id),)).fetchone()["class_id"]
+        rows = conn.execute(
+            "SELECT ap.text, ap.created_at, sv.title, COALESCE(sb.name, '') AS subject FROM action_plans ap "
+            "JOIN surveys sv ON sv.id = ap.survey_id LEFT JOIN subjects sb ON sb.id = sv.subject_id "
+            "JOIN survey_classes sc ON sc.survey_id = sv.id AND sc.class_id = ? "
+            "WHERE ap.visible_to_parents = 1 AND (ap.class_id IS NULL OR ap.class_id = ?) "
+            "ORDER BY ap.id DESC", (cls, cls)).fetchall()
+    finally:
+        conn.close()
+    return [dict(r) for r in rows]
+
+
+def all_action_plans():
+    """For the Admin: every action plan, to choose which ones parents may see."""
+    conn = get_conn()
+    rows = conn.execute(
+        "SELECT ap.id, ap.text, ap.created_at, ap.visible_to_parents, sv.title, "
+        "COALESCE(c.name, 'All classes') AS cls, COALESCE(t.first_name || ' ' || t.last_name, '') AS teacher "
+        "FROM action_plans ap JOIN surveys sv ON sv.id = ap.survey_id LEFT JOIN classes c ON c.id = ap.class_id "
+        "LEFT JOIN teachers t ON t.id = ap.teacher_id ORDER BY ap.id DESC").fetchall()
+    conn.close()
+    return [dict(r) for r in rows]
+
+
+def set_plan_visible(plan_id, visible, actor="host"):
+    def action(conn):
+        conn.execute("UPDATE action_plans SET visible_to_parents = ? WHERE id = ?", (1 if visible else 0, int(plan_id)))
+        log_action(conn, actor, "plan_visibility", "action_plan", plan_id, "visible" if visible else "hidden")
+    _run(action)
+
+
+def set_parent_email_notifications(parent_id, on):
+    def action(conn):
+        conn.execute("UPDATE parents SET email_notifications = ? WHERE id = ?", (1 if on else 0, int(parent_id)))
+    _run(action)

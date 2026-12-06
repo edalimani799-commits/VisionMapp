@@ -234,6 +234,11 @@ def init_db(path=DB_PATH):
         conn.execute("UPDATE classes SET section = substr(name, -1) WHERE section IS NULL")
         conn.execute("UPDATE classes SET academic_year = ? WHERE academic_year IS NULL", (ACADEMIC_YEAR,))
         conn.execute("UPDATE classes SET status = 'active' WHERE status IS NULL")
+        # support plans: the Admin decides which action plans parents may see; parents' email setting
+        if "visible_to_parents" not in [r["name"] for r in conn.execute("PRAGMA table_info(action_plans)")]:
+            conn.execute("ALTER TABLE action_plans ADD COLUMN visible_to_parents INTEGER NOT NULL DEFAULT 0")
+        if "email_notifications" not in [r["name"] for r in conn.execute("PRAGMA table_info(parents)")]:
+            conn.execute("ALTER TABLE parents ADD COLUMN email_notifications INTEGER NOT NULL DEFAULT 1")
         # encrypted copy of new passwords, for the Admin's password safe (see utils/secret_box.py)
         for table in ("students", "teachers", "parents"):
             if "password_secret" not in [r["name"] for r in conn.execute(f"PRAGMA table_info({table})")]:

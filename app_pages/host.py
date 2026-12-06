@@ -27,7 +27,7 @@ from utils.storage import (
     add_assignment, assignment_counts, assignments_of, remove_assignment,
     delete_class, load_classes, save_class,
     answer_password_request, dismiss_password_request, open_password_requests, send_message, sent_messages,
-    student_id_by_label, class_sizes, completions_by_survey_class,
+    student_id_by_label, class_sizes, completions_by_survey_class, all_action_plans, set_plan_visible,
     saved_passwords, RELATIONS, children_of, delete_parent, load_parents, parent_logins, reset_parent_password, save_parent,
 )
 from utils.exports import export_buttons, paginate
@@ -323,7 +323,7 @@ ACTION_NAMES = {
     "add_parent": "Added parent", "edit_parent": "Edited parent", "delete_parent": "Deleted parent",
     "link_parent": "Linked parent and child", "unlink_parent": "Unlinked parent and child",
     "add_class": "Added class", "edit_class": "Edited class", "delete_class": "Deleted class",
-    "send_message": "Sent a message", "parent_logins": "Created parent logins", "view_passwords": "Opened the password safe", "demo_names": "Generic demo names",
+    "send_message": "Sent a message", "plan_visibility": "Changed support plan visibility", "parent_logins": "Created parent logins", "view_passwords": "Opened the password safe", "demo_names": "Generic demo names",
     "add_action_plan": "Teacher added action plan", "send_report": "Report emailed to teacher", "make_demo": "Demo data created", "migrate_csv": "Data moved to database",
 }
 
@@ -1576,6 +1576,22 @@ def parents_section():
             st.dataframe(new, hide_index=True)
             if st.button("✅ I saved the list", key="saved_parents"):
                 st.session_state.pop("logins_parents", None)
+                st.rerun()
+
+    with st.expander("🎯 Support plans visible to parents"):
+        st.caption("Teachers write action plans after reading the feedback. Only the plans you switch on are "
+                   "shown to the parents of that class. Teacher-only notes and AI analysis are never shown.")
+        plans = all_action_plans()
+        if not plans:
+            st.info("No action plans yet.")
+        for p in plans:
+            c1, c2 = st.columns([5, 1.4], vertical_alignment="center")
+            c1.markdown(f"**{html.escape(p['title'])}** · {html.escape(p['cls'])} · {html.escape(p['teacher'])} · "
+                        f"{p['created_at'][:10]}<br><span style='color:#4A5468'>{html.escape(p['text'])}</span>",
+                        unsafe_allow_html=True)
+            vis = c2.toggle("Visible to parents", value=bool(p["visible_to_parents"]), key=f"planvis_{p['id']}")
+            if vis != bool(p["visible_to_parents"]):
+                set_plan_visible(p["id"], vis)
                 st.rerun()
 
 
