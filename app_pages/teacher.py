@@ -4,6 +4,7 @@ import pandas as pd
 import plotly.express as px
 import streamlit as st
 
+from app_pages.common import forgot_password_box, messages_box
 from utils.styles import topbar, welcome_banner
 
 from reports import ai_conclusion, class_breakdown, mind_map, smart_summary, teacher_pdf
@@ -58,6 +59,7 @@ def teacher_login():
             st.session_state["teacher_user"] = row.iloc[0]["username"]
             st.session_state["teacher_version"] = row.iloc[0]["session_version"]
             st.rerun()
+    forgot_password_box("teacher")
     return None
 
 
@@ -74,6 +76,7 @@ def teacher_page():
     me = f"{my_row['first_name']} {my_row['last_name']}"
     topbar("Teacher Panel", me)
     welcome_banner(me, f"Subject: {my_row['subject']} · Here is how your classes are doing.")
+    messages_box("teacher", my_row["_id"])
 
     # ---- only the classes this teacher is assigned to (rule 91) ----
     my_classes = teacher_classes(my_row["_id"])

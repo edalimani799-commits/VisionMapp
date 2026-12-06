@@ -3,6 +3,7 @@ import secrets
 
 import streamlit as st
 
+from app_pages.common import forgot_password_box, messages_box
 from utils.styles import topbar, welcome_banner
 import pandas as pd
 from datetime import datetime, timedelta
@@ -74,6 +75,7 @@ def student_login():
             st.session_state["student_user"] = me.iloc[0]["username"]
             st.session_state["student_version"] = me.iloc[0]["session_version"]
             st.rerun()
+    forgot_password_box("student")
     return None
 
 
@@ -137,6 +139,7 @@ def student_page():
 
     st.info("🔒 Your answers are anonymous. Your teacher and the school only see grouped results. "
             "Your name is only shared if you ask for help.")
+    messages_box("student", me["_id"])
 
     # ---- Show the answer code right after submitting ----
     if st.session_state.get("last_code"):

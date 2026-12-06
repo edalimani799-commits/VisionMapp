@@ -11,6 +11,7 @@ import streamlit as st
 
 from utils.auth import check_password
 from utils.database import get_conn
+from app_pages.common import forgot_password_box, messages_box
 from utils.styles import topbar, welcome_banner
 
 
@@ -58,7 +59,7 @@ def parent_login():
             st.session_state["parent_user"] = row["username"]
             st.session_state["parent_version"] = row["session_version"]
             st.rerun()
-    st.caption("Forgot your password? Only the school Admin can reset it. Please contact the school.")
+    forgot_password_box("parent")
 
 
 def parent_page():
@@ -69,4 +70,5 @@ def parent_page():
     name = f"{me['first_name']} {me['last_name']}"
     topbar("Parent Panel", name)
     welcome_banner(name, "Follow your child's survey participation. For privacy, individual answers are not shown.")
+    messages_box("parent", me["id"])
     st.info("Your child's dashboard is being prepared.")

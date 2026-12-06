@@ -171,6 +171,26 @@ CREATE TABLE IF NOT EXISTS parent_children (
     PRIMARY KEY (parent_id, student_id)
 );
 
+-- "Forgot your password?" requests. Only the Admin can make a new password.
+CREATE TABLE IF NOT EXISTS password_requests (
+    id         INTEGER PRIMARY KEY,
+    role       TEXT NOT NULL CHECK (role IN ('student', 'teacher', 'parent')),
+    username   TEXT NOT NULL,
+    created_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
+    status     TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'handled', 'dismissed'))
+);
+
+-- messages from the Admin to a student, teacher or parent (shown in their Notifications)
+CREATE TABLE IF NOT EXISTS messages (
+    id         INTEGER PRIMARY KEY,
+    to_role    TEXT NOT NULL CHECK (to_role IN ('student', 'teacher', 'parent')),
+    to_id      INTEGER NOT NULL,
+    title      TEXT NOT NULL,
+    body       TEXT NOT NULL,
+    created_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
+    is_read    INTEGER NOT NULL DEFAULT 0
+);
+
 -- limited record of deleted accounts (name can be removed -> "Deleted Student")
 CREATE TABLE IF NOT EXISTS deletion_history (
     id           INTEGER PRIMARY KEY,
