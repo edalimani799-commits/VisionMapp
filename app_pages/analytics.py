@@ -7,6 +7,7 @@ Rules on this page:
   - Every chart shows how many responses it is based on.
   - A group with fewer than 5 responses is hidden and named in a warning (student privacy).
 """
+import html
 from datetime import date, datetime, timedelta
 
 import pandas as pd
@@ -109,7 +110,7 @@ def analytics_section():
         return
 
     # ---------------- 1. class comparison ----------------
-    _chart_box("🏫 Class comparison", "How well each class understood the lessons. The number after each class is "
+    _chart_box(":material/apartment: Class comparison", "How well each class understood the lessons. The number after each class is "
                "how many responses it is based on.")
     counts = understood["class"].value_counts()
     shown = sorted(c for c, n in counts.items() if n >= MIN)
@@ -132,7 +133,7 @@ def analytics_section():
     _small_warning(hidden, "classes")
 
     # ---------------- 2. trend ----------------
-    _chart_box("📈 Trend over time", "Share of students who understood completely, week by week. "
+    _chart_box(":material/trending_up: Trend over time", "Share of students who understood completely, week by week. "
                "Hover over a point to see how many responses it is based on.")
     trend = understood.copy()
     trend["week"] = trend["date"] - pd.to_timedelta(trend["date"].dt.weekday, unit="D")
@@ -153,7 +154,7 @@ def analytics_section():
     _small_warning([f"{r['subject']} (week of {r['week']:%d %b})" for _, r in too_small.iterrows()], "weeks")
 
     # ---------------- 3. participation ----------------
-    _chart_box("👥 Participation rate", "How many of the expected answers arrived: students in the class × surveys "
+    _chart_box(":material/group: Participation rate", "How many of the expected answers arrived: students in the class × surveys "
                "sent to that class in this period.")
     rows = [{"class": c, "answered": answered.get(c, 0), "expected": expected[c]} for c in classes if expected[c]]
     if not rows:
@@ -176,9 +177,34 @@ def analytics_section():
             st.warning(f"📣 Low participation in {', '.join(low)}. A reminder to these classes may help.")
 
     # ---------------- 4. response counts ----------------
-    _chart_box("💬 Responses per subject and class", "The number of responses behind the results. "
+    _chart_box(":material/table_chart: Responses per subject and class", "The number of responses behind the results. "
                f"Cells below {MIN} are too small to show results.")
     grid = data.pivot_table(index="subject", columns="class", values="survey_id", aggfunc="count", fill_value=0)
-    st.dataframe(grid.style.map(lambda v: f"color: {RED}; font-weight: 700" if v < MIN else f"color: {NAVY}"),
-                 use_container_width=True)
-    st.caption(f"Red numbers: fewer than {MIN} responses. Last updated {datetime.now():%d %b %Y, %H:%M}.")
+    cols = list(grid.columns)
+
+    def cell(v):
+        kind = "low" if v < MIN else "ok"
+        return f"<td><span class='vm-num {kind}'>{int(v)}</span></td>"
+
+    head = "".join(f"<th>{html.escape(str(c))}</th>" for c in cols)
+    body = "".join(
+        f"<tr><td><b>{html.escape(str(subject))}</b></td>{''.join(cell(row[c]) for c in cols)}"
+        f"<td><span class='vm-num total'>{int(row.sum())}</span></td></tr>" for subject, row in grid.iterrows())
+    totals = "".join(f"<td><span class='vm-num total'>{int(grid[c].sum())}</span></td>" for c in cols)
+    st.markdown(f"""<style>
+.vm-gridt {{ width:100%; border-collapse:separate; border-spacing:0; background:#fff; border-radius:14px; overflow:hidden;
+  box-shadow:0 2px 10px rgba(15,37,87,.06); font-size:.88rem; }}
+.vm-gridt th {{ background:{NAVY}; color:#fff; padding:11px 12px; font-size:.72rem; letter-spacing:.6px;
+  text-transform:uppercase; text-align:center; }}
+.vm-gridt th:first-child, .vm-gridt td:first-child {{ text-align:left; }}
+.vm-gridt td {{ padding:10px 12px; border-top:1px solid #EEF1F7; text-align:center; }}
+.vm-gridt tr:hover td {{ background:#F7F8FC; }}
+.vm-gridt tfoot td {{ background:#F3F5FA; font-weight:700; }}
+.vm-num {{ display:inline-block; min-width:34px; padding:3px 9px; border-radius:20px; font-weight:700; font-size:.8rem; }}
+.vm-num.ok {{ background:#E3F6E8; color:#1C8A3B; }} .vm-num.low {{ background:#FDE7E7; color:{RED}; }}
+.vm-num.total {{ background:#EFE7FD; color:#5B2DB8; }}
+</style><table class="vm-gridt"><thead><tr><th>Subject</th>{head}<th>Total</th></tr></thead><tbody>{body}</tbody>
+<tfoot><tr><td>Total</td>{totals}<td><span class="vm-num total">{int(grid.values.sum())}</span></td></tr></tfoot></table>""",
+                unsafe_allow_html=True)
+    st.caption(f"Green: enough responses to show results. Red: fewer than {MIN} responses (hidden for privacy). "
+               f"Last updated {datetime.now():%d %b %Y, %H:%M}.")

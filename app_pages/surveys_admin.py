@@ -25,8 +25,9 @@ import pandas as pd
 import plotly.express as px
 import streamlit as st
 
-from utils.ai import AIUnavailable, ai_ready, ai_switched_on, confidence, generate_insight
-from utils.config import CLASSES, QUESTION_BANK, SUBJECTS, SURVEYS_FILE, SURVEY_COLS, answer_label
+from utils.ai import AIUnavailable, ai_ready, ai_switched_on, ask_assistant, confidence, generate_insight
+from utils.config import CLASSES, COMPLETION_COLS, COMPLETIONS_FILE, QUESTION_BANK, SUBJECTS, SURVEYS_FILE, \
+    SURVEY_COLS, TEACHERS_FILE, TEACHER_COLS, answer_label
 from utils.exports import export_buttons, paginate
 from utils.storage import (
     NotAllowed, add_custom_question, archive_survey, autosave_survey_form, autosaved_survey_forms, bank_questions,
@@ -74,6 +75,28 @@ CSS = _html(f"""
 .vm-bar {{ height:7px; background:#E6E9F0; border-radius:6px; overflow:hidden; margin-top:3px; }}
 .vm-bar span {{ display:block; height:100%; background:{GREEN}; border-radius:6px; }}
 .vm-small {{ font-size:.8rem; color:#6B7489; }}
+.vm-ins-grid {{ display:grid; grid-template-columns:repeat(2,1fr); gap:12px; margin:8px 0; }}
+@media (max-width: 900px) {{ .vm-ins-grid {{ grid-template-columns:1fr; }} }}
+.vm-ins {{ background:#fff; border-radius:16px; padding:14px 16px; border-top:5px solid var(--c);
+  box-shadow:0 2px 12px rgba(15,37,87,.07); }}
+.vm-ins-h {{ display:flex; align-items:center; gap:10px; font-weight:800; color:var(--c); font-size:1rem; }}
+.vm-ins-i {{ width:32px; height:32px; border-radius:10px; background:var(--c); display:inline-flex; align-items:center;
+  justify-content:center; }}
+.vm-ins ul {{ margin:10px 0 0 0; padding-left:18px; color:#2B3447; font-size:.88rem; line-height:1.45; }}
+.vm-ins li {{ margin-bottom:4px; }}
+.vm-hero-ai {{ background:linear-gradient(120deg,{NAVY} 0%,{PURPLE} 60%,{BLUE} 100%); color:#fff; border-radius:18px;
+  padding:18px 22px; margin-bottom:14px; display:flex; justify-content:space-between; align-items:center; gap:14px; }}
+.vm-hero-ai h3 {{ color:#fff !important; margin:0; font-size:1.25rem; }}
+.vm-hero-ai p {{ margin:4px 0 0 0; opacity:.9; font-size:.9rem; }}
+.vm-hero-ai .slogan {{ font-weight:800; font-size:1.05rem; letter-spacing:-.2px; text-align:right; }}
+[class*="st-key-vm_assistant"] {{ background:#fff; border-radius:18px; padding:16px 16px 6px 16px;
+  box-shadow:0 2px 14px rgba(15,37,87,.10); border-top:5px solid {PURPLE}; }}
+.vm-as-h {{ display:flex; align-items:center; gap:10px; font-weight:800; font-size:1.05rem; color:{NAVY}; }}
+.vm-as-h span {{ width:36px; height:36px; border-radius:11px; display:inline-flex; align-items:center; justify-content:center;
+  background:linear-gradient(135deg,{PURPLE},{BLUE}); }}
+.vm-bubble {{ border-radius:14px; padding:9px 12px; margin:6px 0; font-size:.88rem; line-height:1.45; }}
+.vm-bubble.me {{ background:{NAVY}; color:#fff; margin-left:18%; }}
+.vm-bubble.ai {{ background:#F3F0FD; color:#2B3447; margin-right:6%; border:1px solid #E5DCFB; }}
 .vm-review-head {{ display:flex; justify-content:space-between; align-items:center; background:#fff; border-radius:16px;
   padding:14px 20px; box-shadow:0 2px 12px rgba(15,37,87,.08); margin-bottom:14px; border-left:6px solid {PURPLE}; }}
 .vm-review-head h3 {{ margin:2px 0 0 0; padding:0; font-size:1.3rem; }}
@@ -567,7 +590,7 @@ def _open_builder(r):
                "teacher": r["teacher"], "day": str(d.date() if d and d > datetime.now() else
                                                    date.today() + timedelta(days=3)),
                "qs": qs, "errors": {}, "status": r["status"]}
-    for k in [k for k in st.session_state if str(k).startswith(("w_", "wq_"))]:
+    for k in [k for k in st.session_state if str(k).startswith(("w_", "wq_", "wiz_saved"))]:
         del st.session_state[k]
     st.session_state["wiz"] = wiz
     _go("builder")
@@ -656,13 +679,22 @@ def _step_details(w):
         _bind("w_classes", [c for c in w["classes"] if c in CLASSES])
         w["classes"] = st.multiselect("Class(es) *", CLASSES, key="w_classes", placeholder="Choose the class(es)")
         _err(w, "classes", _check_details)
-        # only courses that are taught in EVERY chosen class (Admin > Teachers > Manage)
+        # every school subject is listed; the ones taught in ALL chosen classes come first
         chosen = pairs[pairs["class"].isin(w["classes"])]
-        courses = sorted(s for s, g in chosen.groupby("subject") if set(w["classes"]) <= set(g["class"]))
+        taught = sorted(s for s, g in chosen.groupby("subject") if set(w["classes"]) <= set(g["class"])) \
+            if w["classes"] else []
+        courses = taught + [s for s in SUBJECTS if s not in taught]
         c1, c2 = st.columns(2)
         w["subject"] = c1.selectbox("Course *", courses, key=_bind("w_subject", w["subject"], courses),
-                                    placeholder="Choose a course")
-        teachers = sorted(chosen[chosen["subject"] == w["subject"]]["teacher"].unique()) if w["subject"] else []
+                                    placeholder="Choose a course",
+                                    format_func=lambda s: s if s in taught or not w["classes"] else f"{s}  ·  no teacher in these classes yet")
+        # teachers: assigned to this course in these classes, otherwise teachers of this subject, otherwise all
+        staff = load_data(TEACHERS_FILE, TEACHER_COLS)
+        staff = staff[staff["active"] != "no"]
+        staff_names = staff["first_name"] + " " + staff["last_name"]
+        assigned = sorted(chosen[chosen["subject"] == w["subject"]]["teacher"].unique()) if w["subject"] else []
+        same_subject = sorted(staff_names[staff["subject"] == w["subject"]]) if w["subject"] else []
+        teachers = assigned or same_subject or sorted(staff_names) if w["subject"] else []
         if len(teachers) == 1 and st.session_state.get("w_teacher") not in teachers:
             st.session_state["w_teacher"] = teachers[0]  # only one teacher: choose it automatically
         w["teacher"] = c2.selectbox("Teacher *", teachers, key=_bind("w_teacher", w["teacher"], teachers),
@@ -672,8 +704,9 @@ def _step_details(w):
             _err(w, "subject", _check_details)
         with e2:
             _err(w, "teacher", _check_details)
-        if w["classes"] and not courses:
-            st.warning("No course is assigned to all of these classes. Check Teachers → :material/settings: Manage.")
+        if w["classes"] and w["subject"] and w["teacher"] and w["teacher"] not in assigned:
+            st.info(f"{w['teacher']} is not assigned to {w['subject']} in these classes yet. The survey works, but to "
+                    "see its results the teacher should be assigned in Teachers → Manage.", icon=":material/info:")
         start_day = datetime.strptime(w["day"], "%Y-%m-%d").date() if w["day"] >= str(date.today()) \
             else date.today() + timedelta(days=3)
         day = st.date_input("Deadline * (closes at 23:59)", min_value=date.today(), key=_bind("w_day", start_day))
@@ -729,11 +762,14 @@ def _step_questions(w):
                         "every report uses this question, so it cannot be removed.</div>", unsafe_allow_html=True)
 
         if sort_items and len(w["qs"]) > 1:
-            with st.expander(":material/swap_vert: Drag to change the order", expanded=False):
-                labels = [f"{q['text'][:70] or 'Untitled question'}" + "⁣" * n for n, q in enumerate(w["qs"])]
-                new = sort_items(labels, key=f"w_sort_{len(labels)}_{hash(tuple(q['uid'] for q in w['qs']))}")
-                if new != labels:
-                    w["qs"] = [w["qs"][labels.index(x)] for x in new]
+            with st.container(border=True):
+                st.markdown("**:material/drag_indicator: Drag the questions to change their order**")
+                labels = [f"{n + 2}. {q['text'][:70] or 'Untitled question'}" for n, q in enumerate(w["qs"])]
+                by_label = dict(zip(labels, w["qs"]))
+                order_key = "w_sort_" + "_".join(q["uid"][:4] for q in w["qs"])
+                new = sort_items(labels, key=order_key)
+                if new and new != labels and set(new) == set(labels):
+                    w["qs"] = [by_label[x] for x in new]
                     st.rerun()
 
         for i, q in enumerate(w["qs"]):
@@ -747,18 +783,18 @@ def _step_questions(w):
                     txt = st.text_area("Answer options (one per line)", height=96,
                                        key=_bind(f"wq_o_{q['uid']}", "\n".join(q["options"]) or "Option 1\nOption 2"))
                     q["options"] = [o.strip()[:80] for o in txt.splitlines() if o.strip()]
-                hint = {"text": ":material/short_text: Short answer · students see: “Do not write your name or personal information”.",
-                        "paragraph": ":material/edit_note: Longer written answer · students see: “Do not write your name or personal "
+                hint = {"text": "Short answer · students see: “Do not write your name or personal information”.",
+                        "paragraph": "Longer written answer · students see: “Do not write your name or personal "
                                      "information”.",
-                        "scale": ":material/star: Students choose 1 (low) to 5 (high).", "yesno": ":material/radio_button_checked: Students choose Yes or No.",
-                        "multiple": ":material/check_box: Students can tick more than one option.",
-                        "choice": ":material/radio_button_checked: Students choose one option."}[q["type"]]
+                        "scale": "Students choose 1 (low) to 5 (high).", "yesno": "Students choose Yes or No.",
+                        "multiple": "Students can tick more than one option.",
+                        "choice": "Students choose one option."}[q["type"]]
                 st.markdown(f"<div class='vm-small'>{hint}"
                             + (" · copied from the question bank" if q.get("bank_id") else "") + "</div>",
                             unsafe_allow_html=True)
                 _err(w, q["uid"], _check_questions)
                 b = st.columns([1, 1, 1, 6])
-                if not sort_items:
+                if True:  # the arrows always work, also when drag and drop is not available
                     b[0].button(":material/arrow_upward:", key=f"wq_u_{q['uid']}", disabled=i == 0, on_click=_move, args=(w, i, -1),
                                 help="Move up")
                     b[1].button(":material/arrow_downward:", key=f"wq_d_{q['uid']}", disabled=i == len(w["qs"]) - 1, on_click=_move,
@@ -1176,6 +1212,44 @@ def run_ai(row):
         return False, f":material/auto_awesome: {problem}"
 
 
+SLOGAN = "Hear every student. Improve every lesson."
+# the four parts of an AI insight: (title, colour, icon, other headings that mean the same)
+INSIGHT_PARTS = [
+    ("Strengths", PURPLE, "trophy", ("strengths", "what went well")),
+    ("Difficulties", BLUE, "alert", ("difficulties", "where students struggled")),
+    ("Likely causes", GREEN, "search", ("likely causes", "summary")),
+    ("Suggestions", ORANGE, "bulb", ("suggestions", "suggestions for next lesson")),
+]
+
+
+def _split_insight(text):
+    """Cuts the AI text into its four parts (works for old and new insights)."""
+    parts, current = {}, None
+    for line in str(text).splitlines():
+        clean = line.strip().strip("#").strip().strip("*").strip().rstrip(":").strip().lower()
+        hit = next((name for name, _, _, aliases in INSIGHT_PARTS if clean in aliases), None)
+        if hit:
+            current = hit
+            parts.setdefault(current, [])
+        elif current and line.strip():
+            parts[current].append(line.strip())
+    return parts
+
+
+def _insight_cards(text):
+    parts = _split_insight(text)
+    if not parts:  # unknown format: show it as it is
+        st.markdown(text)
+        return
+    cards = []
+    for name, colour, icon, _ in INSIGHT_PARTS:
+        items = [l.lstrip("-•* ").strip() for l in parts.get(name, []) if l.lstrip("-•* ").strip()]
+        body = "".join(f"<li>{_e(i).replace('**', '')}</li>" for i in items) or "<li>No points for this part.</li>"
+        cards.append(f"<div class='vm-ins' style='--c:{colour}'><div class='vm-ins-h'><span class='vm-ins-i'>"
+                     f"{svg_icon(icon, 18, '#fff')}</span>{name}</div><ul>{body}</ul></div>")
+    st.markdown("<div class='vm-ins-grid'>" + "".join(cards) + "</div>", unsafe_allow_html=True)
+
+
 def _ai_panel(r, answered, insight):
     sid = r["survey_id"]
     if not ai_switched_on():
@@ -1187,7 +1261,7 @@ def _ai_panel(r, answered, insight):
     if insight:
         level, note = confidence(answered)
         (st.warning if level == "low" else st.info if level == "medium" else st.success)(note)
-        st.markdown(insight["text"])
+        _insight_cards(insight["text"])
         st.caption(f"Created {insight['created_at']} · {insight['model']} · The numbers come from the app; "
                    "the AI only explains them and can make mistakes.")
     else:
@@ -1200,11 +1274,105 @@ def _ai_panel(r, answered, insight):
         st.rerun()
 
 
+def _school_facts():
+    """Everything the AI assistant may use: numbers the app calculated, no names, groups below 5 hidden."""
+    surveys = load_surveys()
+    insights = latest_insights()
+    today = datetime.now().strftime("%Y-%m-%d")
+    facts = {"today": today, "school": None, "surveys": [], "classes": {}}
+    try:
+        from utils.styles import school_name
+        facts["school"] = school_name()
+    except Exception:
+        pass
+    per_class = completions_by_survey_class()
+    sizes = class_sizes()
+    for _, r in surveys.iterrows():
+        item = {"title": r["title"], "subject": r["subject"], "status": STATE_NAME[r["state"]],
+                "classes": r["classes"], "created": r["created"][:10], "deadline": r["deadline"][:10] or None,
+                "responses": int(r["answered"]), "students_in_classes": int(r["expected"])}
+        if r["answered"] >= MIN_GROUP:
+            data = survey_responses(r["survey_id"])
+            ok = data[data["understood"].astype(str) != ""] if "understood" in data else data.iloc[0:0]
+            if len(ok) >= MIN_GROUP:
+                item["understood_completely_pct"] = round((ok["understood"] == "Yes, completely").mean() * 100)
+                item["did_not_understand_pct"] = round((ok["understood"] == "No").mean() * 100)
+            if "difficult_part" in data:
+                hard = data["difficult_part"].astype(str).str.strip()
+                top = hard[hard != ""].value_counts().head(3)
+                item["most_named_difficult_topics"] = {k: int(v) for k, v in top.items() if v >= 2}
+            item["has_ai_insight"] = r["survey_id"] in insights
+        facts["surveys"].append(item)
+    for c, n in sizes.items():
+        answered = sum(v for (sid, cls), v in per_class.items() if cls == c)
+        facts["classes"][c] = {"students": n, "survey_answers_total": answered}
+    done = load_data(COMPLETIONS_FILE, COMPLETION_COLS)
+    days = done["timestamp"].str[:10] if len(done) else pd.Series(dtype=str)
+    week_ago = (datetime.now() - timedelta(days=7)).strftime("%Y-%m-%d")
+    facts["answers_today"] = int((days == today).sum())
+    facts["answers_last_7_days"] = int((days >= week_ago).sum())
+    facts["last_day_with_answers"] = days.max() if len(days) else None
+    return facts
+
+
+QUICK_QUESTIONS = ["How did today go?", "Which survey needs attention?", "Compare the classes",
+                   "Which topics are the hardest?"]
+
+
+def _assistant():
+    with st.container(key="vm_assistant"):
+        st.markdown(f"<div class='vm-as-h'><span>{svg_icon('sparkles', 20, '#fff')}</span>AI Assistant</div>"
+                    "<div class='vm-small' style='margin:4px 0 8px 0'>Ask about your surveys, progress and results. "
+                    "It answers only from VisionMap AI's own numbers.</div>", unsafe_allow_html=True)
+        if not ai_switched_on():
+            st.info("AI is turned off. Switch it on above to ask questions.", icon=":material/pause_circle:")
+            return
+        chat = st.session_state.setdefault("ai_chat", [])
+        box = st.container(height=340)
+        if not chat:
+            box.markdown("<div class='vm-bubble ai'>Hi! I can explain today's progress, compare classes and surveys, "
+                         "and point out what needs attention. What would you like to know?</div>",
+                         unsafe_allow_html=True)
+        for role, text in chat:
+            if role == "user":
+                box.markdown(f"<div class='vm-bubble me'>{_e(text)}</div>", unsafe_allow_html=True)
+            else:
+                box.markdown(text)
+        q = st.columns(2)
+        picked = None
+        for i, text in enumerate(QUICK_QUESTIONS):
+            if q[i % 2].button(text, key=f"aq_{i}", use_container_width=True):
+                picked = text
+        with st.form("ask_ai", clear_on_submit=True, border=False):
+            question = st.text_input("Your question", placeholder="e.g. How did the Mathematics surveys go this week?",
+                                     label_visibility="collapsed", max_chars=500)
+            f1, f2 = st.columns([1, 1])
+            asked = f1.form_submit_button(":material/send: Ask AI", type="primary", use_container_width=True)
+            cleared = f2.form_submit_button(":material/delete_sweep: Clear chat", use_container_width=True)
+        if cleared:
+            st.session_state["ai_chat"] = []
+            st.rerun()
+        question = picked or (question if asked else "")
+        if question.strip():
+            _guard()
+            try:
+                with st.spinner("Thinking…"):
+                    answer, _ = ask_assistant(question, _school_facts(), chat)
+                chat += [("user", question.strip()), ("assistant", answer)]
+            except AIUnavailable as problem:
+                chat += [("user", question.strip()), ("assistant", f"_{problem}_")]
+            st.rerun()
+        st.caption("Answers can contain mistakes. Numbers come from the app; no student names are shared.")
+
+
 def ai_insights_section():
     _guard()
     st.markdown(CSS, unsafe_allow_html=True)
     page_title("AI Insights", "🤖")
     _show_msg()
+    st.markdown(f"<div class='vm-hero-ai'><div><h3>Insights that help teachers teach better</h3>"
+                "<p>Strengths, difficulties, likely causes and suggestions for every survey, plus an assistant "
+                f"you can ask.</p></div><div class='slogan'>{SLOGAN}</div></div>", unsafe_allow_html=True)
     surveys = load_surveys()
     insights = latest_insights()
     usable = surveys[surveys["state"].isin(["open", "closed"]) & (surveys["answered"] > 0)]
@@ -1215,26 +1383,30 @@ def ai_insights_section():
                 (with_ai, "SURVEYS WITH INSIGHT", "purple", "🧠", "saved analyses"),
                 (waiting, "READY TO ANALYSE", "orange", "⏳", f"{MIN_GROUP} or more responses"),
                 (len(usable), "SURVEYS WITH ANSWERS", "navy", "📝", "active or closed")])
-    with st.container(border=True):
-        a1, a2 = st.columns([3, 1.2], vertical_alignment="center")
-        a1.markdown("**:material/auto_awesome: AI assistant**  \nWrites **strengths, difficulties, likely causes and suggestions** for "
-                    "a survey. It only explains numbers the app calculated and never invents data. When it is off, "
-                    "every other part of VisionMap AI keeps working.")
-        on = a2.toggle("AI is on" if ai_switched_on() else "AI is off", value=ai_switched_on(), key="ai_toggle")
-        if on != ai_switched_on():
-            set_setting("ai_enabled", "1" if on else "0")
-            st.rerun()
-    if usable.empty:
-        st.info("No survey has answers yet.")
-        return
-    usable = usable.sort_values("created", ascending=False)
-    labels = {r["survey_id"]: f"{r['title']} · {r['subject']} · {plural(r['answered'], 'response')}"
-              + (" · AI insight ready" if r["survey_id"] in insights else "") for _, r in usable.iterrows()}
-    sid = st.selectbox("Choose a survey", list(labels), format_func=labels.get, key="ai_pick")
-    r = usable[usable["survey_id"] == sid].iloc[0]
-    with st.container(border=True):
-        st.markdown(f"#### {_e(r['title'])}")
-        st.caption(f"{r['subject']} · {r['topic']} · Classes: {r['classes']} · {plural(r['answered'], 'response')}")
+    t1, t2 = st.columns([3, 1.2], vertical_alignment="center")
+    t1.caption("The AI only explains numbers the app calculated and never invents data. When it is off, every other "
+               "part of VisionMap AI keeps working.")
+    on = t2.toggle("AI is on" if ai_switched_on() else "AI is off", value=ai_switched_on(), key="ai_toggle")
+    if on != ai_switched_on():
+        set_setting("ai_enabled", "1" if on else "0")
+        st.rerun()
+
+    left, right = st.columns([1.7, 1], gap="large")
+    with right:
+        _assistant()
+    with left:
+        if usable.empty:
+            st.info("No survey has answers yet.")
+            return
+        usable = usable.sort_values("created", ascending=False)
+        labels = {r["survey_id"]: f"{r['title']} · {r['subject']} · {plural(r['answered'], 'response')}"
+                  + (" · AI insight ready" if r["survey_id"] in insights else "") for _, r in usable.iterrows()}
+        sid = st.selectbox("Choose a survey", list(labels), format_func=labels.get, key="ai_pick")
+        r = usable[usable["survey_id"] == sid].iloc[0]
+        st.markdown(f"<div class='vm-head-card'>{_avatar(r['subject'])}<div><h2>{_e(r['title'])}</h2>"
+                    f"<div class='vm-small' style='margin-top:4px'>{badge(r['subject'].upper(), 'blue')} &nbsp;"
+                    f"{_e(r['topic'])} · {_e(r['classes'].replace(',', ', '))} · "
+                    f"{plural(int(r['answered']), 'response')}</div></div></div>", unsafe_allow_html=True)
         _ai_panel(r, int(r["answered"]), insights.get(sid))
 
 

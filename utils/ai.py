@@ -140,6 +140,58 @@ def _ask(key, model, messages):
     return text
 
 
+def _call(messages):
+    """Sends messages to the AI (trying the fallback models) and returns (text, model)."""
+    key = _secret("GROQ_API_KEY")
+    if not key:
+        raise AIUnavailable("AI is not set up yet (no GROQ_API_KEY in secrets.toml).")
+    models = [model_name()] + [m for m in FALLBACK_MODELS if m != model_name()]
+    for model in models:
+        try:
+            return _ask(key, model, messages), model
+        except urllib.error.HTTPError as e:
+            if e.code == 404:
+                continue
+            if e.code == 429:
+                raise AIUnavailable("The free AI limit is reached for now. Please try again later.")
+            if e.code in (401, 403):
+                raise AIUnavailable("The AI key was not accepted. Please check GROQ_API_KEY in secrets.toml.")
+            raise AIUnavailable(f"The AI service answered with an error ({e.code}).")
+        except (urllib.error.URLError, TimeoutError, OSError):
+            raise AIUnavailable("The AI service cannot be reached. Check the internet connection.")
+        except (KeyError, IndexError, ValueError):
+            raise AIUnavailable("The AI service sent an unexpected answer. Please try again.")
+    raise AIUnavailable("None of the AI models is available right now.")
+
+
+ASSISTANT_PROMPT = """You are the VisionMap AI assistant for a school administrator.
+You answer questions about the school's anonymous lesson surveys.
+Rules you must follow:
+- Use ONLY the facts in the JSON data below. Never invent numbers, surveys, classes, students or results.
+- If the data does not contain the answer, say so and suggest which page of the app shows it.
+- Results with fewer than 5 responses are hidden for privacy; never guess them.
+- Never rank or judge teachers. Compare classes, subjects and surveys only.
+- There are no student names in the data; never ask for or mention individual students.
+- If the data does not answer the question, you may point to one of these app pages only: Dashboard, Analytics,
+  AI Insights, Reports, Surveys, Notifications, Access Logs.
+- Write in English. Only if the question itself is written in another language, answer in that language.
+- Be short and clear: at most 8 lines, bullet points are welcome."""
+
+
+def ask_assistant(question, facts, history=()):
+    """Answers the Admin's question using only the facts the app calculated. Returns (text, model)."""
+    if not ai_switched_on():
+        raise AIUnavailable("The AI is switched off by the Admin.")
+    question = str(question or "").strip()[:500]
+    if not question:
+        raise AIUnavailable("Please type a question first.")
+    messages = [{"role": "system", "content": ASSISTANT_PROMPT + "\n\nSchool data (JSON):\n" + json.dumps(facts)}]
+    for role, text in list(history)[-6:]:  # a short memory of this conversation
+        messages.append({"role": role, "content": str(text)[:1500]})
+    messages.append({"role": "user", "content": question})
+    return _call(messages)
+
+
 def generate_insight(data, title, subject, topic):
     """Returns (Markdown text, model name), or raises AIUnavailable."""
     if len(data) < MIN_RESPONSES:
