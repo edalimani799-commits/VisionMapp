@@ -32,8 +32,9 @@ Rules you must follow:
 - Never call a teacher bad, weak, failing or similar. The goal is to improve teaching, not to judge.
 - If the data is too small or unclear for a conclusion, say so plainly.
 - Write in simple, friendly English for a teacher. No more than 170 words.
+- "Likely causes" are only possible reasons that the data supports. Write "may" or "possibly", never certainties.
 Use exactly these four headings in Markdown, each followed by 1-3 short bullet points:
-**Summary**, **What went well**, **Where students struggled**, **Suggestions for next lesson**"""
+**Strengths**, **Difficulties**, **Likely causes**, **Suggestions**"""
 
 
 class AIUnavailable(Exception):
@@ -47,8 +48,26 @@ def _secret(name, default=""):
         return default
 
 
+def ai_switched_on():
+    """The Admin can switch the AI off (Surveys page). Everything else keeps working without it."""
+    try:
+        from utils.storage import get_setting
+        return get_setting("ai_enabled", "1") == "1"
+    except Exception:
+        return True
+
+
 def ai_ready():
-    return bool(_secret("GROQ_API_KEY"))
+    return bool(_secret("GROQ_API_KEY")) and ai_switched_on()
+
+
+def confidence(n):
+    """How much a result based on n responses can be trusted (calculated by the app, not the AI)."""
+    if n < 10:
+        return "low", f"⚠️ Low confidence: based on only {n} responses. Treat these points as first hints."
+    if n < 20:
+        return "medium", f"ℹ️ Medium confidence: based on {n} responses."
+    return "high", f"✅ Good confidence: based on {n} responses."
 
 
 def model_name():
@@ -110,6 +129,8 @@ def generate_insight(data, title, subject, topic):
     if len(data) < MIN_RESPONSES:
         raise AIUnavailable(f"At least {MIN_RESPONSES} responses are needed for an AI analysis "
                             "(this protects student privacy).")
+    if not ai_switched_on():
+        raise AIUnavailable("The AI is switched off by the Admin. All numbers and charts still work.")
     key = _secret("GROQ_API_KEY")
     if not key:
         raise AIUnavailable("AI is not set up yet (no GROQ_API_KEY in secrets.toml).")

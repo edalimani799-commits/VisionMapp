@@ -1403,3 +1403,28 @@ def set_parent_email_notifications(parent_id, on):
     def action(conn):
         conn.execute("UPDATE parents SET email_notifications = ? WHERE id = ?", (1 if on else 0, int(parent_id)))
     _run(action)
+
+
+# =====================================================================
+#  SETTINGS (e.g. AI on/off) and access logging
+# =====================================================================
+def get_setting(key, default=""):
+    conn = get_conn()
+    row = conn.execute("SELECT value FROM settings WHERE key = ?", (key,)).fetchone()
+    conn.close()
+    return row["value"] if row else default
+
+
+def set_setting(key, value, actor="host"):
+    def action(conn):
+        conn.execute("INSERT INTO settings (key, value) VALUES (?, ?) "
+                     "ON CONFLICT(key) DO UPDATE SET value = excluded.value", (key, str(value)))
+        log_action(conn, actor, "setting", "setting", key, str(value))
+    _run(action)
+
+
+def log_answers_view(survey_id, class_name, actor="host"):
+    """Every time the Admin opens the anonymous individual answers, it is written to the log."""
+    def action(conn):
+        log_action(conn, actor, "view_answers", "survey", survey_id, class_name)
+    _run(action)

@@ -185,6 +185,11 @@ CREATE TABLE IF NOT EXISTS password_requests (
 );
 
 -- messages from the Admin to a student, teacher or parent (shown in their Notifications)
+CREATE TABLE IF NOT EXISTS settings (
+    key   TEXT PRIMARY KEY,
+    value TEXT
+);
+
 CREATE TABLE IF NOT EXISTS messages (
     id         INTEGER PRIMARY KEY,
     to_role    TEXT NOT NULL CHECK (to_role IN ('student', 'teacher', 'parent')),

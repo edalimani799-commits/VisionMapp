@@ -29,10 +29,12 @@ from utils.storage import (
     answer_password_request, dismiss_password_request, open_password_requests, send_message, sent_messages,
     student_id_by_label, class_sizes, completions_by_survey_class, all_action_plans, set_plan_visible,
     saved_passwords, RELATIONS, children_of, delete_parent, load_parents, parent_logins, reset_parent_password, save_parent,
+    get_setting, set_setting, log_answers_view,
 )
+from app_pages.analytics import analytics_section
 from utils.exports import export_buttons, paginate
 from utils.secret_box import available as secret_box_ready
-from utils.ai import AIUnavailable, ai_ready, generate_insight
+from utils.ai import AIUnavailable, ai_ready, ai_switched_on, confidence, generate_insight
 
 
 def login_tools(people, path, columns, who, key):
@@ -103,13 +105,18 @@ def run_ai(row):
 
 def ai_box(row, answered, insight):
     """Shows the saved AI insight of a survey and a button to create a new one."""
-    st.markdown("**🤖 AI insight**")
+    st.markdown("**🤖 AI insight** · strengths, difficulties, likely causes, suggestions")
     if insight:
+        level, note = confidence(answered)
+        (st.warning if level == "low" else st.info if level == "medium" else st.success)(note)
         st.markdown(insight["text"])
         st.caption(f"Created {insight['created_at']} · {insight['model']} · Numbers are calculated by the app; "
                    "the AI only explains them and can make mistakes.")
     elif answered < 5:
         st.caption("🔒 An AI analysis needs at least 5 responses (this protects student privacy).")
+    if not ai_switched_on():
+        st.caption("⏸️ The AI is switched off. Switch it on at the top of the Surveys page.")
+        return
     if answered >= 5 and st.button("🤖 Generate AI insight" if not insight else "🔄 Create a new AI insight",
                                    key=f"ai_{row['survey_id']}"):
         ok, text = run_ai(row)
@@ -131,9 +138,15 @@ def anonymous_answers(row):
     if len(view) < 5:
         st.info("🔒 Fewer than 5 answers. They are hidden to protect student privacy.")
         return
+    st.warning("👁️ **This access is logged.** Answers are anonymous: no names, no dates, random order. "
+               "Use them only to improve teaching.")
+    logged = st.session_state.setdefault("answers_logged", set())
+    if (row["survey_id"], pick) not in logged:  # one log line per survey and class in each session
+        log_answers_view(row["survey_id"], pick)
+        logged.add((row["survey_id"], pick))
     table = view[[k for k in q_keys if k in view.columns]].sample(frac=1, random_state=7)
     table.columns = [f"{n}. {QUESTION_BANK[k]['text']}" for n, k in enumerate(table.columns, start=1)]
-    st.dataframe(table.replace("", "–"), hide_index=True)
+    st.dataframe(table.fillna("").astype(str).replace({"": "–", "None": "–", "nan": "–"}), hide_index=True)
     st.caption(f"{len(view)} anonymous answers in random order, without names or dates. "
                + (f"Not shown (fewer than 5 answers): {', '.join(hidden)}." if hidden else ""))
 
@@ -215,7 +228,8 @@ def survey_card(row, state, answered, insight=None):
         if state in ("open", "closed"):
             st.divider()
             ai_box(row, answered, insight)
-            if answered >= 5 and st.checkbox("👁️ Show anonymous answers", key=f"anon_{sid}"):
+            if answered >= 5 and st.checkbox("👁️ Show individual responses (anonymous, access is logged)",
+                                             key=f"anon_{sid}"):
                 anonymous_answers(row)
             st.divider()
 
@@ -1860,10 +1874,9 @@ def notifications_section():
                         f"{m['created_at'][:16]} · {seen}")
 
 
-def surveys_section():
+@st.dialog("➕ Create a new survey", width="large")
+def add_survey_dialog():
     teachers = load_data(TEACHERS_FILE, TEACHER_COLS)
-    st.subheader("Create a new survey")
-
     if teachers.empty:
         st.info("Please add teachers first (Teachers tab).")
     else:
@@ -1918,31 +1931,64 @@ def surveys_section():
                     "deadline": f"{deadline_day} 23:59",
                 }])
                 save_data(pd.concat([old, new], ignore_index=True), SURVEYS_FILE)
-                st.success("Draft created! Check the preview below and publish it when ready.")
+                st.session_state["survey_msg"] = ("ok", f"Draft “{title}” created. Check it below and publish it when ready.")
+                st.rerun()
 
-    st.subheader("Your surveys")
-    st.caption("The question \"Did you understand today's lesson?\" is always included as question 1.")
-    if st.session_state.get("survey_msg"):
-        kind, text = st.session_state.pop("survey_msg")
-        (st.success if kind == "ok" else st.error)(text)
 
+
+def surveys_section():
     surveys = load_data(SURVEYS_FILE, SURVEY_COLS)
     now_s = datetime.now().strftime("%Y-%m-%d %H:%M")
     counts = survey_response_counts()
     insights = latest_insights()
-    show_archived = st.checkbox("🗄️ Show archived surveys", key="show_archived")
-    if show_archived:
-        view = surveys[surveys["status"] == "archived"]
-    else:
-        view = surveys[surveys["status"] != "archived"]
+    surveys["state"] = [survey_state(r, now_s) for _, r in surveys.iterrows()] if len(surveys) else []
+    n = surveys["state"].value_counts().to_dict() if len(surveys) else {}
+
+    t1, t2 = st.columns([2, 1], vertical_alignment="center")
+    with t1:
+        page_title("Surveys", "📝")
+    if t2.button("➕ Create Survey", type="primary", use_container_width=True, key="new_survey"):
+        add_survey_dialog()
+    if st.session_state.get("survey_msg"):
+        kind, text = st.session_state.pop("survey_msg")
+        (st.success if kind == "ok" else st.error)(text)
+
+    stat_cards([
+        (n.get("draft", 0), "DRAFTS", "grey", "📝", "not sent yet"),
+        (n.get("open", 0), "OPEN", "green", "✅", "students can answer"),
+        (n.get("closed", 0), "CLOSED", "navy", "🔒", "results are final"),
+        (sum(counts.get(i, 0) for i in surveys["survey_id"]) if len(surveys) else 0, "RESPONSES", "purple", "💬",
+         "in all surveys"),
+    ])
+
+    with st.container(border=True):
+        a1, a2 = st.columns([3, 2])
+        a1.markdown("**🤖 AI assistant**  \nWrites strengths, difficulties, likely causes and suggestions for each "
+                    "survey. It never invents numbers. When it is off, everything else keeps working.")
+        on = a2.toggle("AI is on" if ai_switched_on() else "AI is off", value=ai_switched_on(), key="ai_toggle")
+        if on != ai_switched_on():
+            set_setting("ai_enabled", "1" if on else "0")
+            st.rerun()
+
+    names = ["All", "Draft", "Open", "Closed", "Archived"]
+    choice = st.segmented_control(
+        "Show", names, key="survey_filter", default="All", label_visibility="collapsed",
+        format_func=lambda x: f"{x} ({len(surveys) - n.get('archived', 0) if x == 'All' else n.get(x.lower(), 0)})")
+    choice = choice or "All"
+    view = surveys[surveys["state"] != "archived"] if choice == "All" else surveys[surveys["state"] == choice.lower()]
+    st.caption("The question \"Did you understand today's lesson?\" is always question 1. "
+               "Archived surveys are kept with all their answers.")
     if view.empty:
-        st.info("No archived surveys." if show_archived else "No active surveys yet.")
+        st.info(f"No {choice.lower()} surveys." if choice != "All" else "No surveys yet. Click ➕ Create Survey.")
     for _, row in view.iloc[::-1].iterrows():
         survey_card(row, survey_state(row, now_s), counts.get(row["survey_id"], 0),
                     insights.get(row["survey_id"]))
 
 
 def reports_section():
+    page_title("Reports", "📊")
+    st.caption("School-wide results for each subject, and the teacher reports. For class comparison, trends and "
+               "participation, open Analytics.")
     show_reports()
     st.divider()
     teacher_reports()
@@ -1954,14 +2000,14 @@ def history_section():
 
 # ---------------- Admin menu (left sidebar) ----------------
 MENU = {
-    "OVERVIEW": ["Dashboard", "Reports"],
+    "OVERVIEW": ["Dashboard", "Analytics", "Reports"],
     "RECORDS": ["Students", "Parents", "Teachers", "Classes", "Surveys"],
     "SYSTEM": ["Notifications", "Archive"],
 }
-ICONS = {"Dashboard": "📊", "Reports": "📈", "Students": "🎓", "Parents": "👪", "Classes": "🏫", "Notifications": "🔔", "Teachers": "👩‍🏫",
+ICONS = {"Dashboard": "📊", "Analytics": "📈", "Reports": "📑", "Students": "🎓", "Parents": "👪", "Classes": "🏫", "Notifications": "🔔", "Teachers": "👩‍🏫",
          "Surveys": "📝", "Archive": "🗂️"}
 SECTIONS = {
-    "Dashboard": dashboard_section, "Reports": reports_section, "Students": students_section,
+    "Dashboard": dashboard_section, "Analytics": analytics_section, "Reports": reports_section, "Students": students_section,
     "Parents": parents_section, "Classes": classes_section, "Notifications": notifications_section,
     "Teachers": teachers_section, "Surveys": surveys_section, "Archive": history_section,
 }
