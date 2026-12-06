@@ -1,0 +1,9 @@
+# VisionMapp look: always the light theme (also on computers in dark mode),
+# with VisionMapp green as the main colour for toggles, sliders and checkboxes.
+[theme]
+base = "light"
+primaryColor = "#22A447"
+backgroundColor = "#EEF1F7"
+secondaryBackgroundColor = "#FFFFFF"
+textColor = "#172033"
+font = "sans serif"

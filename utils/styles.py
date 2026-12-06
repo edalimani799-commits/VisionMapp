@@ -61,6 +61,8 @@ def apply_styles():
         border:1px solid rgba(255,255,255,0.12); border-radius:10px; width:100%; }}
     section[data-testid="stSidebar"] .stButton > button:hover {{ background:rgba(255,255,255,0.14); }}
     section[data-testid="stSidebar"] .stButton > button {{ justify-content:flex-start; text-align:left; margin-bottom:-6px; }}
+    section[data-testid="stSidebar"] .stButton > button > div {{ justify-content:flex-start; width:100%; }}
+    section[data-testid="stSidebar"] .stButton > button p {{ text-align:left; }}
     section[data-testid="stSidebar"] .stButton > button[kind="primary"],
     section[data-testid="stSidebar"] button[data-testid="stBaseButton-primary"] {{
         background:rgba(255,255,255,0.18); border-left:4px solid var(--vm-green); font-weight:700; }}

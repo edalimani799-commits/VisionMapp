@@ -143,12 +143,13 @@ def parent_page():
         for s in due_soon:
             st.warning(f"⏰ **{html.escape(s['title'])}** ({html.escape(s['subject'])}): the deadline is approaching "
                        f"({_nice(s['deadline'])}).")
-        st.markdown("#### 📅 Upcoming deadlines")
-        upcoming = sorted([s for s in pending if s["deadline"]], key=lambda s: s["deadline"])[:5]
+        st.markdown("#### 📅 Open surveys and deadlines")
+        upcoming = sorted(pending, key=lambda s: s["deadline"] or "9999")[:6]
         if not upcoming:
             st.success("No open surveys at the moment.")
         for s in upcoming:
-            st.markdown(f"- **{html.escape(s['title'])}** · {html.escape(s['subject'])} · until {_nice(s['deadline'])}")
+            when = f"until {_nice(s['deadline'])}" if s["deadline"] else "no deadline"
+            st.markdown(f"- **{html.escape(s['title'])}** · {html.escape(s['subject'])} · {when}")
         st.info("🔒 For privacy, individual answers are not shown. You only see whether a survey was completed.")
 
     elif page == "Surveys":
@@ -193,7 +194,8 @@ def parent_page():
                                      marker_color=colour, text=f"{o[label]}%", textposition="inside"))
             fig.update_layout(barmode="stack", height=130, margin=dict(t=10, b=10, l=10, r=10),
                               xaxis=dict(range=[0, 100], visible=False), yaxis=dict(visible=False),
-                              legend=dict(orientation="h", y=-0.3), paper_bgcolor="rgba(0,0,0,0)",
+                              legend=dict(orientation="h", y=-0.3, traceorder="normal"),
+                              paper_bgcolor="rgba(0,0,0,0)",
                               plot_bgcolor="rgba(0,0,0,0)")
             st.plotly_chart(fig, use_container_width=True, config={"displayModeBar": False},
                             key=f"pov_{o['subject']}")

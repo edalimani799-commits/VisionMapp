@@ -170,11 +170,14 @@ def student_page():
     else:
         total = len(mine)
         completed = len([s for s in mine["survey_id"] if s in done_ids])
-        o1, o2, o3, o4 = st.columns(4)
+        pending = len([1 for _, x in mine.iterrows() if x["survey_id"] not in done_ids and is_open(x, now_s)])
+        missed = total - completed - pending
+        o1, o2, o3, o4, o5 = st.columns(5)
         o1.metric("Total surveys", total)
         o2.metric("Completed", completed)
-        o3.metric("Pending", total - completed)
-        o4.metric("Completion", f"{round(completed / total * 100)}%")
+        o3.metric("Pending", pending)
+        o4.metric("Closed", missed, help="Closed before you answered")
+        o5.metric("Completion", f"{round(completed / total * 100)}%")
 
         # S4: surveys that close within 24 hours and are not answered yet
         due = [x for _, x in mine.iterrows() if x["survey_id"] not in done_ids and is_open(x, now_s)
@@ -197,7 +200,8 @@ def student_page():
                 elif is_open(s, now_s) and s["deadline"] and s["deadline"] <= soon_s:
                     status = f"⏰ **Due soon** · closes {nice(s['deadline'])}"
                 elif is_open(s, now_s):
-                    status = f"⏳ Not done yet · closes {nice(s['deadline'])}"
+                    status = (f"⏳ Not done yet · closes {nice(s['deadline'])}" if s["deadline"]
+                              else "⏳ Not done yet · no deadline")
                 else:
                     status = "🔒 Closed · you can no longer submit a response"
                 st.markdown(f"**{s['title']}** · {s['subject']} · Teacher: {s['teacher'] or '–'}  \n"
@@ -214,7 +218,8 @@ def student_page():
         with t_done:
             show_list(shown[shown["survey_id"].isin(done_ids)], "done")
         with t_pending:
-            show_list(shown[~shown["survey_id"].isin(done_ids)], "pending")
+            show_list(shown[shown.apply(lambda x: x["survey_id"] not in done_ids and is_open(x, now_s), axis=1)]
+                      if len(shown) else shown, "pending")
 
     # ---- Answer the chosen survey ----
     survey_id = st.query_params.get("survey", "")
