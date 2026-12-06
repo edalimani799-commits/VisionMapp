@@ -15,6 +15,10 @@ import sqlite3
 DB_PATH = os.path.join("data", "visionmap.db")
 DEFAULT_CLASSES = ["1A", "1B", "2A", "2B", "3A", "3B", "4A", "4B"]
 ACADEMIC_YEAR = "2026-2027"
+# school subjects (Yahya Kemal College / North Macedonia curriculum). The Admin can use any of them.
+DEFAULT_SUBJECTS = ["Mathematics", "Physics", "Chemistry", "Biology", "English", "Turkish", "German",
+                    "Macedonian", "Albanian", "History", "Geography", "IT", "Programming", "Art", "Music",
+                    "Physical Education"]
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS classes (
@@ -229,6 +233,10 @@ def init_db(path=DB_PATH):
                           ("status", "TEXT DEFAULT 'active'")):
             if col not in have:
                 conn.execute(f"ALTER TABLE classes ADD COLUMN {col} {kind}")
+        if not conn.execute("SELECT 1 FROM subjects WHERE name = 'Mathematics'").fetchone():
+            conn.execute("UPDATE subjects SET name = 'Mathematics' WHERE name = 'Math'")
+        for name in DEFAULT_SUBJECTS:
+            conn.execute("INSERT OR IGNORE INTO subjects (name) VALUES (?)", (name,))
         for name in DEFAULT_CLASSES:
             conn.execute("INSERT OR IGNORE INTO classes (name) VALUES (?)", (name,))
         conn.execute("UPDATE classes SET section = substr(name, -1) WHERE section IS NULL")

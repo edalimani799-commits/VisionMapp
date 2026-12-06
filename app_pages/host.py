@@ -471,7 +471,7 @@ def dashboard_section():
     """, unsafe_allow_html=True)
 
     TAGS = {
-        "Turkish": ("#D3F3E8", "#127A5B"), "Math": ("#E9E1FB", "#5B3BB0"),
+        "Turkish": ("#D3F3E8", "#127A5B"), "Mathematics": ("#E9E1FB", "#5B3BB0"),
         "English": ("#FDECD3", "#A8661A"), "Help": ("#FBE0E2", "#B23A44"),
         "Alert": ("#FBE0E2", "#B23A44"), "Survey": ("#E9E1FB", "#5B3BB0"),
         "Draft": ("#ECEEF3", "#5A6478"),"Participation": ("#FDECD3", "#A8661A"),
@@ -824,21 +824,14 @@ def dashboard_section():
             load_demo_data()
             st.success("Demo data loaded. Create new logins in the Teachers and Students tabs.")
         st.divider()
-        st.markdown("**Use generic demo names** (Student 1 Demo, Teacher 1 Demo …)")
-        st.caption("Renames every student and teacher, gives everyone a new login (student1, teacher1 …) "
-                   "and keeps all survey answers. Old passwords stop working.")
-        sure2 = st.checkbox("I understand, everyone gets a new password", key="names_sure")
+        st.markdown("**Use generic demo names** (Student 1 Demo, Teacher 1 Demo, Parent 1 Demo …)")
+        st.caption("Renames every student, teacher and parent, with usernames student1, teacher1, parent1 … and demo "
+                   "emails like student1@example.com. Passwords stay the same. Survey answers are not touched.")
+        sure2 = st.checkbox("I understand, all names and usernames change", key="names_sure")
         if st.button("Rename to generic demo names", disabled=not sure2):
-            st.session_state["logins_generic"] = use_generic_demo_names()
-            st.rerun()
-        new = st.session_state.get("logins_generic")
-        if new is not None and len(new):
-            st.warning(f"🔑 {len(new)} new logins. Download the list now. It cannot be shown again.")
-            st.download_button("⬇️ Download login list (CSV)", new.to_csv(index=False).encode("utf-8-sig"),
-                               file_name="visionmapp_demo_logins.csv", mime="text/csv", key="dl_generic")
-            if st.button("✅ I saved the list", key="saved_generic"):
-                st.session_state.pop("logins_generic", None)
-                st.rerun()
+            n = use_generic_demo_names()
+            st.success(f"{n} accounts renamed. Usernames are now student1, teacher1, parent1 … "
+                       "(passwords are unchanged).")
 
 
 # =====================================================================
@@ -1598,7 +1591,7 @@ def parents_section():
 # =====================================================================
 #  CLASSES (redesign 6 Dec): academic year, class teacher, status
 # =====================================================================
-LEVELS = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12"]
+LEVELS = ["1", "2", "3", "4"]  # the school has classes 1A to 4B
 CLASS_SECTIONS = ["A", "B"]  # sections of a class level (1A, 1B ...)
 
 

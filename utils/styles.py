@@ -50,7 +50,7 @@ def apply_styles():
              --vm-card:#FFFFFF; --vm-text:#172033; --vm-muted:#6B7488; --vm-border:#E3E7EF; }}
     html, body, [class*="css"], .stApp {{ font-family:'Inter',sans-serif; }}
     .stApp {{ background:var(--vm-bg); }}
-    .block-container {{ padding-top:1.4rem; max-width:1280px; }}
+    .block-container {{ padding-top:4.2rem; max-width:1280px; }}
     h1,h2,h3 {{ color:var(--vm-text); font-weight:700; letter-spacing:-0.2px; }}
     h2 {{ font-size:1.3rem; }} h3 {{ font-size:1.08rem; }}
 

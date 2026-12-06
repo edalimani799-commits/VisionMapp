@@ -29,18 +29,18 @@ QUESTIONS = "understood,difficult_part,clarity,needs_example"
 
 TOPICS = {
     "Turkish": ["Paragraph structure", "Verb tenses", "Essay writing", "Punctuation"],
-    "Math": ["Fractions", "Quadratic equations", "Word problems", "Reading graphs"],
+    "Mathematics": ["Fractions", "Quadratic equations", "Word problems", "Reading graphs"],
     "English": ["Past perfect tense", "Phrasal verbs", "Reading comprehension", "Essay writing"],
 }
 DIFFICULT = {
     "Turkish": ["Paragraph questions", "Verb tenses", "Writing essays", "Punctuation rules"],
-    "Math": ["Fractions", "Quadratic equations", "Word problems", "Reading graphs"],
+    "Mathematics": ["Fractions", "Quadratic equations", "Word problems", "Reading graphs"],
     "English": ["Past perfect tense", "Phrasal verbs", "Reading comprehension", "Writing essays"],
 }
 
 # Starting level of understanding, how it changes each school day, and class differences
-BASE_YES = {"Turkish": 0.72, "Math": 0.40, "English": 0.55}
-TREND = {"Turkish": -0.012, "Math": 0.012, "English": 0.004}
+BASE_YES = {"Turkish": 0.72, "Mathematics": 0.40, "English": 0.55}
+TREND = {"Turkish": -0.012, "Mathematics": 0.012, "English": 0.004}
 CLASS_SHIFT = {"1A": 0.05, "1B": -0.15, "2A": 0.0, "2B": 0.05}
 # how often each class answers surveys (1.0 = very often): makes the participation map realistic
 ENGAGE = {"1A": 1.0, "1B": 0.75, "2A": 0.9, "2B": 0.35}

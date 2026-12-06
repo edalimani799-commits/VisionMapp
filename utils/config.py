@@ -32,7 +32,16 @@ def _load_classes():
 
 
 CLASSES = _load_classes()
-SUBJECTS = ["Turkish", "Math", "English"]
+def _load_subjects():
+    """Subjects come from the database: the 16 school subjects first, then any others."""
+    from utils.database import DEFAULT_SUBJECTS, get_conn
+    conn = get_conn()
+    names = [r["name"] for r in conn.execute("SELECT name FROM subjects")]
+    conn.close()
+    return [s for s in DEFAULT_SUBJECTS if s in names] + sorted(s for s in names if s not in DEFAULT_SUBJECTS)
+
+
+SUBJECTS = _load_subjects()
 
 # Ready-made questions the host can pick from
 QUESTION_BANK = {

@@ -368,7 +368,7 @@ def load_demo_data():
     """DEMO ONLY: generic sample people (Teacher 1 Demo, Student 1 Demo ...)."""
     teachers = pd.DataFrame([
         {"first_name": "Teacher 1", "last_name": "Demo", "subject": "Turkish", "email": "teacher1@example.com"},
-        {"first_name": "Teacher 2", "last_name": "Demo", "subject": "Math", "email": "teacher2@example.com"},
+        {"first_name": "Teacher 2", "last_name": "Demo", "subject": "Mathematics", "email": "teacher2@example.com"},
         {"first_name": "Teacher 3", "last_name": "Demo", "subject": "English", "email": "teacher3@example.com"},
     ])
     rows = []
@@ -858,28 +858,29 @@ def parent_link_counts():
 
 
 def use_generic_demo_names(actor="host"):
-    """DEMO ONLY: renames everyone to 'Student 1 Demo', 'Teacher 1 Demo' ... and gives new logins
-    (student1, teacher1 ...). Survey answers are not touched. Returns the new login list once."""
-    logins = []
+    """DEMO ONLY: everyone gets a generic name, username and demo email:
+    Student 1 Demo / student1 / student1@example.com (same for teachers and parents).
+    Passwords do NOT change. Survey answers are not touched. Returns how many accounts were renamed.
+    (example.com is a reserved test domain, so no real person can ever get these emails.)"""
+    count = 0
 
     def action(conn):
-        for table, word in (("students", "Student"), ("teachers", "Teacher")):
-            for n, row in enumerate(conn.execute(f"SELECT id FROM {table} ORDER BY id").fetchall(), start=1):
-                password = new_password()
-                username = f"{word.lower()}{n}"
-                conn.execute(f"UPDATE {table} SET username = NULL WHERE username = ?", (username,))
-                conn.execute(f"UPDATE {table} SET first_name = ?, last_name = 'Demo', username = ?, "
-                             "password_hash = ?, password_secret = ?, session_version = session_version + 1 "
-                             "WHERE id = ?", (f"{word} {n}", username, hash_password(password), lock(password),
-                                              row["id"]))
-                if table == "students":  # demo genders, clearly sample data
+        nonlocal count
+        for table, word in (("students", "Student"), ("teachers", "Teacher"), ("parents", "Parent")):
+            rows = conn.execute(f"SELECT id FROM {table} ORDER BY id").fetchall()
+            conn.execute(f"UPDATE {table} SET username = NULL")  # free the names first (they are unique)
+            for n, row in enumerate(rows, start=1):
+                conn.execute(f"UPDATE {table} SET first_name = ?, last_name = 'Demo', username = ?, email = ? "
+                             "WHERE id = ?", (f"{word} {n}", f"{word.lower()}{n}",
+                                              f"{word.lower()}{n}@example.com", row["id"]))
+                if table == "students":
                     conn.execute("UPDATE students SET gender = COALESCE(gender, ?) WHERE id = ?",
                                  ("Female" if n % 2 else "Male", row["id"]))
-                logins.append({"name": f"{word} {n} Demo", "username": username, "password": password})
-        log_action(conn, actor, "demo_names")
+                count += 1
+        conn.execute("UPDATE deletion_history SET display_name = NULL WHERE role IN ('student', 'teacher', 'parent')")
+        log_action(conn, actor, "demo_names", "", "", f"{count} accounts")
     _run(action)
-    return pd.DataFrame(logins)
-
+    return count
 
 # =====================================================================
 #  PARENTS (Admin only). A parent never sees any survey answer.
