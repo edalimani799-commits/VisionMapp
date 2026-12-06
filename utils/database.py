@@ -44,6 +44,7 @@ CREATE TABLE IF NOT EXISTS students (
     last_name       TEXT NOT NULL,
     class_id        INTEGER REFERENCES classes(id),
     gender          TEXT,                     -- Female, Male, Other (optional)
+    email           TEXT,
     username        TEXT UNIQUE,
     password_hash   TEXT,
     active          INTEGER NOT NULL DEFAULT 1,
@@ -192,8 +193,9 @@ def init_db(path=DB_PATH):
         conn.executescript(SCHEMA)
         # newer columns: added to older databases without touching their data
         cols = [r["name"] for r in conn.execute("PRAGMA table_info(students)")]
-        if "gender" not in cols:
-            conn.execute("ALTER TABLE students ADD COLUMN gender TEXT")
+        for col in ("gender", "email"):
+            if col not in cols:
+                conn.execute(f"ALTER TABLE students ADD COLUMN {col} TEXT")
     conn.close()
 
 

@@ -915,6 +915,12 @@ def teachers_section():
 GENDERS = ["Female", "Male", "Other"]
 
 
+def _email_ok(text):
+    """Simple check: something@something.something"""
+    import re
+    return re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", text.strip()) is not None
+
+
 def _name(s):
     return f"{s['first_name']} {s['last_name']}"
 
@@ -930,7 +936,8 @@ def student_view_dialog(s):
     info = deletion_summary("students", s["_id"])
     parents = parents_of(s["_id"])
     status = badge("ACTIVE", "green") if s["active"] != "no" else badge("INACTIVE", "grey")
-    left = (_field("Name", html.escape(_name(s))) + _field("Gender", html.escape(s["gender"] or "—"))
+    left = (_field("Name", html.escape(_name(s))) + _field("Email", html.escape(s["email"] or "—"))
+            + _field("Gender", html.escape(s["gender"] or "—"))
             + _field("Class", html.escape(s["class"])) + _field("Status", status))
     right = (_field("Username", html.escape(s["username"] or "No login yet"))
              + _field("Surveys submitted", info["submitted"]) + _field("Help requests", info["help"])
@@ -948,12 +955,16 @@ def student_edit_dialog(s):
         e1, e2 = st.columns(2)
         first = e1.text_input("First name *", value=s["first_name"])
         last = e2.text_input("Last name *", value=s["last_name"])
+        email = st.text_input("Email", value=s["email"], placeholder="student@gmail.com")
         gender = e1.selectbox("Gender", GENDERS, index=GENDERS.index(s["gender"]) if s["gender"] in GENDERS else 0)
         cls = e2.selectbox("Class *", CLASSES, index=CLASSES.index(s["class"]) if s["class"] in CLASSES else 0)
         active = st.selectbox("Status", ["Active", "Inactive"], index=0 if s["active"] != "no" else 1)
         if st.form_submit_button("💾 Save changes", type="primary"):
+            if email.strip() and not _email_ok(email):
+                st.error("Please enter a valid email address, e.g. name@gmail.com")
+                return
             try:
-                update_student(s["_id"], first, last, cls, active == "Active", gender=gender)
+                update_student(s["_id"], first, last, cls, active == "Active", gender=gender, email=email.strip())
                 st.session_state["people_msg"] = ("ok", f"{first} {last} was updated.")
                 st.rerun()
             except NotAllowed as problem:
@@ -1019,14 +1030,19 @@ def add_student_dialog():
         a, b = st.columns(2)
         fn = a.text_input("First name *")
         ln = b.text_input("Last name *")
+        email = st.text_input("Email", placeholder="student@gmail.com")
         gender = a.selectbox("Gender", GENDERS)
         cl = b.selectbox("Class *", CLASSES)
         if st.form_submit_button("Add student", type="primary"):
             if not fn.strip() or not ln.strip():
                 st.error("Please fill in the first and last name.")
                 return
+            if email.strip() and not _email_ok(email):
+                st.error("Please enter a valid email address, e.g. name@gmail.com")
+                return
             students = load_data(STUDENTS_FILE, STUDENT_COLS)
-            new = pd.DataFrame([{"first_name": fn.strip(), "last_name": ln.strip(), "class": cl, "gender": gender}])
+            new = pd.DataFrame([{"first_name": fn.strip(), "last_name": ln.strip(), "class": cl, "gender": gender,
+                                 "email": email.strip()}])
             save_data(pd.concat([students, new], ignore_index=True), STUDENTS_FILE)
             st.session_state["people_msg"] = ("ok", f"{fn} {ln} was added. Create a login in 'Student logins'.")
             st.rerun()
@@ -1066,7 +1082,8 @@ def students_section():
 
     view = students.copy()
     if search:
-        view = view[(view["first_name"] + " " + view["last_name"]).str.contains(search, case=False, regex=False)]
+        view = view[(view["first_name"] + " " + view["last_name"] + " " + view["email"])
+                    .str.contains(search, case=False, regex=False)]
     if cls != "All Classes":
         view = view[view["class"] == cls]
     if gen != "All Genders":
@@ -1076,7 +1093,7 @@ def students_section():
 
     links = parent_link_counts()
     export = pd.DataFrame({
-        "Student": view["first_name"] + " " + view["last_name"], "Gender": view["gender"],
+        "Student": view["first_name"] + " " + view["last_name"], "Email": view["email"], "Gender": view["gender"],
         "Class": view["class"], "Status": view["active"].map(lambda a: "Inactive" if a == "no" else "Active"),
         "Parents linked": [links.get(str(i), 0) for i in view["_id"]],
     })
@@ -1094,7 +1111,9 @@ def students_section():
         with st.container(key=f"vm_row_s{s['_id']}"):
             c = st.columns(widths, vertical_alignment="center")
             initial = html.escape((s["first_name"] or "?")[0].upper())
-            c[0].markdown(f'<span class="vm-avatar-sm">{initial}</span> <b>{html.escape(_name(s))}</b>',
+            mail = f"<br><span style='color:#6B7488;font-size:0.78rem;margin-left:38px'>{html.escape(s['email'])}</span>" \
+                if s["email"] else ""
+            c[0].markdown(f'<span class="vm-avatar-sm">{initial}</span> <b>{html.escape(_name(s))}</b>{mail}',
                           unsafe_allow_html=True)
             c[1].write(s["gender"] or "—")
             c[2].write(s["class"])

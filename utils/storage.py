@@ -43,7 +43,7 @@ LOAD_SQL = {
         FROM teachers t LEFT JOIN subjects s ON s.id = t.subject_id ORDER BY t.id""",
     STUDENTS_FILE: """
         SELECT st.id AS _id, st.first_name, st.last_name, COALESCE(c.name, '') AS class,
-               COALESCE(st.gender, '') AS gender,
+               COALESCE(st.gender, '') AS gender, COALESCE(st.email, '') AS email,
                COALESCE(st.username, '') AS username, COALESCE(st.password_hash, '') AS password,
                CASE st.active WHEN 1 THEN 'yes' ELSE 'no' END AS active, st.session_version
         FROM students st LEFT JOIN classes c ON c.id = st.class_id ORDER BY st.id""",
@@ -148,7 +148,10 @@ def _save_people(conn, df, table):
                  else _get_or_add(conn, "classes", r.get("class", "")))
         group_col = "subject_id" if is_teacher else "class_id"
         email = r.get("email", "") if is_teacher else None
-        extra_col, extra_val = ("email", email) if is_teacher else ("gender", r.get("gender", "") or None)
+        if is_teacher:
+            extra = {"email": email}
+        else:
+            extra = {"gender": r.get("gender", "") or None, "email": r.get("email", "") or None}
         if r["_id"]:
             pid = int(r["_id"])
             old = conn.execute(f"SELECT password_hash, {group_col} AS g FROM {table} WHERE id = ?",
@@ -160,9 +163,9 @@ def _save_people(conn, df, table):
             conn.execute(
                 f"UPDATE {table} SET first_name = ?, last_name = ?, {group_col} = ?, username = ?, "
                 f"password_hash = ?, active = ?, session_version = session_version + ?"
-                + f", {extra_col} = ? WHERE id = ?",
-                (r["first_name"], r["last_name"], group, r.get("username", "") or None, new_pw, active, bump,
-                 extra_val, pid))
+                + "".join(f", {c} = ?" for c in extra) + " WHERE id = ?",
+                (r["first_name"], r["last_name"], group, r.get("username", "") or None, new_pw, active, bump)
+                + tuple(extra.values()) + (pid,))
             if is_teacher and old["g"] != group:
                 conn.execute("DELETE FROM teacher_classes WHERE teacher_id = ?", (pid,))
                 _assign_all_classes(conn, pid, group)
@@ -170,8 +173,8 @@ def _save_people(conn, df, table):
             cols = ["first_name", "last_name", group_col, "username", "password_hash", "active"]
             vals = [r["first_name"], r["last_name"], group, r.get("username", "") or None,
                     r.get("password", "") or None, active]
-            cols.append(extra_col)
-            vals.append(extra_val)
+            cols += list(extra)
+            vals += list(extra.values())
             pid = conn.execute(f"INSERT INTO {table} ({', '.join(cols)}) VALUES ({', '.join('?' * len(cols))})",
                                vals).lastrowid
             if is_teacher:
@@ -682,7 +685,7 @@ def set_teacher_classes(teacher_id, class_names, actor="host"):
     _run(action)
 
 
-def update_student(student_id, first_name, last_name, class_name, active, gender=None, actor="host"):
+def update_student(student_id, first_name, last_name, class_name, active, gender=None, email=None, actor="host"):
     if not first_name.strip() or not last_name.strip():
         raise NotAllowed("Please fill in the first and last name.")
 
@@ -691,9 +694,9 @@ def update_student(student_id, first_name, last_name, class_name, active, gender
         if old is None:
             raise NotAllowed("Student not found.")
         conn.execute("UPDATE students SET first_name = ?, last_name = ?, class_id = ?, active = ?, "
-                     "gender = COALESCE(?, gender) WHERE id = ?",
+                     "gender = COALESCE(?, gender), email = COALESCE(?, email) WHERE id = ?",
                      (first_name.strip(), last_name.strip(), _get_or_add(conn, "classes", class_name),
-                      1 if active else 0, gender or None, int(student_id)))
+                      1 if active else 0, gender or None, email, int(student_id)))
         log_action(conn, actor, "edit_student", "student", student_id,
                    "disabled" if (old["active"] and not active) else "")
     _run(action)
