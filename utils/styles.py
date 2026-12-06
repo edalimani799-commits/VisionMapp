@@ -60,6 +60,10 @@ def apply_styles():
     section[data-testid="stSidebar"] .stButton > button {{ background:rgba(255,255,255,0.06); color:#FFFFFF;
         border:1px solid rgba(255,255,255,0.12); border-radius:10px; width:100%; }}
     section[data-testid="stSidebar"] .stButton > button:hover {{ background:rgba(255,255,255,0.14); }}
+    section[data-testid="stSidebar"] .stButton > button {{ justify-content:flex-start; text-align:left; margin-bottom:-6px; }}
+    section[data-testid="stSidebar"] .stButton > button[kind="primary"],
+    section[data-testid="stSidebar"] button[data-testid="stBaseButton-primary"] {{
+        background:rgba(255,255,255,0.18); border-left:4px solid var(--vm-green); font-weight:700; }}
     .vm-brand {{ display:flex; align-items:center; gap:10px; font-weight:800; font-size:1.15rem; color:#FFFFFF !important;
         padding:4px 0 14px 0; border-bottom:1px solid rgba(255,255,255,0.10); }}
     .vm-profile {{ text-align:center; padding:18px 0 14px 0; }}
@@ -93,14 +97,14 @@ def apply_styles():
     .vm-welcome .clock span {{ color:#C9D4EE; font-size:0.82rem; }}
 
     /* ---------- statistic cards ---------- */
-    .vm-cards {{ display:grid; grid-template-columns:repeat(auto-fill,minmax(190px,1fr)); gap:14px; margin-bottom:18px; }}
-    .vm-card {{ border-radius:12px; padding:16px 18px; color:#FFFFFF; display:flex; gap:14px; align-items:center;
+    .vm-stats {{ display:grid; grid-template-columns:repeat(auto-fill,minmax(190px,1fr)); gap:14px; margin-bottom:18px; }}
+    .vm-stat {{ border-radius:12px; padding:16px 18px; color:#FFFFFF; display:flex; gap:14px; align-items:center;
         box-shadow:0 4px 12px rgba(15,37,87,0.12); min-height:86px; }}
-    .vm-card .icon {{ width:44px; height:44px; border-radius:10px; background:rgba(255,255,255,0.18);
+    .vm-stat .icon {{ width:44px; height:44px; border-radius:10px; background:rgba(255,255,255,0.18);
         display:flex; align-items:center; justify-content:center; font-size:1.35rem; flex-shrink:0; }}
-    .vm-card .num {{ font-size:1.55rem; font-weight:800; line-height:1.1; }}
-    .vm-card .lbl {{ font-size:0.72rem; font-weight:700; letter-spacing:0.6px; text-transform:uppercase; opacity:0.95; }}
-    .vm-card .sub {{ font-size:0.72rem; opacity:0.85; margin-top:2px; }}
+    .vm-stat .num {{ font-size:1.55rem; font-weight:800; line-height:1.1; }}
+    .vm-stat .lbl {{ font-size:0.72rem; font-weight:700; letter-spacing:0.6px; text-transform:uppercase; opacity:0.95; }}
+    .vm-stat .sub {{ font-size:0.72rem; opacity:0.85; margin-top:2px; }}
 
     /* ---------- arrow-shaped status tabs ---------- */
     .vm-steps {{ display:flex; margin:4px 0 16px 0; }}
@@ -115,10 +119,10 @@ def apply_styles():
         letter-spacing:0.6px; text-transform:uppercase; }}
     .vm-table td {{ padding:11px 12px; border-bottom:1px solid var(--vm-border); color:var(--vm-text); }}
     .vm-table tr:hover td {{ background:#F6F8FC; }}
-    .vm-badge {{ display:inline-block; padding:3px 10px; border-radius:20px; font-size:0.72rem; font-weight:700; }}
-    .vm-badge.green {{ background:#E3F6E8; color:#1C8A3B; }} .vm-badge.red {{ background:#FDE7E7; color:#C62828; }}
-    .vm-badge.grey {{ background:#EEF0F4; color:#5C6577; }} .vm-badge.blue {{ background:#E2F1FB; color:#1B7DB0; }}
-    .vm-badge.orange {{ background:#FDF1DE; color:#B86E00; }} .vm-badge.purple {{ background:#EFE7FD; color:#5B2DB8; }}
+    .vm-pill {{ display:inline-block; padding:3px 10px; border-radius:20px; font-size:0.72rem; font-weight:700; }}
+    .vm-pill.green {{ background:#E3F6E8; color:#1C8A3B; }} .vm-pill.red {{ background:#FDE7E7; color:#C62828; }}
+    .vm-pill.grey {{ background:#EEF0F4; color:#5C6577; }} .vm-pill.blue {{ background:#E2F1FB; color:#1B7DB0; }}
+    .vm-pill.orange {{ background:#FDF1DE; color:#B86E00; }} .vm-pill.purple {{ background:#EFE7FD; color:#5B2DB8; }}
 
     /* ---------- white boxes, buttons, inputs ---------- */
     div[data-testid="stForm"], div[data-testid="stDataFrame"], .js-plotly-plot, div[data-testid="stExpander"] {{
@@ -192,10 +196,10 @@ def stat_cards(cards):
         num, label, colour, icon = card[:4]
         sub = card[4] if len(card) > 4 else ""
         bg = CARD_COLOURS.get(colour, colour)
-        parts.append(f'<div class="vm-card" style="background:{bg}"><div class="icon">{icon}</div>'
+        parts.append(f'<div class="vm-stat" style="background:{bg}"><div class="icon">{icon}</div>'
                      f'<div><div class="num">{_e(num)}</div><div class="lbl">{_e(label)}</div>'
                      f'{f"<div class=sub>{_e(sub)}</div>" if sub else ""}</div></div>')
-    st.markdown(f'<div class="vm-cards">{"".join(parts)}</div>', unsafe_allow_html=True)
+    st.markdown(f'<div class="vm-stats">{"".join(parts)}</div>', unsafe_allow_html=True)
 
 
 def status_tabs(steps):
@@ -206,7 +210,7 @@ def status_tabs(steps):
 
 
 def badge(text, colour="grey"):
-    return f'<span class="vm-badge {colour}">{_e(text)}</span>'
+    return f'<span class="vm-pill {colour}">{_e(text)}</span>'
 
 
 def sidebar_profile(name, role, icon):
