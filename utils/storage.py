@@ -1052,13 +1052,10 @@ def load_classes():
 
 
 def academic_year_text(text):
-    """'2026', '2026-', '2026/', '2026/27', '2026-27' and '2026-2027' all become '2026-2027'."""
+    """'2026/2027', '2026-2027' or '2026 / 2027' -> '2026/2027'. Anything else is returned unchanged."""
     import re
-    m = re.fullmatch(r"\s*(\d{4})\s*(?:[-/]\s*(\d{2}|\d{4})?)?\s*", str(text or ""))
-    if not m:
-        return str(text or "").strip()
-    start = int(m.group(1))
-    return f"{start}-{start + 1}"
+    m = re.fullmatch(r"\s*(\d{4})\s*[-/]\s*(\d{4})\s*", str(text or ""))
+    return f"{m.group(1)}/{m.group(2)}" if m else str(text or "").strip()
 
 
 def save_class(level, section, academic_year, class_teacher_id, status, class_id=None, actor="host"):
@@ -1068,10 +1065,11 @@ def save_class(level, section, academic_year, class_teacher_id, status, class_id
     if not str(level).strip() or not str(section).strip():
         raise NotAllowed("Please choose the class level and the section.")
     if not academic_year.strip():
-        raise NotAllowed("Please write the academic year, e.g. 2026-2027.")
+        raise NotAllowed("Please write the academic year, e.g. 2026 / 2027.")
     import re
-    if not re.fullmatch(r"\d{4}-\d{4}", academic_year):
-        raise NotAllowed("Please write the academic year like 2026 or 2026-2027.")
+    m = re.fullmatch(r"(\d{4})/(\d{4})", academic_year)
+    if not m or int(m.group(2)) != int(m.group(1)) + 1:
+        raise NotAllowed("Please write the academic year like 2026 / 2027 (the second year is the next year).")
 
     def action(conn):
         same = conn.execute("SELECT id FROM classes WHERE name = ?", (name,)).fetchone()

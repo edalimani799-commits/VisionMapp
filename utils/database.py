@@ -14,7 +14,7 @@ import sqlite3
 
 DB_PATH = os.path.join("data", "visionmap.db")
 DEFAULT_CLASSES = ["1A", "1B", "2A", "2B", "3A", "3B", "4A", "4B"]
-ACADEMIC_YEAR = "2026-2027"
+ACADEMIC_YEAR = "2026/2027"
 # school subjects (Yahya Kemal College / North Macedonia curriculum). The Admin can use any of them.
 DEFAULT_SUBJECTS = ["Mathematics", "Physics", "Chemistry", "Biology", "English", "Turkish", "German",
                     "Macedonian", "Albanian", "History", "Geography", "IT", "Programming", "Art", "Music",
@@ -241,6 +241,7 @@ def init_db(path=DB_PATH):
             conn.execute("INSERT OR IGNORE INTO classes (name) VALUES (?)", (name,))
         conn.execute("UPDATE classes SET section = substr(name, -1) WHERE section IS NULL")
         conn.execute("UPDATE classes SET academic_year = ? WHERE academic_year IS NULL", (ACADEMIC_YEAR,))
+        conn.execute("UPDATE classes SET academic_year = replace(academic_year, '-', '/')")  # 2026-2027 -> 2026/2027
         conn.execute("UPDATE classes SET status = 'active' WHERE status IS NULL")
         # support plans: the Admin decides which action plans parents may see; parents' email setting
         if "visible_to_parents" not in [r["name"] for r in conn.execute("PRAGMA table_info(action_plans)")]:

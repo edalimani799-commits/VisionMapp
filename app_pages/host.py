@@ -1609,11 +1609,21 @@ def _class_form(prefix, c=None):
                           index=CLASS_SECTIONS.index(c["section"]) if c is not None and c["section"] in CLASS_SECTIONS else 0,
                           key=f"{prefix}_section")
     st.caption("Class + Section must be unique, for example 3A.")
-    year = a.text_input("Academic year *", value=c["academic_year"] if c is not None else ACADEMIC_YEAR,
-                        key=f"{prefix}_year", help="Type only the first year, e.g. 2026 or 2026/ - "
-                                                   "the second year is added automatically.")
-    if year.strip():
-        a.caption(f"Will be saved as **{academic_year_text(year)}**")
+    old = academic_year_text(c["academic_year"] if c is not None else ACADEMIC_YEAR).split("/")
+    with a:
+        st.markdown("<div style='font-size:0.875rem;margin-bottom:-12px'>Academic year *</div>",
+                    unsafe_allow_html=True)
+        y1, slash, y2 = st.columns([5, 1, 5], vertical_alignment="bottom")
+        first = y1.text_input("From", value=old[0] if len(old) == 2 else "", max_chars=4,
+                              placeholder="2026", key=f"{prefix}_y1", label_visibility="collapsed")
+        slash.markdown("<div style='font-size:1.6rem;font-weight:700;text-align:center;color:#0F2557'>/</div>",
+                       unsafe_allow_html=True)
+        second = y2.text_input("To", value=old[1] if len(old) == 2 else "", max_chars=4,
+                               placeholder="2027", key=f"{prefix}_y2", label_visibility="collapsed")
+        ok = first.isdigit() and second.isdigit() and len(first) == 4 and int(second) == int(first) + 1
+        if (first or second) and not ok:
+            st.warning("Write the academic year like 2026 / 2027 (4 digits each, the second year is the next year).")
+    year = f"{first.strip()}/{second.strip()}"
     cur = ids.index(c["class_teacher_id"]) if c is not None and c["class_teacher_id"] in ids else 0
     teacher = b.selectbox("Class teacher", names, index=cur, key=f"{prefix}_teacher")
     status = a.selectbox("Status", ["active", "inactive"],
