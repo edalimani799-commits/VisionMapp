@@ -1051,13 +1051,27 @@ def load_classes():
     return df.astype(str)
 
 
+def academic_year_text(text):
+    """'2026', '2026-', '2026/', '2026/27', '2026-27' and '2026-2027' all become '2026-2027'."""
+    import re
+    m = re.fullmatch(r"\s*(\d{4})\s*(?:[-/]\s*(\d{2}|\d{4})?)?\s*", str(text or ""))
+    if not m:
+        return str(text or "").strip()
+    start = int(m.group(1))
+    return f"{start}-{start + 1}"
+
+
 def save_class(level, section, academic_year, class_teacher_id, status, class_id=None, actor="host"):
     """Adds or edits a class. The name is level + section, e.g. '3A' (must be unique)."""
     name = f"{str(level).strip()}{str(section).strip()}".upper()
+    academic_year = academic_year_text(academic_year)
     if not str(level).strip() or not str(section).strip():
         raise NotAllowed("Please choose the class level and the section.")
     if not academic_year.strip():
         raise NotAllowed("Please write the academic year, e.g. 2026-2027.")
+    import re
+    if not re.fullmatch(r"\d{4}-\d{4}", academic_year):
+        raise NotAllowed("Please write the academic year like 2026 or 2026-2027.")
 
     def action(conn):
         same = conn.execute("SELECT id FROM classes WHERE name = ?", (name,)).fetchone()

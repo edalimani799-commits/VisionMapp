@@ -132,7 +132,7 @@ def parent_page():
         messages_box("parent", me["id"])
         stat_cards([
             (f"{child['first_name']} {child['last_name']}", "Child", "navy", "🎓", f"Class {child['class']}"),
-            (child["class_teacher"] or "—", "Class teacher", "blue", "⭐", child["academic_year"]),
+            (child["class_teacher"] or "—", "Class teacher", "blue", "✔", child["academic_year"]),
             (len(pending), "Pending surveys", "orange", "⏳"),
             (len(completed), "Completed surveys", "green", "✅"),
         ])

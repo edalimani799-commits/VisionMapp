@@ -25,7 +25,7 @@ from utils.storage import (
     set_teacher_classes, teacher_classes, update_student, log_report_sent,
     all_parents, link_parent, parent_link_counts, parents_of, unlink_parent, use_generic_demo_names,
     add_assignment, assignment_counts, assignments_of, remove_assignment,
-    delete_class, load_classes, save_class,
+    academic_year_text, delete_class, load_classes, save_class,
     answer_password_request, dismiss_password_request, open_password_requests, send_message, sent_messages,
     student_id_by_label, class_sizes, completions_by_survey_class, all_action_plans, set_plan_visible,
     saved_passwords, RELATIONS, children_of, delete_parent, load_parents, parent_logins, reset_parent_password, save_parent,
@@ -1610,7 +1610,10 @@ def _class_form(prefix, c=None):
                           key=f"{prefix}_section")
     st.caption("Class + Section must be unique, for example 3A.")
     year = a.text_input("Academic year *", value=c["academic_year"] if c is not None else ACADEMIC_YEAR,
-                        key=f"{prefix}_year")
+                        key=f"{prefix}_year", help="Type only the first year, e.g. 2026 or 2026/ - "
+                                                   "the second year is added automatically.")
+    if year.strip():
+        a.caption(f"Will be saved as **{academic_year_text(year)}**")
     cur = ids.index(c["class_teacher_id"]) if c is not None and c["class_teacher_id"] in ids else 0
     teacher = b.selectbox("Class teacher", names, index=cur, key=f"{prefix}_teacher")
     status = a.selectbox("Status", ["active", "inactive"],
@@ -1693,7 +1696,7 @@ def classes_section():
         (len(classes), "Classes", "navy", "🏫"),
         (active_n, "Active classes", "green", "✅"),
         (int(classes["students"].astype(int).sum()), "Students in classes", "blue", "🎓"),
-        (int((classes["class_teacher"] != "").sum()), "Class teachers", "orange", "⭐"),
+        (int((classes["class_teacher"] != "").sum()), "Class teachers", "orange", "✔"),
     ])
     years = sorted(classes["academic_year"].unique())
     f1, f2, _ = st.columns([2, 2, 4])
@@ -1726,7 +1729,7 @@ def classes_section():
             r[0].markdown(f"**Class {html.escape(c['name'])}**")
             r[1].markdown(badge(c["academic_year"] or "—", "blue"), unsafe_allow_html=True)
             r[2].write(f"{c['active_students']} / {c['students']}")
-            r[3].markdown(f"⭐ {html.escape(c['class_teacher'])}" if c["class_teacher"] else "—")
+            r[3].markdown(f"✅ {html.escape(c['class_teacher'])}" if c["class_teacher"] else "—")
             r[4].markdown(badge(c["teachers"], "purple"), unsafe_allow_html=True)
             r[5].markdown(badge("ACTIVE", "green") if c["status"] != "inactive" else badge("INACTIVE", "grey"),
                           unsafe_allow_html=True)
