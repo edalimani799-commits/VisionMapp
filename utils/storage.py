@@ -1052,10 +1052,17 @@ def load_classes():
 
 
 def academic_year_text(text):
-    """'2026/2027', '2026-2027' or '2026 / 2027' -> '2026/2027'. Anything else is returned unchanged."""
+    """'2026', '2026/', '2026-', '2026/27', '2026-2027' and '2026/2027' all become '2026/2027'.
+    Anything else is returned unchanged (and is refused when saving)."""
     import re
-    m = re.fullmatch(r"\s*(\d{4})\s*[-/]\s*(\d{4})\s*", str(text or ""))
-    return f"{m.group(1)}/{m.group(2)}" if m else str(text or "").strip()
+    m = re.fullmatch(r"\s*(\d{4})\s*(?:[-/]\s*(\d{2}|\d{4})?)?\s*", str(text or ""))
+    if not m:
+        return str(text or "").strip()
+    start = int(m.group(1))
+    end = m.group(2)
+    if end and len(end) == 4:
+        return f"{start}/{end}"          # checked when saving: must be the next year
+    return f"{start}/{start + 1}"
 
 
 def save_class(level, section, academic_year, class_teacher_id, status, class_id=None, actor="host"):
