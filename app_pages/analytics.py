@@ -1,5 +1,5 @@
 """
-VisionMapp – Admin Analytics.
+VisionMap AI – Admin Analytics.
 
 Rules on this page:
   - Every number is calculated by the app from the database (no AI, nothing invented).
@@ -15,7 +15,7 @@ import streamlit as st
 
 from utils.config import COMPLETION_COLS, COMPLETIONS_FILE, RESPONSE_COLS, RESPONSES_FILE, SURVEY_COLS, SURVEYS_FILE
 from utils.storage import class_sizes, load_data
-from utils.styles import GREEN, NAVY, ORANGE, RED, page_title, stat_cards
+from utils.styles import plural, GREEN, NAVY, ORANGE, RED, page_title, stat_cards
 
 MIN = 5  # smallest group that may be shown
 ANSWER_COLOURS = {"Yes, completely": GREEN, "Partly": ORANGE, "No": RED}
@@ -100,12 +100,12 @@ def analytics_section():
         (len(data), "RESPONSES", "navy", "💬", f"{start:%d %b} – {end:%d %b %Y}"),
         (data["survey_id"].nunique(), "SURVEYS", "purple", "📝", subject),
         (f"{yes_pct}%" if yes_pct is not None else "–", "UNDERSTOOD COMPLETELY", "green", "✅",
-         f"based on {len(understood)} responses" if yes_pct is not None else "not enough responses"),
+         f"based on {plural(len(understood), 'response')}" if yes_pct is not None else "not enough responses"),
         (f"{round(total_answered / total_expected * 100)}%" if total_expected else "–", "PARTICIPATION", "orange", "👥",
          f"{total_answered} of {total_expected} expected answers"),
     ])
     if len(data) < MIN:
-        st.warning(f"🔒 Only {len(data)} responses match these filters. At least {MIN} are needed for charts.")
+        st.warning(f"🔒 Only {plural(len(data), 'response')} match these filters. At least {MIN} are needed for charts.")
         return
 
     # ---------------- 1. class comparison ----------------
@@ -149,7 +149,7 @@ def analytics_section():
                               "subject": ""})
         fig.update_yaxes(range=[0, 100])
         st.plotly_chart(_layout(fig), use_container_width=True)
-        st.caption(f"Based on {int(weekly['n'].sum())} responses.")
+        st.caption(f"Based on {plural(int(weekly['n'].sum()), 'response')}.")
     _small_warning([f"{r['subject']} (week of {r['week']:%d %b})" for _, r in too_small.iterrows()], "weeks")
 
     # ---------------- 3. participation ----------------

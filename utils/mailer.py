@@ -46,15 +46,15 @@ def send_report(to_address, teacher_name, pdf_bytes, filename):
         raise MailUnavailable("This is a demo address (@example.com). Use a real email address to send.")
 
     msg = EmailMessage()
-    msg["Subject"] = "Your VisionMapp lesson feedback report"
-    msg["From"] = f"VisionMapp <{sender}>"
+    msg["Subject"] = "Your VisionMap AI lesson feedback report"
+    msg["From"] = f"VisionMap AI <{sender}>"
     msg["To"] = to_address.strip()
     msg.set_content(
         f"Dear {teacher_name},\n\n"
-        "Attached is your VisionMapp report with the anonymous feedback from your students.\n"
+        "Attached is your VisionMap AI report with the anonymous feedback from your students.\n"
         "All numbers are calculated from real survey answers. No student names are included.\n\n"
         "The report is meant to help you plan your next lessons. It is not an evaluation of you.\n\n"
-        "Best wishes,\nThe school administration (VisionMapp)")
+        "Best wishes,\nThe school administration (VisionMap AI)")
     msg.add_attachment(pdf_bytes, maintype="application", subtype="pdf", filename=filename)
     try:
         with smtplib.SMTP_SSL(SMTP_HOST, SMTP_PORT, context=ssl.create_default_context(), timeout=30) as server:

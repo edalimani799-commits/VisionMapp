@@ -41,9 +41,9 @@ DIFFICULT = {
 # Starting level of understanding, how it changes each school day, and class differences
 BASE_YES = {"Turkish": 0.72, "Mathematics": 0.40, "English": 0.55}
 TREND = {"Turkish": -0.012, "Mathematics": 0.012, "English": 0.004}
-CLASS_SHIFT = {"1A": 0.05, "1B": -0.15, "2A": 0.0, "2B": 0.05}
+CLASS_SHIFT = {"1A": 0.05, "1B": -0.15, "2A": 0.0, "2B": 0.05, "3A": 0.10, "3B": -0.05, "4A": 0.0, "4B": -0.10}
 # how often each class answers surveys (1.0 = very often): makes the participation map realistic
-ENGAGE = {"1A": 1.0, "1B": 0.75, "2A": 0.9, "2B": 0.35}
+ENGAGE = {"1A": 1.0, "1B": 0.75, "2A": 0.9, "2B": 0.35, "3A": 0.95, "3B": 0.6, "4A": 0.8, "4B": 0.45}
 
 
 def school_days(start, end):
@@ -166,5 +166,72 @@ def main():
           f"{n_completions} completion records and {min(len(recent), 4)} help requests.")
 
 
+def expand():
+    """ADDS demo data without deleting anything:
+    - every class gets 15-20 demo students (Student N Demo, studentN@example.com, no login yet)
+    - the Turkish, Mathematics and English teachers also teach the classes 3A-4B
+    - the weekly demo surveys are also sent to 3A-4B, and students who have not answered yet
+      answer them at a different rate per class (ENGAGE), so participation looks realistic."""
+    init_db()
+    conn = get_conn()
+    today = datetime.now().replace(hour=0, minute=0, second=0, microsecond=0)
+    first_day = today - timedelta(days=today.weekday(), weeks=WEEKS)
+    class_id = {r["name"]: r["id"] for r in conn.execute("SELECT id, name FROM classes")}
+    added_students = added_answers = 0
+    with conn:
+        # 1) 15-20 students in every class
+        number = max([int(r["first_name"].split()[-1]) for r in conn.execute(
+            "SELECT first_name FROM students WHERE first_name LIKE 'Student %'") if r["first_name"].split()[-1].isdigit()]
+            or [0])
+        for name, cid in sorted(class_id.items()):
+            have = conn.execute("SELECT COUNT(*) FROM students WHERE class_id = ? AND active = 1", (cid,)).fetchone()[0]
+            target = random.randint(15, 20)
+            for _ in range(max(0, target - have)):
+                number += 1
+                conn.execute("INSERT INTO students (first_name, last_name, class_id, active, gender, email) "
+                             "VALUES (?, 'Demo', ?, 1, ?, ?)", (f"Student {number}", cid,
+                                                                 "Female" if number % 2 else "Male",
+                                                                 f"student{number}@example.com"))
+                added_students += 1
+        # 2) every subject teacher of 1A also teaches its subject in all classes
+        for r in conn.execute("SELECT DISTINCT teacher_id, subject_id FROM teacher_classes WHERE class_id = ?",
+                              (class_id.get("1A"),)).fetchall():
+            for cid in class_id.values():
+                conn.execute("INSERT OR IGNORE INTO teacher_classes VALUES (?, ?, ?)", (r["teacher_id"], cid, r["subject_id"]))
+        # 3) weekly demo surveys go to every class; missing students answer at their class rate
+        students = conn.execute("SELECT st.id, c.name AS cls FROM students st JOIN classes c ON c.id = st.class_id "
+                                "WHERE st.active = 1").fetchall()
+        surveys = conn.execute("SELECT sv.id, sv.subject_id, sv.teacher_id, sv.created_at, sv.deadline, "
+                               "sb.name AS subject FROM surveys sv JOIN subjects sb ON sb.id = sv.subject_id "
+                               "WHERE sv.id LIKE 'DEMO-%'").fetchall()
+        for sv in surveys:
+            for cid in class_id.values():
+                conn.execute("INSERT OR IGNORE INTO survey_classes VALUES (?, ?)", (sv["id"], cid))
+            done = {r[0] for r in conn.execute("SELECT student_id FROM completions WHERE survey_id = ?", (sv["id"],))}
+            start = datetime.strptime(sv["created_at"][:10], "%Y-%m-%d")
+            end = min(today - timedelta(days=1), datetime.strptime(sv["deadline"][:10], "%Y-%m-%d"))
+            days = school_days(start, end)
+            if not days:
+                continue
+            for st in students:
+                if st["id"] in done or random.random() > 0.85 * ENGAGE.get(st["cls"], 0.7):
+                    continue
+                day = random.choice(days)
+                moment = day.replace(hour=random.randint(9, 15), minute=random.randint(0, 59))
+                conn.execute("INSERT INTO completions (survey_id, student_id, class_id, subject_id, submitted_at) "
+                             "VALUES (?, ?, ?, ?, ?)", (sv["id"], st["id"], class_id[st["cls"]], sv["subject_id"],
+                                                        f"{moment:%Y-%m-%d %H:%M:%S}"))
+                conn.execute("INSERT INTO responses (id, survey_id, class_id, subject_id, teacher_id, answered_on, answers) "
+                             "VALUES (?, ?, ?, ?, ?, ?, ?)",
+                             (secrets.randbits(62), sv["id"], class_id[st["cls"]], sv["subject_id"], sv["teacher_id"],
+                              f"{day:%Y-%m-%d}", json.dumps(answer(sv["subject"], st["cls"], (day - first_day).days))))
+                added_answers += 1
+        conn.execute("INSERT INTO audit_log (actor, action, details) VALUES ('system', 'make_demo', ?)",
+                     (f"expanded: {added_students} demo students, {added_answers} demo responses",))
+    conn.close()
+    print(f"Done! Added {added_students} demo students and {added_answers} demo answers.")
+
+
 if __name__ == "__main__":
-    main()
+    import sys
+    expand() if "--expand" in sys.argv else main()

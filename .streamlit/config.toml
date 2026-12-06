@@ -12,3 +12,7 @@ font = "sans serif"
 [server]
 fileWatcherType = "poll"
 runOnSave = true
+
+# Streamlit toolbar: no Deploy button, only the minimum
+[client]
+toolbarMode = "minimal"

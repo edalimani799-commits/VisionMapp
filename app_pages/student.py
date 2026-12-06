@@ -104,9 +104,11 @@ def survey_form(survey, form_key, old=None):
                 ticks = [o for o in q["options"]
                          if st.checkbox(o, value=o in picked_before, key=f"{form_key}_{key}_{o}")]
                 answers[key] = "; ".join(ticks)
-            elif q["type"] == "scale":
-                start = int(before) if before.isdigit() else 3
-                answers[key] = str(st.slider(label, 1, 5, start, key=f"{form_key}_{key}"))
+            elif q["type"] == "scale":  # no answer is chosen for the student: they pick 1-5 themselves
+                scale = ["1", "2", "3", "4", "5"]
+                pick = st.radio(label if "1 =" in label else label + "  (1 = low, 5 = high)", scale, horizontal=True,
+                                index=scale.index(before) if before in scale else None, key=f"{form_key}_{key}")
+                answers[key] = pick
             else:  # short answer, or paragraph (a bigger box)
                 answers[key] = st.text_area(label, value=before, max_chars=MAX_ANSWER_CHARS,
                                             height=160 if q["type"] == "paragraph" else None,
@@ -114,14 +116,14 @@ def survey_form(survey, form_key, old=None):
                 st.caption(f"⚠️ Do not write your name or personal information. Maximum {MAX_ANSWER_CHARS} characters.")
         wants_help = False
         if old is None:
-            wants_help = st.checkbox("🆘 I would like extra help. The school may contact me.")
+            wants_help = st.checkbox(":material/support: I would like extra help. The school may contact me.")
         sent = st.form_submit_button("Submit" if old is None else "Save changes")
 
     if not sent:
         return None
-    missing = [k for k in q_keys if QUESTION_BANK[k]["type"] in ("choice", "yesno") and answers[k] is None]
+    missing = [k for k in q_keys if QUESTION_BANK[k]["type"] in ("choice", "yesno", "scale") and answers[k] is None]
     if missing:
-        st.warning("Please answer all multiple-choice questions.")
+        st.warning("Please answer all multiple-choice and rating questions.")
         return None
     return answers, wants_help
 
@@ -216,12 +218,12 @@ def student_page():
                 st.markdown(f"**{s['title']}** · {s['subject']} · Teacher: {s['teacher'] or '–'}  \n"
                             f"Topic: {s['topic']} · Sent: {s['created'][:10]}  \n{status}")
                 if s["survey_id"] not in done_ids and is_open(s, now_s):
-                    if st.button("📝 Open survey", key=f"open_{tab}_{s['survey_id']}"):
+                    if st.button(":material/edit_note: Open survey", key=f"open_{tab}_{s['survey_id']}"):
                         st.query_params["survey"] = s["survey_id"]
                         st.rerun()
                 st.divider()
 
-        t_all, t_done, t_pending = st.tabs(["All surveys", "✅ Completed", "⏳ Pending"])
+        t_all, t_done, t_pending = st.tabs(["All surveys", ":material/check_circle: Completed", ":material/hourglass_top: Pending"])
         with t_all:
             show_list(shown, "all")
         with t_done:

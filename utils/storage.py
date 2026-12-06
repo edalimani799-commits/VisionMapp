@@ -7,6 +7,8 @@ from datetime import datetime, timedelta
 
 import pandas as pd
 
+from utils.styles import plural
+
 from utils.auth import hash_password, new_password
 from utils.config import (
     CLASSES, COMPLETION_COLS, COMPLETIONS_FILE, HELP_FILE, QUESTION_BANK, RESPONSES_FILE,
@@ -483,7 +485,7 @@ def saved_passwords(table, log=True, actor="host"):
     with conn:
         rows = conn.execute(f"SELECT id, password_secret FROM {table}").fetchall()
         if log:
-            log_action(conn, actor, "view_passwords", table[:-1], "", f"{len(rows)} accounts")
+            log_action(conn, actor, "view_passwords", table[:-1], "", f"{plural(len(rows), 'account')}")
     conn.close()
     return {str(r["id"]): unlock(r["password_secret"]) for r in rows}
 
@@ -640,7 +642,7 @@ def delete_survey(survey_id, actor="host"):
         conn.execute("DELETE FROM surveys WHERE id = ?", (survey_id,))  # responses, completions, AI: deleted too
         conn.execute("INSERT INTO deletion_history (display_name, role, deleted_by) VALUES (?, 'survey', ?)",
                      (sv["title"], actor))
-        log_action(conn, actor, "delete_survey", "survey", survey_id, f"{sv['title']} ({n} responses)")
+        log_action(conn, actor, "delete_survey", "survey", survey_id, f"{sv['title']} ({plural(n, 'response')})")
         return n
     return _run(action)
 
@@ -930,7 +932,7 @@ def use_generic_demo_names(actor="host"):
                                  ("Female" if n % 2 else "Male", row["id"]))
                 count += 1
         conn.execute("UPDATE deletion_history SET display_name = NULL WHERE role IN ('student', 'teacher', 'parent')")
-        log_action(conn, actor, "demo_names", "", "", f"{count} accounts")
+        log_action(conn, actor, "demo_names", "", "", f"{plural(count, 'account')}")
     _run(action)
     return count
 

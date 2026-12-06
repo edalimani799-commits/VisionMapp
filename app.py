@@ -7,16 +7,16 @@ from app_pages.teacher import teacher_page
 from utils.config import STUDENTS_FILE, STUDENT_COLS, TEACHERS_FILE, TEACHER_COLS
 from utils.storage import load_data
 from app_pages.parent import parent_name, parent_page
-from utils.styles import CAP_SVG, _html, apply_styles, sidebar_profile
+from utils.styles import BRAND, CAP_SVG, _html, apply_styles, sidebar_profile, svg_icon
 
-st.set_page_config(page_title="VisionMapp", page_icon="🗺️", layout="wide")
+st.set_page_config(page_title="VisionMap AI", page_icon=":material/map:", layout="wide")
 apply_styles()
 
 ROLES = {
     "Admin":   (CAP_SVG, "School administration: accounts, classes, surveys, reports."),
-    "Teacher": ("👩‍🏫", "Your classes' anonymous feedback, insights and action plans."),
-    "Student": ("🎓", "Answer your surveys anonymously and ask for help."),
-    "Parent":  ("👪", "Follow your child's survey participation and support plans."),
+    "Teacher": (svg_icon("teacher", 34, "#fff"), "Your classes' anonymous feedback, insights and action plans."),
+    "Student": (svg_icon("book", 34, "#fff"), "Answer your surveys anonymously and ask for help."),
+    "Parent":  (svg_icon("users", 34, "#fff"), "Follow your child's survey participation and support plans."),
 }
 LOGIN_KEYS = ["parent_user", "parent_version", "host_ok", "teacher_user", "teacher_version", "student_user", "student_version", "last_code"]
 
@@ -45,9 +45,9 @@ def log_out():
 
 def landing():
     """First screen: choose how you want to log in."""
-    st.markdown(_html("""
+    st.markdown(_html(f"""
     <div class="vm-hero">
-      <h1>🗺️ VisionMapp</h1>
+      <h1>{svg_icon("map", 40, "#fff")} {BRAND}</h1>
       <p>Understand Better. Teach Smarter. Improve Together.</p>
       <p style="margin-top:14px;font-size:0.9rem">Anonymous student feedback, turned into clear insights for teachers and schools.</p>
     </div>"""), unsafe_allow_html=True)
@@ -79,7 +79,7 @@ if name:
     sidebar_profile(name, role, icon)
 else:
     sidebar_profile("Not logged in", role, icon)
-    if st.sidebar.button("← Choose another role"):
+    if st.sidebar.button(":material/arrow_back: Choose another role"):
         log_out()
 
 if role == "Admin":

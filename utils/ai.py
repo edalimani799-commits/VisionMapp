@@ -16,6 +16,8 @@ import urllib.error
 import urllib.request
 
 import pandas as pd
+
+from utils.styles import plural
 import streamlit as st
 
 MIN_RESPONSES = 5
@@ -64,10 +66,10 @@ def ai_ready():
 def confidence(n):
     """How much a result based on n responses can be trusted (calculated by the app, not the AI)."""
     if n < 10:
-        return "low", f"⚠️ Low confidence: based on only {n} responses. Treat these points as first hints."
+        return "low", f"⚠️ Low confidence: based on only {plural(n, 'response')}. Treat these points as first hints."
     if n < 20:
-        return "medium", f"ℹ️ Medium confidence: based on {n} responses."
-    return "high", f"✅ Good confidence: based on {n} responses."
+        return "medium", f"ℹ️ Medium confidence: based on {plural(n, 'response')}."
+    return "high", f"✅ Good confidence: based on {plural(n, 'response')}."
 
 
 def model_name():

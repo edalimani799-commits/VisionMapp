@@ -21,7 +21,7 @@ from utils.storage import (
     NotYourChild, children_of, parent_child_info, parent_child_surveys, parent_class_overview,
     parent_support_plans, set_parent_email_notifications,
 )
-from utils.styles import (
+from utils.styles import (plural,
     GREEN, ORANGE, RED, badge, menu_title, page_title, stat_cards, status_tabs, topbar, welcome_banner,
 )
 
@@ -138,7 +138,7 @@ def parent_page():
         ])
         answerable = len(completed) + len(pending) + len([s for s in surveys if s["state"] == "Closed"])
         rate = round(len(completed) / answerable * 100) if answerable else 0
-        st.markdown(f"#### ✅ {len(completed)} of {answerable} surveys completed ({rate}%)")
+        st.markdown(f"#### ✅ {len(completed)} of {plural(answerable, 'survey')} completed ({rate}%)")
         st.progress(rate / 100)
         for s in due_soon:
             st.warning(f"⏰ **{html.escape(s['title'])}** ({html.escape(s['subject'])}): the deadline is approaching "
@@ -184,7 +184,7 @@ def parent_page():
             st.info("No results for this class yet.")
         for o in overview:
             st.markdown(f"**{html.escape(o['subject'])} · Class {html.escape(child['class'])}** "
-                        f"<span style='color:#6B7488'>({o['responses']} responses)</span>", unsafe_allow_html=True)
+                        f"<span style='color:#6B7488'>({plural(o['responses'], 'response')})</span>", unsafe_allow_html=True)
             if o["hidden"]:
                 st.info("🔒 Not enough responses.")
                 continue

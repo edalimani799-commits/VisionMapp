@@ -14,6 +14,9 @@ from datetime import datetime
 
 import streamlit as st
 
+BRAND = "VisionMap AI"          # the product name, the same everywhere
+DEFAULT_SCHOOL = "Yahya Kemal College"  # the school's name is a separate setting (Admin > Settings)
+
 # ---- colour palette ----
 NAVY = "#0F2557"
 NAVY_DARK = "#0A1A40"
@@ -87,7 +90,17 @@ def apply_styles():
     .vm-topbar .title {{ font-weight:700; color:var(--vm-text); font-size:1.02rem; }}
     .vm-topbar .who {{ color:var(--vm-muted); font-size:0.88rem; }}
     .vm-topbar .who b {{ color:var(--vm-text); }}
-    .vm-pagetitle {{ font-size:1.35rem; font-weight:800; color:var(--vm-text); margin:4px 0 14px 0; }}
+    .vm-pagetitle {{ font-size:1.4rem; font-weight:800; color:var(--vm-text); margin:4px 0 14px 0; display:flex;
+        align-items:center; gap:12px; letter-spacing:-0.3px; }}
+    .vm-pt-icon {{ width:40px; height:40px; border-radius:12px; display:inline-flex; align-items:center; justify-content:center;
+        background:linear-gradient(135deg,var(--vm-purple),var(--vm-blue)); color:#fff; box-shadow:0 4px 12px rgba(123,63,228,.25); }}
+    .vm-topbar .school {{ display:inline-flex; align-items:center; gap:6px; }}
+    .vm-brand .logo {{ width:34px; height:34px; border-radius:10px; display:inline-flex; align-items:center; justify-content:center;
+        background:linear-gradient(135deg,var(--vm-purple),var(--vm-green)); }}
+    /* hide Streamlit's own Deploy button and the three-dot menu */
+    [data-testid="stAppDeployButton"], .stAppDeployButton, [data-testid="stMainMenu"], #MainMenu,
+    [data-testid="stToolbarActions"] {{ display:none !important; }}
+    [data-testid="stDecoration"] {{ display:none !important; }}
 
     /* ---------- welcome banner ---------- */
     .vm-welcome {{ background:linear-gradient(120deg,var(--vm-navy) 0%,#1B3A86 100%); color:#FFFFFF; border-radius:14px;
@@ -184,19 +197,20 @@ def greeting():
 
 def topbar(title, user_name):
     st.markdown(f'<div class="vm-topbar"><span class="title">{_e(title)}</span>'
-                f'<span class="who">🏫 VisionMapp School &nbsp;·&nbsp; Welcome, <b>{_e(user_name)}</b></span></div>',
-                unsafe_allow_html=True)
+                f'<span class="who"><span class="school">{svg_icon("school", 16)} {_e(school_name())}</span>'
+                f'&nbsp;·&nbsp; Welcome, <b>{_e(user_name)}</b></span></div>', unsafe_allow_html=True)
 
 
 def page_title(text, icon=""):
-    st.markdown(f'<div class="vm-pagetitle">{icon} {_e(text)}</div>', unsafe_allow_html=True)
+    tile = f'<span class="vm-pt-icon">{svg_icon(icon, 20)}</span>' if icon else ""
+    st.markdown(f'<div class="vm-pagetitle">{tile}{_e(text)}</div>', unsafe_allow_html=True)
 
 
 def welcome_banner(name, line):
     now = datetime.now()
     st.markdown(_html(f"""
     <div class="vm-welcome">
-      <div><h2>{greeting()}, {_e(name)} 👋</h2><p>{_e(line)}</p></div>
+      <div><h2>{greeting()}, {_e(name)}</h2><p>{_e(line)}</p></div>
       <div class="clock"><b>{now:%H:%M}</b><span>{now:%A, %d %B %Y}</span></div>
     </div>"""), unsafe_allow_html=True)
 
@@ -208,7 +222,7 @@ def stat_cards(cards):
         num, label, colour, icon = card[:4]
         sub = card[4] if len(card) > 4 else ""
         bg = CARD_COLOURS.get(colour, colour)
-        parts.append(f'<div class="vm-stat" style="background:{bg}"><div class="icon">{icon}</div>'
+        parts.append(f'<div class="vm-stat" style="background:{bg}"><div class="icon">{svg_icon(icon, 22, "#fff")}</div>'
                      f'<div><div class="num">{_e(num)}</div><div class="lbl">{_e(label)}</div>'
                      f'{f"<div class=sub>{_e(sub)}</div>" if sub else ""}</div></div>')
     st.markdown(f'<div class="vm-stats">{"".join(parts)}</div>', unsafe_allow_html=True)
@@ -227,11 +241,96 @@ def badge(text, colour="grey"):
 
 def sidebar_profile(name, role, icon):
     st.sidebar.markdown(_html(f"""
-    <div class="vm-brand">🗺️ VisionMapp</div>
-    <div class="vm-profile"><div class="vm-avatar">{icon}</div>
+    <div class="vm-brand"><span class="logo">{svg_icon("map", 20, "#fff")}</span>{BRAND}</div>
+    <div class="vm-profile"><div class="vm-avatar">{svg_icon(icon, 34, "#fff") if icon in EMOJI_ICON else icon}</div>
       <div class="name">{_e(name)}</div><span class="vm-role">{_e(role)}</span></div>
     """), unsafe_allow_html=True)
 
 
 def menu_title(text):
     st.sidebar.markdown(f'<div class="vm-menu-title">{_e(text)}</div>', unsafe_allow_html=True)
+
+
+# =====================================================================
+#  Small text helpers
+# =====================================================================
+_PLURALS = {"class": "classes", "child": "children", "analysis": "analyses"}
+
+
+def plural(n, word):
+    """1 student / 2 students (also 1 class / 2 classes)."""
+    try:
+        one = float(n) == 1
+    except (TypeError, ValueError):
+        one = False
+    return f"{n} {word if one else _PLURALS.get(word, word + 's')}"
+
+
+def school_name():
+    """The school's name (Admin > Settings). The product name is always BRAND."""
+    try:
+        from utils.storage import get_setting
+        return get_setting("school_name", DEFAULT_SCHOOL) or DEFAULT_SCHOOL
+    except Exception:
+        return DEFAULT_SCHOOL
+
+
+# =====================================================================
+#  ONE ICON SET (simple line icons) instead of emojis
+# =====================================================================
+_PATHS = {
+    "users": '<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/>'
+             '<path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/>',
+    "cap": '<path d="M22 10 12 5 2 10l10 5 10-5z"/><path d="M6 12v5c3 3 9 3 12 0v-5"/><path d="M22 10v6"/>',
+    "teacher": '<circle cx="12" cy="8" r="4"/><path d="M4 21v-1a6 6 0 0 1 6-6h4a6 6 0 0 1 6 6v1"/>',
+    "school": '<path d="M3 21h18"/><path d="M5 21V8l7-4 7 4v13"/><path d="M9 21v-5h6v5"/><path d="M10 10h4"/>',
+    "book": '<path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20V3H6.5A2.5 2.5 0 0 0 4 5.5z"/><path d="M4 19.5V21h16"/>',
+    "clipboard": '<rect x="8" y="2" width="8" height="4" rx="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 '
+                 '2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><path d="M9 12h6"/><path d="M9 16h4"/>',
+    "check": '<circle cx="12" cy="12" r="10"/><path d="m9 12 2 2 4-4"/>',
+    "message": '<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>',
+    "link": '<path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/>'
+            '<path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/>',
+    "key": '<circle cx="7.5" cy="15.5" r="5.5"/><path d="m21 2-9.6 9.6"/><path d="m15.5 7.5 3 3L22 7l-3-3"/>',
+    "help": '<circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="4"/><path d="m4.93 4.93 4.24 4.24M14.83 14.83l4.24 '
+            '4.24M14.83 9.17l4.24-4.24M4.93 19.07l4.24-4.24"/>',
+    "clock": '<circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/>',
+    "hourglass": '<path d="M5 22h14M5 2h14M17 22v-4.17a2 2 0 0 0-.59-1.42L12 12l-4.41 4.41A2 2 0 0 0 7 17.83V22M7 2v4.17'
+                 'a2 2 0 0 0 .59 1.42L12 12l4.41-4.41A2 2 0 0 0 17 6.17V2"/>',
+    "lock": '<rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/>',
+    "archive": '<rect x="2" y="3" width="20" height="5" rx="1"/><path d="M4 8v11a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8"/>'
+               '<path d="M10 12h4"/>',
+    "calendar": '<rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/>',
+    "sparkles": '<path d="M12 3l1.9 5.8L20 11l-6.1 2.2L12 19l-1.9-5.8L4 11l6.1-2.2z"/><path d="M19 3v4M17 5h4"/>',
+    "chart": '<path d="M3 3v18h18"/><path d="M18 17V9M13 17V5M8 17v-3"/>',
+    "trend": '<path d="m22 7-8.5 8.5-5-5L2 17"/><path d="M16 7h6v6"/>',
+    "bell": '<path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/>',
+    "shield": '<path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 '
+              '6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/><path d="m9 12 2 2 4-4"/>',
+    "settings": '<path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73'
+                'l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38'
+                'a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18'
+                'a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 '
+                '0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1'
+                '-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/>',
+    "child": '<circle cx="12" cy="12" r="10"/><path d="M8 14s1.5 2 4 2 4-2 4-2"/><path d="M9 9h.01M15 9h.01"/>',
+    "map": '<path d="M14.1 5.55a2 2 0 0 0 1.8 0l3.65-1.83A1 1 0 0 1 21 4.62v12.76a1 1 0 0 1-.55.9l-4.55 2.27a2 2 0 0 1'
+           '-1.8 0l-4.2-2.1a2 2 0 0 0-1.8 0l-3.65 1.83A1 1 0 0 1 3 19.38V6.62a1 1 0 0 1 .55-.9L8.1 3.45a2 2 0 0 1 1.8 0z"/>'
+           '<path d="M15 5.76v15M9 3.24v15"/>',
+    "edit": '<path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4z"/>',
+    "eye": '<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>',
+}
+EMOJI_ICON = {"👥": "users", "🎓": "cap", "👩‍🏫": "teacher", "🏫": "school", "📚": "book", "👪": "users",
+              "📝": "clipboard", "📑": "clipboard", "✅": "check", "✔": "check", "💬": "message", "🔗": "link",
+              "🔑": "key", "🆘": "help", "⏰": "clock", "⏳": "hourglass", "🔒": "lock", "🗄️": "archive",
+              "🗂️": "archive", "📅": "calendar", "🧠": "sparkles", "🤖": "sparkles", "📊": "chart", "📈": "trend",
+              "🔔": "bell", "⚙️": "settings", "🧒": "child", "🗺️": "map", "🛡️": "shield", "✏️": "edit", "👁️": "eye"}
+
+
+def svg_icon(name, size=22, colour="currentColor"):
+    """A line icon as SVG. name can be an icon name or one of the old emojis."""
+    name = EMOJI_ICON.get(name, name)
+    if name not in _PATHS:
+        return _e(name)
+    return (f'<svg width="{size}" height="{size}" viewBox="0 0 24 24" fill="none" stroke="{colour}" '
+            f'stroke-width="2" stroke-linecap="round" stroke-linejoin="round">{_PATHS[name]}</svg>')

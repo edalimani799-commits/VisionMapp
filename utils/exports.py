@@ -15,7 +15,7 @@ import streamlit as st
 
 
 def table_pdf(title, df):
-    """Turns a table into a simple PDF with the VisionMapp navy header."""
+    """Turns a table into a simple PDF with the VisionMap AI navy header."""
     from reportlab.lib import colors
     from reportlab.lib.pagesizes import A4, landscape
     from reportlab.lib.styles import getSampleStyleSheet
@@ -35,8 +35,8 @@ def table_pdf(title, df):
         ("TOPPADDING", (0, 0), (-1, -1), 5), ("BOTTOMPADDING", (0, 0), (-1, -1), 5),
     ]))
     buffer = BytesIO()
-    doc = SimpleDocTemplate(buffer, pagesize=landscape(A4), title=f"VisionMapp - {title}")
-    doc.build([Paragraph(f"VisionMapp - {title}", styles["Title"]),
+    doc = SimpleDocTemplate(buffer, pagesize=landscape(A4), title=f"VisionMap AI - {title}")
+    doc.build([Paragraph(f"VisionMap AI - {title}", styles["Title"]),
                Paragraph(f"Created {datetime.now():%d %B %Y, %H:%M} · {len(df)} rows", styles["Normal"]),
                Spacer(1, 12), table])
     return buffer.getvalue()
@@ -57,7 +57,7 @@ def _preview_html(title, df, for_print=False):
     .pbtn {{ background:#0F2557; color:#FFFFFF; border:none; border-radius:8px; padding:9px 18px; font-size:14px;
              cursor:pointer; margin-bottom:12px; }}
     @media print {{ .pbtn {{ display:none; }} th {{ -webkit-print-color-adjust:exact; print-color-adjust:exact; }} }}
-    </style></head><body>{button}<h2>VisionMapp · {html.escape(title)}</h2>
+    </style></head><body>{button}<h2>VisionMap AI · {html.escape(title)}</h2>
     <div class="sub">Created {datetime.now():%d %B %Y, %H:%M} · {len(df)} rows</div>
     <table><tr>{head}</tr>{body}</table></body></html>"""
 
@@ -75,7 +75,7 @@ def _show_page(page, height):
 def _csv_dialog(df, name, file):
     st.caption("This is how the CSV file looks. It opens in Excel or Numbers.")
     st.dataframe(df, hide_index=True, use_container_width=True)
-    st.download_button("⬇️ Download CSV", df.to_csv(index=False).encode("utf-8-sig"),
+    st.download_button(":material/download: Download CSV", df.to_csv(index=False).encode("utf-8-sig"),
                        file_name=f"visionmapp_{file}.csv", mime="text/csv", type="primary")
 
 
@@ -83,7 +83,7 @@ def _csv_dialog(df, name, file):
 def _pdf_dialog(df, name, file):
     _show_page(_preview_html(name, df), 460)
     try:
-        st.download_button("⬇️ Download PDF", table_pdf(name, df), file_name=f"visionmapp_{file}.pdf",
+        st.download_button(":material/download: Download PDF", table_pdf(name, df), file_name=f"visionmapp_{file}.pdf",
                            mime="application/pdf", type="primary")
     except ImportError:
         st.caption("PDF download needs reportlab.")
@@ -100,11 +100,11 @@ def export_buttons(df, name, key):
     the file is only downloaded if you press Download inside the window."""
     file = name.lower().replace(" ", "_")
     c1, c2, c3, _ = st.columns([1, 1, 1, 5])
-    if c1.button("📄 CSV", key=f"csv_{key}", use_container_width=True):
+    if c1.button(":material/description: CSV", key=f"csv_{key}", use_container_width=True):
         _csv_dialog(df, name, file)
-    if c2.button("📕 PDF", key=f"pdf_{key}", use_container_width=True):
+    if c2.button(":material/picture_as_pdf: PDF", key=f"pdf_{key}", use_container_width=True):
         _pdf_dialog(df, name, file)
-    if c3.button("🖨️ PRINT", key=f"print_{key}", use_container_width=True):
+    if c3.button(":material/print: PRINT", key=f"print_{key}", use_container_width=True):
         _print_dialog(df, name, file)
 
 

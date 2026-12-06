@@ -5,7 +5,7 @@ import plotly.express as px
 import streamlit as st
 
 from app_pages.common import forgot_password_box, messages_box
-from utils.styles import topbar, welcome_banner
+from utils.styles import plural, topbar, welcome_banner
 
 from reports import ai_conclusion, class_breakdown, mind_map, smart_summary, teacher_pdf
 from utils.auth import check_password
@@ -133,12 +133,12 @@ def notifications(my_surveys, participation, saved_ai, now_s):
             if s["deadline"] and s["deadline"] <= soon:
                 notes.append(f"⏰ **{s['title']}** closes soon ({s['deadline']}).")
             if expected and answered / expected < 0.5:
-                notes.append(f"📉 Low participation in **{s['title']}**: {answered} of {expected} students "
+                notes.append(f"📉 Low participation in **{s['title']}**: {answered} of {plural(expected, 'student')} "
                              "answered. A short reminder in class may help.")
         info = saved_ai.get(s["survey_id"])
         if info and info["created_at"][:10] >= week_ago:
             notes.append(f"🤖 New AI insight for **{s['title']}** (see My Surveys).")
-    with st.expander(f"🔔 Notifications ({len(notes)})", expanded=bool(notes)):
+    with st.expander(f":material/notifications: Notifications ({len(notes)})", expanded=bool(notes)):
         if not notes:
             st.caption("Nothing new right now.")
         for n in notes:
@@ -158,8 +158,8 @@ def overview(me, my_row, class_choice, mine, my_surveys, saved_ai):
     my_insights = [(s["title"], saved_ai[s["survey_id"]]) for _, s in my_surveys.iloc[::-1].iterrows()
                    if s["survey_id"] in saved_ai]
     pdf = teacher_pdf(me, my_row["subject"], class_choice, mine, my_insights)
-    st.download_button("📄 Download PDF report", pdf,
-                       file_name=f"VisionMapp_{my_row['last_name']}_{class_choice}.pdf".replace(" ", "_"),
+    st.download_button(":material/description: Download PDF report", pdf,
+                       file_name=f"VisionMapAI_{my_row['last_name']}_{class_choice}.pdf".replace(" ", "_"),
                        mime="application/pdf")
 
     c1, c2 = st.columns(2)
@@ -196,7 +196,7 @@ def question_charts(data, q_keys, prefix):
         else:
             answers = data[key][data[key] != ""]
         if q["type"] in ("text", "paragraph"):
-            st.markdown(f"**{n}. {q['text']}** · {len(answers)} written answers "
+            st.markdown(f"**{n}. {q['text']}** · {plural(len(answers), 'written answer')} "
                         "(not shown one by one; they are summarised in the AI insight)")
             continue
         if len(answers) == 0:
@@ -207,7 +207,7 @@ def question_charts(data, q_keys, prefix):
         counts["answer"] = counts["answer"].map(lambda a: q.get("labels", {}).get(a, a))
         fig = px.bar(counts, x="answer", y="students", text="students", color_discrete_sequence=[PURPLE])
         fig.update_layout(height=230, margin=dict(t=10, b=10, l=10, r=10), xaxis_title=None, yaxis_title=None)
-        st.markdown(f"**{n}. {q['text']}** · {len(answers)} answers")
+        st.markdown(f"**{n}. {q['text']}** · {plural(len(answers), 'answer')}")
         st.plotly_chart(fig, use_container_width=True, config={"displayModeBar": False},
                         key=f"{prefix}_{key}")
 
@@ -227,7 +227,7 @@ def survey_list(my_row, my_surveys, mine, participation, saved_ai, class_choice,
         with st.expander(f"{badge} · {s['title']} · {answered}/{expected} answered ({rate}%)"):
             st.markdown(f"**Topic:** {s['topic']}  \n**Classes:** {s['classes']}  \n"
                         f"**Deadline:** {s['deadline'] or 'no deadline'}")
-            st.progress(min(rate, 100) / 100, text=f"Completion: {answered} of {expected} students ({rate}%)")
+            st.progress(min(rate, 100) / 100, text=f"Completion: {answered} of {plural(expected, 'student')} ({rate}%)")
             if s["state"] == "open" and expected and rate < 50:
                 st.warning(f"📉 Low participation: only {rate}% of students answered so far.")
             data = mine[mine["survey_id"] == s["survey_id"]]
@@ -252,7 +252,7 @@ def survey_list(my_row, my_surveys, mine, participation, saved_ai, class_choice,
             with st.form(f"plan_{s['survey_id']}", clear_on_submit=True):
                 text = st.text_area("What will you do in the next lessons?", max_chars=1000,
                                     placeholder="e.g. Start with 3 short worked examples on fractions.")
-                if st.form_submit_button("💾 Save action plan"):
+                if st.form_submit_button(":material/save: Save action plan"):
                     try:
                         add_action_plan(my_row["_id"], s["survey_id"],
                                         None if class_choice == "All my classes" else class_choice, text)

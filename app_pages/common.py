@@ -8,7 +8,7 @@ from utils.storage import mark_message_read, messages_for, request_password
 
 def forgot_password_box(role):
     """Only the Admin can make a new password, so the person sends a request."""
-    with st.expander("🔑 Forgot your password?"):
+    with st.expander(":material/key: Forgot your password?"):
         st.caption("Only the school Admin can give you a new password. "
                    "Send a request and the Admin will contact you.")
         user = st.text_input("Your username", key=f"forgot_{role}")
@@ -23,7 +23,7 @@ def messages_box(role, person_id):
     if not msgs:
         return
     unread = [m for m in msgs if not m["is_read"]]
-    with st.expander(f"📬 Messages from the school ({len(unread)} new)", expanded=bool(unread)):
+    with st.expander(f":material/inbox: Messages from the school ({len(unread)} new)", expanded=bool(unread)):
         for m in msgs:
             new = "🔵 " if not m["is_read"] else ""
             st.markdown(f"{new}**{html.escape(m['title'])}** · "

@@ -4,6 +4,8 @@ import pandas as pd
 import plotly.express as px
 import streamlit as st
 
+from utils.styles import plural
+
 PURPLE = "#7950D8"
 GREEN = "#20B486"
 RED = "#E45B65"
@@ -46,7 +48,7 @@ def smart_summary(data):
     if example_pct >= 50:
         text += f" **{example_pct}%** of students want another example, so extra examples may help."
 
-    return text + f" (Based on {total} responses.)"
+    return text + f" (Based on {plural(total, 'response')}.)"
 def show_reports():
     from utils.config import RESPONSE_COLS, RESPONSES_FILE
     from utils.storage import load_data
@@ -211,7 +213,7 @@ def ai_conclusion(data):
     hard = topics[topics != ""].value_counts()
     if not hard.empty and hard.iloc[0] >= 2:
         tips.append(f"🧩 **{hard.index[0].capitalize()}** was mentioned most often as difficult "
-                    f"({hard.iloc[0]} times). A short revision of this topic is recommended.")
+                    f"({plural(hard.iloc[0], 'time')}). A short revision of this topic is recommended.")
 
     # 3) do students want more examples?
     asked = data[data["needs_example"] != ""]
@@ -285,7 +287,7 @@ def teacher_pdf(teacher, subject, class_name, data, ai_insights=None):
     story = []
 
     # ---- title ----
-    story.append(Paragraph(f'<font color="{PURPLE}">VisionMapp - Teacher Report</font>', styles["Title"]))
+    story.append(Paragraph(f'<font color="{PURPLE}">VisionMap AI - Teacher Report</font>', styles["Title"]))
     story.append(Paragraph(clean(f"Teacher: {teacher}  |  Subject: {subject}  |  Classes: {class_name}"), styles["Normal"]))
     story.append(Paragraph(clean(f"Created: {pd.Timestamp.now():%d %B %Y}  |  Responses: {len(data)}"), styles["Normal"]))
     story.append(Spacer(1, 14))
@@ -349,7 +351,7 @@ def teacher_pdf(teacher, subject, class_name, data, ai_insights=None):
     if hard.empty or len(data) < 5:
         story.append(Paragraph("Not enough data.", styles["Normal"]))
     for topic, count in hard.items():
-        story.append(Paragraph(clean(f"- {topic.capitalize()}: {count} students"), styles["Normal"]))
+        story.append(Paragraph(clean(f"- {topic.capitalize()}: {plural(count, 'student')}"), styles["Normal"]))
 
     if DEMO_MODE:
         story.append(Spacer(1, 12))
@@ -360,7 +362,7 @@ def teacher_pdf(teacher, subject, class_name, data, ai_insights=None):
                            "All numbers are calculated from real survey answers.", styles["Italic"]))
 
     buffer = BytesIO()
-    SimpleDocTemplate(buffer, pagesize=A4, title="VisionMapp Teacher Report").build(story)
+    SimpleDocTemplate(buffer, pagesize=A4, title="VisionMap AI Teacher Report").build(story)
     return buffer.getvalue()
 
 def mind_map(data, subject):
