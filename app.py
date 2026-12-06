@@ -6,7 +6,7 @@ from app_pages.student import student_page
 from app_pages.teacher import teacher_page
 from utils.config import STUDENTS_FILE, STUDENT_COLS, TEACHERS_FILE, TEACHER_COLS
 from utils.storage import load_data
-from utils.styles import apply_styles, sidebar_profile
+from utils.styles import _html, apply_styles, sidebar_profile
 
 st.set_page_config(page_title="VisionMapp", page_icon="🗺️", layout="wide")
 apply_styles()
@@ -42,12 +42,12 @@ def log_out():
 
 def landing():
     """First screen: choose how you want to log in."""
-    st.markdown("""
+    st.markdown(_html("""
     <div class="vm-hero">
       <h1>🗺️ VisionMapp</h1>
       <p>Understand Better. Teach Smarter. Improve Together.</p>
       <p style="margin-top:14px;font-size:0.9rem">Anonymous student feedback, turned into clear insights for teachers and schools.</p>
-    </div>""", unsafe_allow_html=True)
+    </div>"""), unsafe_allow_html=True)
     st.markdown("#### Continue as")
     cols = st.columns(4)
     for col, (role, (icon, text)) in zip(cols, ROLES.items()):

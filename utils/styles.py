@@ -30,8 +30,14 @@ CARD_COLOURS = {"navy": NAVY, "green": GREEN, "blue": BLUE, "purple": PURPLE,
                 "pink": PINK, "red": RED, "orange": ORANGE, "grey": GREY}
 
 
+def _html(text):
+    """Streamlit treats an empty line as 'the HTML is over' and prints the rest as text.
+    So we remove empty lines and the spaces at the start of every line."""
+    return "\n".join(line.strip() for line in text.splitlines() if line.strip())
+
+
 def apply_styles():
-    st.markdown(f"""
+    st.markdown(_html(f"""
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
     <style>
     :root {{ --vm-navy:{NAVY}; --vm-navy-dark:{NAVY_DARK}; --vm-green:{GREEN}; --vm-blue:{BLUE};
@@ -138,7 +144,7 @@ def apply_styles():
     .vm-demo {{ background:#FFF6E0; border:1px solid #F5D58A; color:#7A5300; border-radius:10px; padding:8px 14px;
         font-size:0.82rem; margin-bottom:14px; }}
     </style>
-    """, unsafe_allow_html=True)
+    """), unsafe_allow_html=True)
 
 
 # =====================================================================
@@ -166,11 +172,11 @@ def page_title(text, icon=""):
 
 def welcome_banner(name, line):
     now = datetime.now()
-    st.markdown(f"""
+    st.markdown(_html(f"""
     <div class="vm-welcome">
       <div><h2>{greeting()}, {_e(name)} 👋</h2><p>{_e(line)}</p></div>
       <div class="clock"><b>{now:%H:%M}</b><span>{now:%A, %d %B %Y}</span></div>
-    </div>""", unsafe_allow_html=True)
+    </div>"""), unsafe_allow_html=True)
 
 
 def stat_cards(cards):
@@ -198,11 +204,11 @@ def badge(text, colour="grey"):
 
 
 def sidebar_profile(name, role, icon):
-    st.sidebar.markdown(f"""
+    st.sidebar.markdown(_html(f"""
     <div class="vm-brand">🗺️ VisionMapp</div>
     <div class="vm-profile"><div class="vm-avatar">{icon}</div>
       <div class="name">{_e(name)}</div><span class="vm-role">{_e(role)}</span></div>
-    """, unsafe_allow_html=True)
+    """), unsafe_allow_html=True)
 
 
 def menu_title(text):
