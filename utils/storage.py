@@ -651,16 +651,28 @@ def delete_survey(survey_id, actor="host"):
 # =====================================================================
 #  AI INSIGHTS (saved, so the AI is not asked again on every page load)
 # =====================================================================
+def survey_data_hash(survey_id):
+    """A fingerprint of a survey's answers: it changes when a response is added or changed."""
+    import hashlib
+    conn = get_conn()
+    try:
+        rows = conn.execute("SELECT id, answers FROM responses WHERE survey_id = ? ORDER BY id", (survey_id,)).fetchall()
+    finally:
+        conn.close()
+    return hashlib.sha256("|".join(f"{r['id']}:{r['answers']}" for r in rows).encode()).hexdigest()[:16]
+
+
 def survey_responses(survey_id):
     """All anonymous responses of one survey, as a table."""
     data = load_data(RESPONSES_FILE, [])
     return data[data["survey_id"] == survey_id]
 
 
-def save_insight(survey_id, model, text, actor="host"):
+def save_insight(survey_id, model, text, actor="host", data_hash=None):
     def action(conn):
         _survey(conn, survey_id)
-        conn.execute("INSERT INTO ai_insights (survey_id, model, text) VALUES (?, ?, ?)", (survey_id, model, text))
+        conn.execute("INSERT INTO ai_insights (survey_id, model, text, data_hash) VALUES (?, ?, ?, ?)",
+                     (survey_id, model, text, data_hash or survey_data_hash(survey_id)))
         log_action(conn, actor, "ai_insight", "survey", survey_id, model)
     _run(action)
 

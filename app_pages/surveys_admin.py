@@ -25,6 +25,7 @@ import pandas as pd
 import plotly.express as px
 import streamlit as st
 
+from utils import auto_ai
 from utils.ai import AIUnavailable, ai_ready, ai_switched_on, ask_assistant_stream, confidence, generate_insight, \
     generate_research
 from utils.config import CLASSES, COMPLETION_COLS, COMPLETIONS_FILE, QUESTION_BANK, SUBJECTS, SURVEYS_FILE, \
@@ -326,8 +327,9 @@ def close_dialog(r):
         try:
             close_survey(r["survey_id"])
             note = f"“{r['title']}” is closed. Answers already sent are kept."
-            if r["answered"] >= MIN_GROUP and ai_ready():  # the AI analysis runs when a survey closes
-                note += " " + run_ai(r)[1]
+            if r["answered"] >= MIN_GROUP and ai_ready():  # the last analysis is made automatically (if data changed)
+                auto_ai.kick()
+                note += " The final AI analysis is being prepared automatically."
             _msg("ok", note)
         except NotAllowed as problem:
             _msg("error", str(problem))
@@ -1352,21 +1354,24 @@ def _ai_panel(r, answered, insight, button=True):
     if answered < MIN_GROUP:
         st.info(f":material/lock: An AI analysis needs at least {MIN_GROUP} responses (this protects student privacy).")
         return
+    # automatic analysis (utils/auto_ai.py): no button needed; show when it was made and what happens next
+    state, text = auto_ai.status(sid)
+    icon = {"up_to_date": ":material/check_circle:", "analysing": ":material/autorenew:", "waiting": ":material/schedule:",
+            "error": ":material/error:", "not_analysed": ":material/schedule:"}[state]
+    last = f"Last updated: {insight['created_at'][:16]} · " if insight else "Last updated: — · "
+    (st.error if state == "error" else st.success if state == "up_to_date" else st.info)(
+        f"{icon} **{last}Status:** {text}")
+    if state == "error":
+        st.caption("All numbers, charts and reports keep working without the AI. The analysis is tried again "
+                   "automatically.")
     if insight:
         level, note = confidence(answered)
-        (st.warning if level == "low" else st.info if level == "medium" else st.success)(note)
+        (st.warning if level == "low" else st.caption)(note)
         _insight_cards(insight["text"])
-        st.caption(f"Created {insight['created_at']} · {insight['model']} · The numbers come from the app; "
-                   "the AI only explains them and can make mistakes.")
-        st.caption(":material/send: Teachers only see an analysis after you send it: Notifications → Teacher Reports.")
-    else:
-        st.caption("No AI insight for this survey yet.")
-    if button and st.button(":material/refresh: Create a new AI insight" if insight else
-                            ":material/auto_awesome: Generate AI insight", type="primary", key=f"ai_go_{sid}"):
-        _guard()
-        ok, text = run_ai(r)
-        _msg("ok" if ok else "error", text)
-        st.rerun()
+        st.caption(f"{insight['model']} · The numbers come from the app; the AI only explains them and can make "
+                   "mistakes. Teachers only see an analysis after you send it: Notifications → Teacher Reports.")
+    elif button:
+        st.caption("The first analysis is made automatically once the answers have settled.")
 
 
 def _school_facts():

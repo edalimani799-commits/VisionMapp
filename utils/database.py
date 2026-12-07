@@ -385,7 +385,7 @@ def init_db(path=DB_PATH):
                 conn.execute(f"ALTER TABLE messages ADD COLUMN {col} {kind}")
         # Teacher Reports: the Admin reviews an AI analysis and sends it to the teacher
         icols = [r["name"] for r in conn.execute("PRAGMA table_info(ai_insights)")]
-        for col in ("shared_at", "shared_batch"):
+        for col in ("shared_at", "shared_batch", "data_hash"):  # data_hash: which answers the analysis was made from
             if col not in icols:
                 conn.execute(f"ALTER TABLE ai_insights ADD COLUMN {col} TEXT")
         for table, marker, mapping in (

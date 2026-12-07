@@ -274,6 +274,8 @@ def host_page():
         return
 
     section = admin_menu()
+    from utils import auto_ai
+    auto_ai.kick()  # analyses out-of-date surveys in the background (only when the answers changed)
     dark = get_setting("admin_theme", "light") == "dark"   # the Admin's choice is saved in the database
     st.sidebar.markdown("<br>", unsafe_allow_html=True)
     if st.sidebar.button("Light mode" if dark else "Dark mode", key="admin_dark_btn"):  # same style as Log out
