@@ -27,8 +27,8 @@ from utils.storage import AlreadySubmitted, NotAllowed, SurveyNotAvailable, load
     submit_survey, update_answers
 from utils.student_data import student_help_requests, student_password_requests, student_profile, student_surveys
 from utils.vault import make_key, read_code, save_code
-from utils.styles import BLUE, GREEN, NAVY, ORANGE, PURPLE, RED, _html, badge, filter_tabs, menu_title, page_title, plural, \
-    stat_cards, svg_icon, topbar
+from utils.styles import BLUE, GREEN, NAVY, ORANGE, PURPLE, RED, _html, badge, menu_title, page_title, plural, \
+    stat_cards, status_tabs, svg_icon, topbar
 
 PAGES = ["Dashboard", "My Surveys", "Notifications", "Messages", "Help Request", "My Account"]
 ICONS = {"Dashboard": ":material/dashboard:", "My Surveys": ":material/assignment:",
@@ -456,19 +456,22 @@ def surveys_page(me, prof, surveys):
                                format_func=lambda t: f"{t} ({len(open_rows) if t.startswith('Open') else len(done_rows)})")
     tab = tab or "Open Surveys"
     is_open = tab == "Open Surveys"
+    cols = OPEN_COLS if is_open else DONE_COLS
+    if is_open:  # the same coloured counters as All / Active / Inactive in the Admin panel
+        n = {k: sum(1 for s in open_rows if s["state"] == k) for k in ("open", "due_soon", "overdue")}
+        status_tabs([("All", len(open_rows), "navy"), ("Pending", n["open"], "orange"),
+                     ("Not Done", n["due_soon"], "blue"), ("Overdue", n["overdue"], "red")])
+    else:
+        status_tabs([("Completed", len(done_rows), "green")])
     with st.container(border=True):
-        f = st.columns([2.2, 1.4, 1.2], vertical_alignment="bottom")
+        f = st.columns([2.1, 1.3, 1.3, 1.2], vertical_alignment="bottom")
         q = f[0].text_input("Search", placeholder="Title, topic or subject…", key="st_q")
         subj = f[1].selectbox("Subject", ["All subjects"] + sorted({s["subject"] for s in surveys if s["subject"]}),
                               key="st_subj")
-        how = f[2].selectbox("Sort by", SORTS, key="st_sort")
-    cols = OPEN_COLS if is_open else DONE_COLS
-    kind = "All"
-    if is_open:  # coloured status tabs, like All / Active / Inactive in the Admin panel
-        n = {k: sum(1 for s in open_rows if s["state"] == k) for k in ("open", "due_soon", "overdue")}
-        kind = filter_tabs("st_kind", [("All", len(open_rows), "navy"), ("Pending", n["open"], "orange"),
-                                       ("Not Done", n["due_soon"], "blue"), ("Overdue", n["overdue"], "red")])
-        st.caption("Pending: still open · Not Done: closes within 48 hours · Overdue: closed before you answered")
+        kind = f[2].selectbox("Status", ["All", "Pending", "Not Done", "Overdue"], key="st_status", disabled=not is_open,
+                              help="Pending: still open · Not Done: closes within 48 hours · Overdue: closed before "
+                                   "you answered")
+        how = f[3].selectbox("Sort by", SORTS, key="st_sort")
     rows = open_rows if is_open else done_rows
     if q:
         rows = [s for s in rows if q.lower() in f"{s['title']} {s['topic']} {s['subject']}".lower()]
@@ -659,35 +662,64 @@ def announcement_dialog(m, me_id):
         st.caption("Marked as read.")
 
 
+@st.dialog("Notification overview")
+def announcement_overview_dialog(m):
+    st.markdown(f"**{html.escape(m['title'])}**")
+    st.caption(f"School Administration · {m['created_at'][:16]} · {m.get('category') or 'Announcement'} · "
+               f"{'Read' if m['is_read'] else 'Unread'}")
+    st.write(m["body"][:220] + ("…" if len(m["body"]) > 220 else ""))
+    st.caption("Press Open to read the whole notification (it is then marked as read).")
+
+
 def notifications_page(me, notes):
     page_title("Notifications", "bell")
     unread = [m for m in notes if not m["is_read"]]
     c1, c2 = st.columns([3, 1.3], vertical_alignment="center")
-    c1.caption(f"Important announcements from the school administration · {plural(len(unread), 'unread notification')}.")
+    c1.caption(f"Important announcements from the school administration · {plural(len(unread), 'unread notification')}. "
+               "Messages from teachers and answers to your help requests are in Messages.")
     if unread and c2.button(":material/done_all: Mark all as read", use_container_width=True, key="nt_all"):
         for m in unread:
             mark_message_read(m["id"], "student", me["_id"])
         st.session_state["st_toast"] = "All notifications are marked as read."
         st.rerun()
-    show = filter_tabs("nt_kind", [("All", len(notes), "navy"), ("Unread", len(unread), "orange"),
-                                   ("Read", len(notes) - len(unread), "green")])
+    status_tabs([("All", len(notes), "navy"), ("Unread", len(unread), "orange"),
+                 ("Read", len(notes) - len(unread), "green")])
+    with st.container(border=True):
+        f = st.columns([2.2, 1.2, 1.3])
+        q = f[0].text_input("Search", placeholder="Subject or text…", key="nt_q")
+        show = f[1].selectbox("Status", ["All", "Unread", "Read"], key="nt_status")
+        how = f[2].selectbox("Sort by", ["Newest", "Oldest", "Category", "Unread first"], key="nt_sort")
     rows = [m for m in notes if show == "All" or (show == "Unread") == (not m["is_read"])]
+    if q:
+        rows = [m for m in rows if q.lower() in f"{m['title']} {m['body']}".lower()]
+    rows = sorted(rows, key={"Newest": lambda m: m["created_at"], "Oldest": lambda m: m["created_at"],
+                             "Category": lambda m: (m.get("category") or "", m["created_at"]),
+                             "Unread first": lambda m: (m["is_read"], m["created_at"])}[how],
+                  reverse=how == "Newest")
+    w = [2.4, 1.5, 1.4, 1.6, 1.15, 0.85, 1.1]
+    with st.container(key="vm_thead_stnote"):
+        for col, head in zip(st.columns(w), ["Subject", "Created by", "Sender role", "Category", "Received",
+                                             "Status", "Actions"]):
+            col.markdown(f"**{head.upper()}**")
     if not rows:
-        st.info("No new notifications." if show == "Unread" else "No notifications yet.")
+        st.info("No notifications yet." if not notes else "No notifications match these filters.")
     for m in rows[:60]:
-        new = not m["is_read"]
-        a, b = st.columns([6, 1.5], vertical_alignment="center")
-        a.markdown(f"<div class='vm-msg {'unread' if new else ''}'><div class='top'><span><b>School Administration</b>"
-                   f" · {html.escape(m.get('category') or 'Announcement')}</span><span>{m['created_at'][:16]} · "
-                   f"{'● Unread' if new else 'Read'}</span></div><b>{html.escape(m['title'])}</b>"
-                   f"<div class='pv'>{html.escape(m['body'][:160])}{'…' if len(m['body']) > 160 else ''}</div></div>",
-                   unsafe_allow_html=True)
-        x, y = b.columns(2)
-        if x.button(":material/open_in_full:", key=f"nto_{m['id']}", help="Open"):
-            announcement_dialog(m, me["_id"])
-        if new and y.button(":material/check:", key=f"ntr_{m['id']}", help="Mark as read"):
-            mark_message_read(m["id"], "student", me["_id"])
-            st.rerun()
+        with st.container(key=f"vm_row_stnote_{m['id']}"):
+            c = st.columns(w, vertical_alignment="center")
+            c[0].markdown(("<b>● </b>" if not m["is_read"] else "") + f"<b>{html.escape(m['title'])}</b>"
+                          f"<span class='vm-small'>{html.escape(m['body'][:70])}</span>", unsafe_allow_html=True)
+            c[1].markdown("<span style='font-size:.85rem'>School Administration</span>", unsafe_allow_html=True)
+            c[2].markdown(badge("SCHOOL ADMINISTRATOR", "blue"), unsafe_allow_html=True)
+            c[3].markdown(f"<span style='font-size:.82rem'>{html.escape(m.get('category') or 'Announcement')}</span>"
+                          + (" " + badge("HIGH", "red") if m.get("priority") == "High" else ""), unsafe_allow_html=True)
+            c[4].markdown(f"<span style='font-size:.82rem'>{m['created_at'][:16]}</span>", unsafe_allow_html=True)
+            c[5].markdown(badge("UNREAD", "orange") if not m["is_read"] else badge("READ", "grey"),
+                          unsafe_allow_html=True)
+            a = c[6].columns(2)
+            if a[0].button(":material/visibility:", key=f"ntv_{m['id']}", help="Overview"):
+                announcement_overview_dialog(m)
+            if a[1].button(":material/open_in_full:", key=f"nto_{m['id']}", help="Open"):
+                announcement_dialog(m, me["_id"])
 
 
 def _sender(m):
@@ -883,15 +915,15 @@ def help_page(me, prof):
             create_help_dialog(me)
     reqs = student_help_requests(me["_id"])
     st.markdown(_h("clock", "My Requests"), unsafe_allow_html=True)
-    with st.container(border=True):
-        f = st.columns([2.4, 1.2])
-        q = f[0].text_input("Search", placeholder="Subject, category or text…", key="hq_q")
-        how = f[1].selectbox("Sort by", ["Submission Date", "Priority", "Status", "Category"], key="hq_sort")
     count = lambda k: sum(1 for h in reqs if h["status"] == k)
-    show = filter_tabs("hq_kind", [("All", len(reqs), "navy"), ("New", count("new"), "blue"),
-                                   ("In Progress", count("in_progress"), "orange"),
-                                   ("Waiting for Response", count("waiting"), "purple"),
-                                   ("Resolved", count("resolved"), "green"), ("Closed", count("closed"), "grey")])
+    status_tabs([("All", len(reqs), "navy"), ("New", count("new"), "blue"), ("In Progress", count("in_progress"), "orange"),
+                 ("Waiting", count("waiting"), "purple"), ("Resolved", count("resolved"), "green"),
+                 ("Closed", count("closed"), "grey")])
+    with st.container(border=True):
+        f = st.columns([2.2, 1.5, 1.2])
+        q = f[0].text_input("Search", placeholder="Subject, category or text…", key="hq_q")
+        show = f[1].selectbox("Status", ["All"] + list(STUDENT_HELP_LABEL.values()), key="hq_status")
+        how = f[2].selectbox("Sort by", ["Submission Date", "Priority", "Status", "Category"], key="hq_sort")
     rows = reqs
     if q:
         rows = [h for h in rows if q.lower() in f"{h['title']} {h['category']} {h['description']}".lower()]
