@@ -42,6 +42,10 @@ Passwords are stored as salted **PBKDF2** hashes.
 - Teachers only see grouped numbers and AI summaries.
 - Any time the Admin opens anonymous single answers, this is written to the **access log**: who, survey, class, how many answers and when.
 - Help requests and messages never contain survey answers. Students are reminded not to write passwords or personal data.
+- **Messages between a teacher and their students stay private.** The Admin does not see them. The Admin sees only:
+  - the messages it sent itself,
+  - the messages students and teachers write to the School Administration (Messages → Inbox).
+- A help request deleted by a student also disappears for the Admin and the teacher.
 
 ## 4. Automatic AI analysis
 

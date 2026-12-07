@@ -451,27 +451,6 @@ def _alerts(df):
     return sorted(out, key=lambda a: order[a[0]])
 
 
-def _activity_facts(df, by_survey, by_class):
-    lines = [f"Surveys: {df['survey_id'].nunique()}. Expected responses (students x surveys): "
-             f"{int(df['assigned'].sum())}, received: {int(df['completed'].sum())}, missing: {int(df['pending'].sum())}."]
-    for _, r in by_survey.iterrows():
-        lines.append(f"Survey '{r['title']}' ({r['subject']}, {r['status']}): {r['completed']} of {r['assigned']} "
-                     f"expected responses = {r['pct']}%")
-    for _, r in by_class.iterrows():
-        lines.append(f"Class {r['class']} (all its surveys together): {r['completed']} of {r['assigned']} expected "
-                     f"responses = {r['pct']}%")
-    return "\n".join(lines)
-
-
-AI_ACTIVITY_PROMPT = """You help a school administrator understand survey PARTICIPATION (not answers).
-Use ONLY the numbers given. Never invent numbers, names or reasons. Write in simple English.
-Say "expected responses", never "students", for totals (a student is counted once per survey).
-Reminders are sent inside VisionMap AI (Notification Center), not by email.
-Give 3 to 5 short bullet points: the most completed survey, low completion surveys or classes, what needs attention,
-and one practical suggestion (for example sending a reminder). If there is too little data, say so.
-No headings, no tables, no teacher ranking."""
-
-
 @st.dialog("Survey activity", width="large")
 def activity_dialog(rows):
     _guard()
@@ -520,6 +499,41 @@ def _activity_panel():
                 (done, "Total responses", "green", "check"), (f"{rate}%", "Completion rate", "purple", "chart"),
                 (pending, "Pending responses", "orange", "clock")])
 
+    st.caption("Assigned = active students of the class. Each student can submit a survey only once.")
+
+
+def _activity_panel():
+    df, days = survey_activity()
+    if df.empty:
+        st.info("No published surveys yet. Activity appears here after a survey is published.")
+        return
+    with st.container(border=True):
+        f = st.columns([2, 1.4, 1, 1.4])
+        q = f[0].text_input("Search survey", placeholder="Title or topic…", key="sa_q")
+        subj = f[1].selectbox("Subject", ["All"] + sorted(df["subject"].unique()), key="sa_subj")
+        cls = f[2].selectbox("Class", ["All"] + sorted(df["class"].unique()), key="sa_cls")
+        stat = f[3].selectbox("Survey status", ["Active & closed", "Active", "Closed", "Archived", "All"], key="sa_stat")
+    view = df.copy()
+    if q:
+        view = view[(view["title"] + " " + view["topic"]).str.contains(q, case=False, regex=False)]
+    if subj != "All":
+        view = view[view["subject"] == subj]
+    if cls != "All":
+        view = view[view["class"] == cls]
+    keep = {"Active & closed": ["published", "closed"], "Active": ["published"], "Closed": ["closed"],
+            "Archived": ["archived"], "All": ["published", "closed", "archived"]}[stat]
+    view = view[view["status"].isin(keep)]
+    if view.empty:
+        st.info("No surveys match these filters.")
+        return
+
+    assigned, done, pending = int(view["assigned"].sum()), int(view["completed"].sum()), int(view["pending"].sum())
+    rate = round(done / assigned * 100) if assigned else 0
+    stat_cards([(view["survey_id"].nunique(), "Total surveys", "navy", "clipboard"),
+                (assigned, "Assigned students", "blue", "users", "per survey and class"),
+                (done, "Total responses", "green", "check"), (f"{rate}%", "Completion rate", "purple", "chart"),
+                (pending, "Pending responses", "orange", "clock")])
+
     by_survey = view.groupby(["survey_id", "title", "subject", "status"], as_index=False)[["assigned", "completed"]].sum()
     by_survey["pct"] = (by_survey["completed"] / by_survey["assigned"].where(by_survey["assigned"] > 0) * 100) \
         .fillna(0).round().astype(int)
@@ -531,43 +545,18 @@ def _activity_panel():
                "students who are no longer active are not counted, so totals can differ a little from Analytics, "
                "which counts every saved answer in a date period.")
 
-    # ---- alerts + AI ----
-    left, right = st.columns([1.15, 1], gap="large")
-    with left:
-        st.markdown(f"#### {svg_icon('bell', 18, ORANGE)} Activity alerts", unsafe_allow_html=True)
-        alerts = _alerts(view)
-        if not alerts:
-            st.success("Nothing needs your attention right now.")
-        icons = {"good": "check", "bad": "alert", "warn": "clock", "info": "bell"}
-        colours = {"good": GREEN, "bad": RED, "warn": ORANGE, "info": BLUE}
-        for kind, text in alerts[:8]:
-            st.markdown(f"<div class='vm-nc-alert {kind}'>{svg_icon(icons[kind], 18, colours[kind])}<div>{text}</div>"
-                        "</div>", unsafe_allow_html=True)
-        if len(alerts) > 8:
-            st.caption(f"+ {len(alerts) - 8} more alerts. Use the filters to narrow them down.")
-    with right:
-        st.markdown(f"<div class='vm-nc-ai'><h4>{svg_icon('sparkles', 18, PURPLE)} AI Alerts & Insights</h4>"
-                    "<div class='vm-small'>The AI reads only the participation numbers above (never answers) "
-                    "and explains them. Numbers are calculated by the app.</div></div>", unsafe_allow_html=True)
-        facts = _activity_facts(view, by_survey, by_class)
-        saved = st.session_state.get("sa_ai")
-        if st.button(":material/auto_awesome: Generate AI insights", key="sa_ai_btn", use_container_width=True):
-            from utils.ai import AIUnavailable, _call, ai_ready
-            if not ai_ready():
-                st.warning("AI is switched off or not set up. The alerts on the left still work.")
-            else:
-                with st.spinner("The AI is reading the participation numbers…"):
-                    try:
-                        text, _ = _call([{"role": "system", "content": AI_ACTIVITY_PROMPT},
-                                         {"role": "user", "content": facts}])
-                        st.session_state["sa_ai"] = (facts, text)
-                        saved = (facts, text)
-                    except AIUnavailable as problem:
-                        st.error(str(problem))
-        if saved:
-            if saved[0] != facts:
-                st.caption("⚠️ These insights were made for other filters. Press the button again to update them.")
-            st.markdown(saved[1])
+    # ---- alerts (the manual AI button was removed on 8 Dec: surveys are analysed automatically) ----
+    st.markdown(f"#### {svg_icon('bell', 18, ORANGE)} Activity alerts", unsafe_allow_html=True)
+    alerts = _alerts(view)
+    if not alerts:
+        st.success("Nothing needs your attention right now.")
+    icons = {"good": "check", "bad": "alert", "warn": "clock", "info": "bell"}
+    colours = {"good": GREEN, "bad": RED, "warn": ORANGE, "info": BLUE}
+    for kind, text in alerts[:8]:
+        st.markdown(f"<div class='vm-nc-alert {kind}'>{svg_icon(icons[kind], 18, colours[kind])}<div>{text}</div>"
+                    "</div>", unsafe_allow_html=True)
+    if len(alerts) > 8:
+        st.caption(f"+ {len(alerts) - 8} more alerts. Use the filters to narrow them down.")
 
     # ---- table ----
     st.markdown("#### Survey activity table")
