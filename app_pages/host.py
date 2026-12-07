@@ -606,46 +606,47 @@ def dashboard_section():
             table.append((cls, size, answers, pct))
         table.sort(key=lambda r: -1 if r[3] is None else r[3], reverse=True)
 
-        rows_html = ""
-        for cls, size, answers, pct in table:
-            if pct is None:
-                bar, chip = '<span style="color:#778197">No surveys yet</span>', ""
-            else:
-                if pct >= 60:
-                    dot, label = "#20B486", "Very active"
-                elif pct >= 40:
-                    dot, label = "#F4A340", "Average"
-                else:
-                    dot, label = "#E45B65", "Needs reminder"
-                bar = (f'<div class="vm-tcell"><div class="vm-tbar"><div class="vm-tfill" style="width:{pct}%">'
-                       f'</div></div><span>{pct}%</span></div>')
-                chip = f'<span class="vm-chip"><span class="vm-dot" style="background:{dot}"></span>{label}</span>'
-            rows_html += (f'<tr><td><b>{cls}</b></td><td>{size}</td><td>{answers}</td>'
-                          f'<td>{bar}</td><td>{chip}</td></tr>')
+        # same look as Analytics → "Responses per subject and class": subjects × classes, coloured number pills
+        rows_subj = [sb for sb in subs if any((c, sb) in part for c in CLASSES)]
+        cls_cols = [c for c in CLASSES if any((c, sb) in part for sb in rows_subj)]
 
-        st.markdown(
-            "<style>"
-            ".vm-tcard { background:#FFFFFF; border:1px solid #E6E8EF; border-radius:16px; overflow:hidden;"
-            " box-shadow:0 2px 10px rgba(23,32,51,0.06); margin-bottom:10px; }"
-            ".vm-tbl { width:100%; border-collapse:collapse !important; margin:0 !important; }"
-            ".vm-tbl th { text-align:left; font-size:0.78rem; color:#778197; font-weight:600; padding:12px 18px;"
-            " background:#FAFAFC !important; border:none !important; border-bottom:1px solid #EEF0F4 !important; }"
-            ".vm-tbl td { padding:14px 18px; border:none !important; border-bottom:1px solid #EEF0F4 !important;"
-            " font-size:0.9rem; color:#172033; }"
-            ".vm-tcell { display:flex; align-items:center; gap:12px; }"
-            ".vm-tbar { flex:1; background:#EEE9FB; border-radius:99px; height:8px; min-width:120px; }"
-            ".vm-tfill { background:#7950D8; border-radius:99px; height:8px; }"
-            ".vm-chip { border:1px solid #E6E8EF; border-radius:8px; padding:3px 9px; font-size:0.75rem;"
-            " font-weight:600; white-space:nowrap; }"
-            ".vm-dot { display:inline-block; width:7px; height:7px; border-radius:50%; margin-right:6px; }"
-            ".vm-tfoot { display:flex; justify-content:space-between; padding:12px 18px; color:#778197; font-size:0.8rem; }"
-            "</style>"
-            '<div class="vm-tcard"><table class="vm-tbl">'
-            "<tr><th>Class</th><th>Students</th><th>Answers</th><th>Participation ↓</th><th>Status</th></tr>"
-            f"{rows_html}</table>"
-            f'<div class="vm-tfoot"><span>Showing {plural(len(table), "class")} · {html.escape(subj_pick)}</span>'
-            f"<span>{html.escape(period)}</span></div></div>",
-            unsafe_allow_html=True)
+        def pcell(cls, sb):
+            if (cls, sb) not in part:
+                return "<td><span class='vm-small'>—</span></td>"
+            pct, n = part[(cls, sb)]
+            kind = "ok" if pct >= 60 else "mid" if pct >= 40 else "low"
+            return (f"<td><span class='vm-num {kind}' title='{n} answers'>{pct}%</span>"
+                    f"<div class='vm-small' style='margin-top:2px'>{n}</div></td>")
+
+        def total_cell(cls):
+            row = [r for r in table if r[0] == cls]
+            pct = row[0][3] if row else None
+            return (f"<td><span class='vm-num total'>{pct}%</span></td>" if pct is not None
+                    else "<td><span class='vm-small'>—</span></td>")
+
+        head = "".join(f"<th>{html.escape(c)}</th>" for c in cls_cols)
+        body = "".join(f"<tr><td><b>{html.escape(sb)}</b></td>{''.join(pcell(c, sb) for c in cls_cols)}"
+                       f"<td><span class='vm-num total'>{sum(part[(c, sb)][1] for c in cls_cols if (c, sb) in part)}"
+                       "</span></td></tr>" for sb in rows_subj)
+        foot = "".join(total_cell(c) for c in cls_cols)
+        n_all = sum(r[2] for r in table)
+        st.markdown(f"""<style>
+.vm-gridt {{ width:100%; border-collapse:separate; border-spacing:0; background:#fff; border-radius:14px; overflow:hidden;
+  box-shadow:0 2px 10px rgba(15,37,87,.06); font-size:.88rem; }}
+.vm-gridt th {{ background:#0F2557; color:#fff; padding:11px 12px; font-size:.72rem; letter-spacing:.6px;
+  text-transform:uppercase; text-align:center; }}
+.vm-gridt th:first-child, .vm-gridt td:first-child {{ text-align:left; }}
+.vm-gridt td {{ padding:10px 12px; border-top:1px solid #EEF1F7; text-align:center; }}
+.vm-gridt tr:hover td {{ background:#F7F8FC; }}
+.vm-gridt tfoot td {{ background:#F3F5FA; font-weight:700; }}
+.vm-num {{ display:inline-block; min-width:34px; padding:3px 9px; border-radius:20px; font-weight:700; font-size:.8rem; }}
+.vm-num.ok {{ background:#E3F6E8; color:#1C8A3B; }} .vm-num.low {{ background:#FDE7E7; color:#E53935; }}
+.vm-num.mid {{ background:#FFF1DD; color:#B86E00; }} .vm-num.total {{ background:#EFE7FD; color:#5B2DB8; }}
+</style><div style="overflow-x:auto"><table class="vm-gridt"><thead><tr><th>Subject</th>{head}<th>Answers</th></tr>
+</thead><tbody>{body}</tbody><tfoot><tr><td>Class average</td>{foot}<td><span class="vm-num total">{n_all}</span>
+</td></tr></tfoot></table></div>""", unsafe_allow_html=True)
+        st.caption(f"Each cell: participation % (number of answers below). {html.escape(subj_pick)} · "
+                   f"{html.escape(period)} · last updated {datetime.now():%d %b %Y, %H:%M}.")
 
         ranked = [r for r in table if r[3] is not None]
         if ranked:
