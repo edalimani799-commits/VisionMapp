@@ -27,7 +27,7 @@ from utils.storage import AlreadySubmitted, NotAllowed, SurveyNotAvailable, load
     submit_survey, update_answers
 from utils.student_data import student_help_requests, student_password_requests, student_profile, student_surveys
 from utils.vault import make_key, read_code, save_code
-from utils.styles import BLUE, GREEN, NAVY, ORANGE, PURPLE, RED, _html, badge, menu_title, page_title, plural, \
+from utils.styles import BLUE, GREEN, NAVY, ORANGE, PURPLE, RED, _html, badge, filter_tabs, menu_title, page_title, plural, \
     stat_cards, svg_icon, topbar
 
 PAGES = ["Dashboard", "My Surveys", "Notifications", "Messages", "Help Request", "My Account"]
@@ -457,27 +457,27 @@ def surveys_page(me, prof, surveys):
     tab = tab or "Open Surveys"
     is_open = tab == "Open Surveys"
     with st.container(border=True):
-        f = st.columns([2, 1.3, 1.3, 1.2, 0.9], vertical_alignment="bottom")
+        f = st.columns([2.2, 1.4, 1.2], vertical_alignment="bottom")
         q = f[0].text_input("Search", placeholder="Title, topic or subject…", key="st_q")
         subj = f[1].selectbox("Subject", ["All subjects"] + sorted({s["subject"] for s in surveys if s["subject"]}),
                               key="st_subj")
-        kind = f[2].selectbox("Status", ["All Open Surveys", "Pending", "Not Done", "Overdue"], key="st_filter",
-                              disabled=not is_open, help="Pending: still open · Not Done: closes within 48 hours · "
-                                                         "Overdue: closed before you answered")
-        how = f[3].selectbox("Sort by", SORTS, key="st_sort")
-        with f[4].popover(":material/view_column:", help="Choose the columns", use_container_width=True):
-            all_cols = OPEN_COLS if is_open else DONE_COLS
-            cols = [c for c in all_cols if st.checkbox(c, value=True, key=f"stcol_{tab[:4]}_{c}")]
+        how = f[2].selectbox("Sort by", SORTS, key="st_sort")
+    cols = OPEN_COLS if is_open else DONE_COLS
+    kind = "All"
+    if is_open:  # coloured status tabs, like All / Active / Inactive in the Admin panel
+        n = {k: sum(1 for s in open_rows if s["state"] == k) for k in ("open", "due_soon", "overdue")}
+        kind = filter_tabs("st_kind", [("All", len(open_rows), "navy"), ("Pending", n["open"], "orange"),
+                                       ("Not Done", n["due_soon"], "blue"), ("Overdue", n["overdue"], "red")])
+        st.caption("Pending: still open · Not Done: closes within 48 hours · Overdue: closed before you answered")
     rows = open_rows if is_open else done_rows
     if q:
         rows = [s for s in rows if q.lower() in f"{s['title']} {s['topic']} {s['subject']}".lower()]
     if subj != "All subjects":
         rows = [s for s in rows if s["subject"] == subj]
-    if is_open and kind != "All Open Surveys":
+    if is_open and kind != "All":
         rows = [s for s in rows if s["state"] == {"Pending": "open", "Not Done": "due_soon", "Overdue": "overdue"}[kind]]
     rows = _sort(rows, how)
-    cols = cols or ["Survey Name"]
-    st.caption(f"Showing {plural(len(rows), 'survey')}. Use :material/view_column: to choose the columns.")
+    st.caption(f"Showing {plural(len(rows), 'survey')}.")
     widths = [WIDTH[c] for c in cols] + [1.4 if is_open else 0.6]
     with st.container(key=f"vm_thead_stsv_{tab[:4]}"):
         for col, head in zip(st.columns(widths), cols + ["Actions"]):
@@ -669,8 +669,9 @@ def notifications_page(me, notes):
             mark_message_read(m["id"], "student", me["_id"])
         st.session_state["st_toast"] = "All notifications are marked as read."
         st.rerun()
-    show = st.segmented_control("Show", ["All", "Unread", "Read"], default="All", key="nt_show")
-    rows = [m for m in notes if show in (None, "All") or (show == "Unread") == (not m["is_read"])]
+    show = filter_tabs("nt_kind", [("All", len(notes), "navy"), ("Unread", len(unread), "orange"),
+                                   ("Read", len(notes) - len(unread), "green")])
+    rows = [m for m in notes if show == "All" or (show == "Unread") == (not m["is_read"])]
     if not rows:
         st.info("No new notifications." if show == "Unread" else "No notifications yet.")
     for m in rows[:60]:
@@ -883,14 +884,18 @@ def help_page(me, prof):
     reqs = student_help_requests(me["_id"])
     st.markdown(_h("clock", "My Requests"), unsafe_allow_html=True)
     with st.container(border=True):
-        f = st.columns([2, 1.6, 1.2])
+        f = st.columns([2.4, 1.2])
         q = f[0].text_input("Search", placeholder="Subject, category or text…", key="hq_q")
-        show = f[1].selectbox("Status", ["All Requests"] + list(STUDENT_HELP_LABEL.values()), key="hq_status")
-        how = f[2].selectbox("Sort by", ["Submission Date", "Priority", "Status", "Category"], key="hq_sort")
+        how = f[1].selectbox("Sort by", ["Submission Date", "Priority", "Status", "Category"], key="hq_sort")
+    count = lambda k: sum(1 for h in reqs if h["status"] == k)
+    show = filter_tabs("hq_kind", [("All", len(reqs), "navy"), ("New", count("new"), "blue"),
+                                   ("In Progress", count("in_progress"), "orange"),
+                                   ("Waiting for Response", count("waiting"), "purple"),
+                                   ("Resolved", count("resolved"), "green"), ("Closed", count("closed"), "grey")])
     rows = reqs
     if q:
         rows = [h for h in rows if q.lower() in f"{h['title']} {h['category']} {h['description']}".lower()]
-    if show != "All Requests":
+    if show != "All":
         rows = [h for h in rows if STUDENT_HELP_LABEL[h["status"]] == show]
     prio = {"High": 0, "Normal": 1, "Low": 2}
     status_order = {s: i for i, s in enumerate(STUDENT_HELP_LABEL)}

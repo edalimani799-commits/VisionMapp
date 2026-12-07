@@ -149,7 +149,10 @@ def apply_styles():
         margin-bottom:-14px; min-height:62px; justify-content:center; }}
     [class*="st-key-vm_row_"] [data-testid="stHorizontalBlock"], [class*="st-key-vm_thead"] [data-testid="stHorizontalBlock"] {{
         gap:0.8rem !important; align-items:center; }}
-    [class*="st-key-vm_row_"] [data-testid="stColumn"] {{ min-width:0; }}
+    [class*="st-key-vm_row_"] [data-testid="stColumn"], [class*="st-key-vm_thead"] [data-testid="stColumn"] {{ min-width:0; }}
+    [class*="st-key-vm_row_"] [data-testid="stHorizontalBlock"], [class*="st-key-vm_thead"] [data-testid="stHorizontalBlock"] {{
+        flex-wrap:nowrap !important; }}
+    [class*="st-key-vm_thead"] p {{ overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }}
     [class*="st-key-vm_row_"] [data-testid="stVerticalBlock"] {{ gap:0.15rem; }}
     [class*="st-key-vm_row_"] [data-testid="stMarkdownContainer"] p {{ margin:0; line-height:1.35; }}
     [class*="st-key-vm_row_"] [data-testid="stMarkdownContainer"] {{ overflow:hidden; }}
@@ -255,6 +258,39 @@ def status_tabs(steps):
     parts = [f'<div class="vm-step" style="background:{CARD_COLOURS.get(c, c)}">{_e(label)} ({_e(n)})</div>'
              for label, n, c in steps]
     st.markdown(f'<div class="vm-steps">{"".join(parts)}</div>', unsafe_allow_html=True)
+
+
+def filter_tabs(key, steps, default=None):
+    """The Admin's coloured arrow tabs (see status_tabs), but clickable: filters a table.
+    steps = list of (label, count, colour name). Returns the chosen label (kept in st.session_state[key])."""
+    labels = [label for label, _, _ in steps]
+    current = st.session_state.get(key, default or labels[0])
+    if current not in labels:
+        current = labels[0]
+    css = [f".st-key-vm_ft_{key} [data-testid='stHorizontalBlock'] {{ gap:0 !important; flex-wrap:nowrap !important; "
+           "overflow-x:auto; margin:4px 0 12px 0; }}",
+           f".st-key-vm_ft_{key} [data-testid='stColumn'] {{ min-width:118px !important; margin-right:-10px; }}",
+           f".st-key-vm_ft_{key} button {{ width:100%; border:none !important; border-radius:0 !important; color:#fff !important; "
+           "font-weight:700 !important; font-size:.76rem !important; letter-spacing:.5px; text-transform:uppercase; "
+           "padding:9px 8px 9px 22px !important; min-height:40px; "
+           "clip-path:polygon(0 0, calc(100% - 14px) 0, 100% 50%, calc(100% - 14px) 100%, 0 100%, 14px 50%); "
+           "opacity:.5; transition:opacity .15s; }}",
+           f".st-key-vm_ft_{key} button:hover {{ opacity:.8; }}",
+           f".st-key-vm_ft_{key} button p {{ color:#fff !important; }}",
+           f".st-key-vm_ft_{key} [data-testid='stColumn']:first-child button {{ border-radius:8px 0 0 8px !important; "
+           "clip-path:polygon(0 0, calc(100% - 14px) 0, 100% 50%, calc(100% - 14px) 100%, 0 100%); padding-left:12px !important; }}"]
+    for i, (label, _, colour) in enumerate(steps, start=1):
+        bg = CARD_COLOURS.get(colour, colour)
+        css.append(f".st-key-vm_ft_{key} [data-testid='stColumn']:nth-child({i}) button {{ background:{bg} !important; "
+                   + ("opacity:1; text-decoration:underline; text-underline-offset:4px; }}" if label == current else "}}"))
+    st.markdown("<style>" + "\n".join(css) + "</style>", unsafe_allow_html=True)
+    with st.container(key=f"vm_ft_{key}"):
+        for col, (label, n, _) in zip(st.columns(len(steps)), steps):
+            text = f"✓ {label} ({n})" if label == current else f"{label} ({n})"
+            if col.button(text, key=f"ft_{key}_{label}", use_container_width=True):
+                st.session_state[key] = label
+                st.rerun()
+    return current
 
 
 def badge(text, colour="grey"):
