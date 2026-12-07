@@ -1558,7 +1558,7 @@ def classes_section():
             r[0].markdown(f"**Class {html.escape(c['name'])}**")
             r[1].markdown(badge(c["academic_year"] or "—", "blue"), unsafe_allow_html=True)
             r[2].write(f"{c['active_students']} / {c['students']}")
-            r[3].markdown(f"✅ {html.escape(c['class_teacher'])}" if c["class_teacher"] else "—")
+            r[3].markdown(f":material/verified: {html.escape(c['class_teacher'])}" if c["class_teacher"] else "—")
             r[4].markdown(badge(c["teachers"], "purple"), unsafe_allow_html=True)
             r[5].markdown(badge("ACTIVE", "green") if c["status"] != "inactive" else badge("INACTIVE", "grey"),
                           unsafe_allow_html=True)
