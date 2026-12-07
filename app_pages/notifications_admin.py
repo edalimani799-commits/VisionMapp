@@ -148,7 +148,7 @@ def pw_overview_dialog(r):
     text, colour = PW_BADGE[r["status"]]
     st.markdown(f"**{html.escape(r['name'])}** &nbsp;{badge(r['role'].upper(), ROLE_BADGE[r['role']])} "
                 f"{badge(text, colour)}", unsafe_allow_html=True)
-    st.markdown(_kv([("Request ID", f"PR-{r['id']:04d}"), ("Username", r["username"]),
+    st.markdown(_kv([("Username", r["username"]),
                      ("Role", r["role"].title()), ("Class", r["class"]),
                      ("Requested", r["created_at"][:16]), ("Last change", (r.get("updated_at") or "")[:16])]),
                 unsafe_allow_html=True)
@@ -237,12 +237,12 @@ def _password_panel():
         st.info("No password requests yet. They appear here when someone presses “Forgot your password?”.")
         return
     export_buttons(pd.DataFrame({
-        "Request ID": view["id"].map(lambda i: f"PR-{i:04d}"), "Name": view["name"], "Role": view["role"].str.title(),
+        "Name": view["name"], "Role": view["role"].str.title(),
         "Username": view["username"], "Class": view["class"], "Requested": view["created_at"].str[:16],
         "Status": view["status"].str.title()}), "Password requests", "nc_pw")
     page = paginate(view, "nc_pw")
-    w = [0.9, 1.7, 0.95, 1.35, 0.7, 1.25, 1.1, 2.3]
-    _head("nc_pw", w, ["ID", "User name", "Role", "Username", "Class", "Request date", "Status", "Actions"])
+    w = [1.9, 0.95, 1.45, 0.75, 1.35, 1.1, 2.3]
+    _head("nc_pw", w, ["User name", "Role", "Username", "Class", "Request date", "Status", "Actions"])
     if page.empty:
         st.info("No requests match these filters.")
     for _, r in page.iterrows():
@@ -250,14 +250,13 @@ def _password_panel():
         r["id"] = int(r["id"])
         with st.container(key=f"vm_row_ncpw_{r['id']}"):
             c = st.columns(w, vertical_alignment="center")
-            c[0].markdown(f"<span class='vm-nc-id'>PR-{r['id']:04d}</span>", unsafe_allow_html=True)
-            c[1].markdown(f"<b>{html.escape(r['name'])}</b>", unsafe_allow_html=True)
-            c[2].markdown(badge(r["role"].upper(), ROLE_BADGE[r["role"]]), unsafe_allow_html=True)
-            c[3].markdown(f"<span class='vm-nc-id'>{html.escape(r['username'])}</span>", unsafe_allow_html=True)
-            c[4].markdown(html.escape(r["class"] or "—"))
-            c[5].markdown(f"<span style='font-size:.85rem'>{r['created_at'][:16]}</span>", unsafe_allow_html=True)
-            c[6].markdown(badge(*PW_BADGE[r["status"]]), unsafe_allow_html=True)
-            a = c[7].columns(5)
+            c[0].markdown(f"<b>{html.escape(r['name'])}</b>", unsafe_allow_html=True)
+            c[1].markdown(badge(r["role"].upper(), ROLE_BADGE[r["role"]]), unsafe_allow_html=True)
+            c[2].markdown(f"<span class='vm-nc-id'>{html.escape(r['username'])}</span>", unsafe_allow_html=True)
+            c[3].markdown(html.escape(r["class"] or "—"))
+            c[4].markdown(f"<span style='font-size:.85rem'>{r['created_at'][:16]}</span>", unsafe_allow_html=True)
+            c[5].markdown(badge(*PW_BADGE[r["status"]]), unsafe_allow_html=True)
+            a = c[6].columns(5)
             alive = r["person_id"] is not None and not pd.isna(r["person_id"])
             if alive:
                 r["person_id"] = int(r["person_id"])
