@@ -32,9 +32,9 @@ def available():
 
 
 def lock(password):
-    """Encrypts a password. Returns None when the safe is not set up (then nothing is kept)."""
-    box = _box()
-    return box.encrypt(password.encode()).decode() if box else None
+    """Switched off on 8 Dec: real passwords are never kept in a readable form, not even encrypted.
+    (Demo accounts use the separate demo_credentials table, see utils/demo_builder.py.)"""
+    return None
 
 
 def unlock(token):

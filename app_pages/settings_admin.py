@@ -259,11 +259,14 @@ def demo_names_dialog():
 # =====================================================================
 #  ACCOUNT TABLES (one design for students, teachers and parents)
 # =====================================================================
-def _login_cells(row, has_password):
+def _login_cells(row, has_password, shown=""):
     user = (f"<span class='vm-user'>{html.escape(row['username'])}</span>" if row["username"]
             else "<span class='vm-small'>No login yet</span>")
-    pw = (f"<span class='vm-dots'>••••••••</span> {badge('SET', 'green')}" if has_password
-          else badge("NOT CREATED", "grey"))
+    if shown:  # demo account, unlocked by the Admin (logged)
+        pw = f"<span class='vm-user'>{html.escape(shown)}</span> {badge('DEMO', 'orange')}"
+    else:
+        pw = (f"<span class='vm-dots'>••••••••</span> {badge('SET', 'green')}" if has_password
+              else badge("NOT CREATED", "grey"))
     return user, pw
 
 
@@ -297,6 +300,7 @@ def _account_table(role, people, extra_label, extra_col, has_pw, key):
         "Login": [("Password set" if has_pw.get(str(i)) else "No password yet") for i in view["_id"]],
         "Status": view["active"].map(lambda a: "Inactive" if a == "no" else "Active")})
     export = H.password_bar(table, export, view["_id"])
+    shown_pw = H.demo_passwords(table)  # {} unless demo mode and unlocked
     export_buttons(export, f"{role} accounts", f"set_{key}")
     page = paginate(view, f"set_{key}")
 
@@ -309,7 +313,7 @@ def _account_table(role, people, extra_label, extra_col, has_pw, key):
         st.info("No accounts match these filters.")
     for _, r in page.iterrows():
         pid = r["_id"]
-        user, pw = _login_cells(r, has_pw.get(str(pid)))
+        user, pw = _login_cells(r, has_pw.get(str(pid)), shown_pw.get(str(pid), ""))
         with st.container(key=f"vm_row_set_{key}_{pid}"):
             c = st.columns(widths, vertical_alignment="center")
             c[0].markdown(f"<b>{html.escape(r['first_name'])}</b>", unsafe_allow_html=True)
@@ -332,8 +336,8 @@ def _account_table(role, people, extra_label, extra_col, has_pw, key):
             if a4.button(":material/delete:", key=f"sd_{key}_{pid}", help="Delete"):
                 {"Student": H.student_delete_dialog, "Teacher": H.delete_teacher_dialog,
                  "Parent": H.delete_parent_dialog}[role](r)
-    st.caption("Passwords are never shown in this table. Use the key button to create a new password, or "
-               "“Show usernames & passwords” above (Admin password needed, logged) for the exports.")
+    st.caption("Real passwords are never shown (only a secure hash is stored): the key button creates a new one, "
+               "shown once. Demo accounts: “Show usernames & passwords” (Admin password needed, logged).")
 
 
 def _people():
@@ -354,7 +358,7 @@ def _people():
 def _school_tab():
     info = school_info()
     editing = st.session_state.get("school_edit", False)
-    a, b = st.columns([1.4, 1], gap="large")
+    a, _ = st.columns([1.6, 1], gap="large")
     with a.container(border=True):
         st.markdown(_h("school", "School Information"), unsafe_allow_html=True)
         if not editing:
@@ -395,11 +399,7 @@ def _school_tab():
                     st.rerun()
                 except NotAllowed as problem:
                     st.error(str(problem))
-    with b.container(border=True):
-        st.markdown(_h("shield", "Privacy rules"), unsafe_allow_html=True)
-        st.markdown("- Answers are stored **without names**.\n- Results are hidden below **5 responses**.\n"
-                    "- Teachers and parents never see single answers.\n- Opening single answers is **logged**.\n"
-                    "- Passwords are stored only as secure hashes.")
+    _danger_zone()  # only on the School tab (8 Dec)
 
 
 def _overview_tab(students, teachers, parents, accounts, has_pw):
@@ -495,6 +495,9 @@ def settings_section():
     with tabs[4]:
         _overview_tab(students, teachers, parents, accounts, has_pw)
 
+
+def _danger_zone():
+    """Build demo / reset demo data. Shown only on the School tab (8 Dec)."""
     with st.container(key="vm_danger"):
         st.markdown(f"<div class='vm-danger-h'>{svg_icon('alert', 20, RED)} Danger zone</div>"
                     "<div class='vm-small' style='margin:2px 0 10px 0'>These actions change many records at once. "
@@ -506,17 +509,12 @@ def settings_section():
         if st.button(":material/rocket_launch: Build competition demo…", key="dz_demo", type="primary"):
             build_demo_dialog()
         st.divider()
-        d1, d2 = st.columns(2)
+        d1, _ = st.columns(2)
         with d1:
             st.markdown("**Reset demo data**  \nReplaces all teachers and students with the demo set. "
                         "All their logins are deleted.")
             if st.button(":material/restart_alt: Reset demo data…", key="dz_reset", use_container_width=True):
                 reset_demo_dialog()
-        with d2:
-            st.markdown("**Use generic demo names**  \nRenames every account to Student 1 Demo, Teacher 1 Demo … "
-                        "Passwords stay the same.")
-            if st.button(":material/badge: Rename to demo names…", key="dz_names", use_container_width=True):
-                demo_names_dialog()
 
 
 # =====================================================================

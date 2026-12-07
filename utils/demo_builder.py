@@ -25,7 +25,6 @@ import pandas as pd
 
 from utils.auth import hash_password, new_password
 from utils.database import ACADEMIC_YEAR, DB_PATH, get_conn, init_db, log_action
-from utils.secret_box import lock
 
 BACKUP = os.path.join("data", "backups", "visionmap_before_demo.db")
 CLASSES = ["1A", "1B", "2A", "2B", "3A", "3B", "4A", "4B"]
@@ -56,7 +55,7 @@ BASE_YES = {"Turkish": 0.70, "Mathematics": 0.38, "English": 0.55, "IT": 0.60}
 TREND = {"Turkish": -0.010, "Mathematics": 0.011, "English": 0.002, "IT": 0.004}  # per day
 CLASS_SHIFT = {"1A": 0.05, "1B": -0.14, "2A": 0.02, "2B": 0.04, "3A": 0.10, "3B": -0.05, "4A": 0.0, "4B": -0.08}
 ENGAGE = {"1A": 0.95, "1B": 0.75, "2A": 0.9, "2B": 0.4, "3A": 0.95, "3B": 0.65, "4A": 0.8, "4B": 0.5}
-CLEAR_TABLES = ["messages", "password_requests", "help_requests", "action_plans", "ai_insights", "responses",
+CLEAR_TABLES = ["demo_credentials", "student_vault", "messages", "password_requests", "help_requests", "action_plans", "ai_insights", "responses",
                 "completions", "survey_classes", "surveys", "survey_autosave", "custom_questions", "parent_children",
                 "parents", "teacher_classes", "students", "teachers", "deletion_history"]
 
@@ -110,9 +109,11 @@ def build_competition_demo(actor="host", seed=None):
 
     def person(table, first, last, username, extra_cols, extra_vals):
         password = new_password()
-        cols = ["first_name", "last_name", "username", "password_hash", "password_secret", "active"] + extra_cols
-        vals = [first, last, username, hash_password(password), lock(password), 1] + extra_vals
+        cols = ["first_name", "last_name", "username", "password_hash", "active"] + extra_cols
+        vals = [first, last, username, hash_password(password), 1] + extra_vals
         cur = conn.execute(f"INSERT INTO {table} ({', '.join(cols)}) VALUES ({', '.join('?' * len(cols))})", vals)
+        conn.execute("INSERT OR REPLACE INTO demo_credentials (role, person_id, username, password) VALUES (?, ?, ?, ?)",
+                     (table[:-1], cur.lastrowid, username, password))  # DEMO accounts only
         return cur.lastrowid, password
 
     conn = get_conn()

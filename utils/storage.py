@@ -475,20 +475,31 @@ def _keep_secrets(table, pairs):
     conn = get_conn()
     with conn:
         for username, password in pairs:
-            conn.execute(f"UPDATE {table} SET password_secret = ? WHERE username = ?", (lock(password), username))
+            row = conn.execute(f"SELECT id FROM {table} WHERE username = ?", (username,)).fetchone()
+            if row:
+                _update_demo_password(conn, table[:-1], row["id"], password)
     conn.close()
 
 
 def saved_passwords(table, log=True, actor="host"):
-    """{id: password} for the Admin's password safe. Opening the safe goes into the audit log."""
+    """{id: password} of DEMO accounts only (made by Build competition demo). Real accounts have none.
+    Opening them goes into the audit log."""
     assert table in ("students", "teachers", "parents")
     conn = get_conn()
     with conn:
-        rows = conn.execute(f"SELECT id, password_secret FROM {table}").fetchall()
+        rows = conn.execute(f"SELECT d.person_id AS id, d.password FROM demo_credentials d JOIN {table} p "
+                            "ON p.id = d.person_id AND p.username = d.username WHERE d.role = ?",
+                            (table[:-1],)).fetchall()
         if log:
-            log_action(conn, actor, "view_passwords", table[:-1], "", f"{plural(len(rows), 'account')}")
+            log_action(conn, actor, "view_passwords", table[:-1], "", f"demo passwords: {len(rows)}")
     conn.close()
-    return {str(r["id"]): unlock(r["password_secret"]) for r in rows}
+    return {str(r["id"]): r["password"] for r in rows}
+
+
+def _update_demo_password(conn, role, person_id, password):
+    """A DEMO account got a new password: keep the demo list correct. Real accounts are not in it."""
+    conn.execute("UPDATE demo_credentials SET password = ? WHERE role = ? AND person_id = ?",
+                 (password, role, int(person_id)))
 
 
 # =====================================================================
@@ -792,6 +803,7 @@ def reset_password(table, person_id, actor="host"):
         conn.execute(f"UPDATE {table} SET password_hash = ?, password_secret = ?, "
                      "session_version = session_version + 1 WHERE id = ?",
                      (hash_password(password), lock(password), int(person_id)))
+        _update_demo_password(conn, table[:-1], person_id, password)
         log_action(conn, actor, "reset_password", table[:-1], person_id)
     _run(action)
     return password
@@ -1018,6 +1030,7 @@ def parent_logins(reset=False, actor="host"):
             conn.execute("UPDATE parents SET username = ?, password_hash = ?, password_secret = ?, "
                          "session_version = session_version + 1 WHERE id = ?",
                          (username, hash_password(password), lock(password), p["id"]))
+            _update_demo_password(conn, "parent", p["id"], password)
             logins.append({"name": f"{p['first_name']} {p['last_name']}", "username": username,
                            "password": password})
         if logins:
@@ -1041,6 +1054,7 @@ def reset_parent_password(parent_id, actor="host"):
         conn.execute("UPDATE parents SET username = ?, password_hash = ?, password_secret = ?, "
                      "session_version = session_version + 1 WHERE id = ?",
                      (username, hash_password(password), lock(password), int(parent_id)))
+        _update_demo_password(conn, "parent", parent_id, password)
         log_action(conn, actor, "reset_password", "parent", parent_id)
         return username
     username = _run(action)
