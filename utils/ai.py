@@ -228,3 +228,28 @@ def generate_insight(data, title, subject, topic):
             raise AIUnavailable("The AI service sent an unexpected answer. Please try again.")
     raise AIUnavailable("None of the AI models is available right now. Set GROQ_MODEL in secrets.toml "
                         "to a model listed on console.groq.com/docs/models.")
+
+
+RESEARCH_PROMPT = """You help a school administrator study the anonymous answers of ONE survey, often for ONE class.
+Rules you must follow:
+- Use ONLY the numbers and anonymous comments in the data. Never invent numbers, percentages, students or results.
+- Everything you write must be about the selected survey and class only (see "selection" in the data).
+- Never quote a student's answer word for word. Summarise themes in your own words.
+- Never judge or rank the teacher. The goal is to improve learning.
+- If the data is too small or unclear for a conclusion, say so plainly.
+- Write simple, friendly English. No more than 200 words.
+Use exactly these four headings in Markdown, each followed by 1-3 short bullet points:
+**AI Analysis**, **Main Problems Identified**, **Recommendations**, **Conclusion**"""
+
+
+def generate_research(data, title, subject, topic, class_name):
+    """Class-based research: an analysis of only the selected survey and class. Returns (text, model)."""
+    if len(data) < MIN_RESPONSES:
+        raise AIUnavailable(f"At least {MIN_RESPONSES} responses are needed for an AI analysis "
+                            "(this protects student privacy).")
+    if not ai_switched_on():
+        raise AIUnavailable("The AI is switched off by the Admin. The numbers and charts below still work.")
+    stats = build_stats(data, title, subject, topic)
+    stats["selection"] = {"survey": title, "lesson_topic": topic, "class": class_name, "responses": len(data)}
+    return _call([{"role": "system", "content": RESEARCH_PROMPT},
+                  {"role": "user", "content": "Selected survey data (JSON):\n" + json.dumps(stats)}])

@@ -25,7 +25,8 @@ import pandas as pd
 import plotly.express as px
 import streamlit as st
 
-from utils.ai import AIUnavailable, ai_ready, ai_switched_on, ask_assistant, confidence, generate_insight
+from utils.ai import AIUnavailable, ai_ready, ai_switched_on, ask_assistant, confidence, generate_insight, \
+    generate_research
 from utils.config import CLASSES, COMPLETION_COLS, COMPLETIONS_FILE, QUESTION_BANK, SUBJECTS, SURVEYS_FILE, \
     SURVEY_COLS, TEACHERS_FILE, TEACHER_COLS, answer_label
 from utils.exports import export_buttons, paginate
@@ -89,6 +90,8 @@ CSS = _html(f"""
 .vm-hero-ai h3 {{ color:#fff !important; margin:0; font-size:1.25rem; }}
 .vm-hero-ai p {{ margin:4px 0 0 0; opacity:.9; font-size:.9rem; }}
 .vm-hero-ai .slogan {{ font-weight:800; font-size:1.05rem; letter-spacing:-.2px; text-align:right; }}
+[class*="st-key-vm_research"] {{ background:#fff; border-radius:18px; padding:16px 18px 10px 18px;
+  box-shadow:0 2px 14px rgba(15,37,87,.08); border-top:5px solid {BLUE}; margin-bottom:12px; }}
 [class*="st-key-vm_assistant"] {{ background:#fff; border-radius:18px; padding:16px 16px 6px 16px;
   box-shadow:0 2px 14px rgba(15,37,87,.10); border-top:5px solid {PURPLE}; }}
 .vm-as-h {{ display:flex; align-items:center; gap:10px; font-weight:800; font-size:1.05rem; color:{NAVY}; }}
@@ -1225,12 +1228,12 @@ INSIGHT_PARTS = [
 ]
 
 
-def _split_insight(text):
+def _split_insight(text, layout=None):
     """Cuts the AI text into its four parts (works for old and new insights)."""
     parts, current = {}, None
     for line in str(text).splitlines():
         clean = line.strip().strip("#").strip().strip("*").strip().rstrip(":").strip().lower()
-        hit = next((name for name, _, _, aliases in INSIGHT_PARTS if clean in aliases), None)
+        hit = next((name for name, _, _, aliases in (layout or INSIGHT_PARTS) if clean in aliases), None)
         if hit:
             current = hit
             parts.setdefault(current, [])
@@ -1239,13 +1242,22 @@ def _split_insight(text):
     return parts
 
 
-def _insight_cards(text):
-    parts = _split_insight(text)
+RESEARCH_PARTS = [
+    ("AI Analysis", PURPLE, "sparkles", ("ai analysis", "analysis")),
+    ("Main Problems Identified", BLUE, "alert", ("main problems identified", "main problems")),
+    ("Recommendations", GREEN, "bulb", ("recommendations",)),
+    ("Conclusion", ORANGE, "check", ("conclusion",)),
+]
+
+
+def _insight_cards(text, layout=None):
+    layout = layout or INSIGHT_PARTS
+    parts = _split_insight(text, layout)
     if not parts:  # unknown format: show it as it is
         st.markdown(text)
         return
     cards = []
-    for name, colour, icon, _ in INSIGHT_PARTS:
+    for name, colour, icon, _ in layout:
         items = [l.lstrip("-•* ").strip() for l in parts.get(name, []) if l.lstrip("-•* ").strip()]
         body = "".join(f"<li>{_e(i).replace('**', '')}</li>" for i in items) or "<li>No points for this part.</li>"
         cards.append(f"<div class='vm-ins' style='--c:{colour}'><div class='vm-ins-h'><span class='vm-ins-i'>"
@@ -1394,6 +1406,111 @@ def _assistant():
         st.caption("Answers can contain mistakes. Numbers come from the app; no student names are shared.")
 
 
+def _clear_research_filters():
+    for k in ("rs_name", "rs_topic", "rs_class"):
+        st.session_state.pop(k, None)
+
+
+def _research(usable, insights):
+    """Survey selection with filters (name, title, class) and the Research button."""
+    with st.container(key="vm_research"):
+        st.markdown(f"<div class='vm-as-h'><span>{svg_icon('search', 20, '#fff')}</span>Survey research</div>"
+                    "<div class='vm-small' style='margin:4px 0 10px 0'>Pick a survey, its lesson topic and a class, "
+                    "then press <b>Research</b>. The analysis uses only the answers of that selection.</div>",
+                    unsafe_allow_html=True)
+        f1, f2, f3 = st.columns([1.3, 1.3, 1])
+        names = sorted(usable["title"].unique(), key=str.lower)
+        name = f1.selectbox("Survey name", ["All surveys"] + names, key="rs_name")
+        pool = usable if name == "All surveys" else usable[usable["title"] == name]
+        topics = sorted(t for t in pool["topic"].unique() if t)
+        topic = f2.selectbox("Survey title (lesson topic)", ["All topics"] + topics, key="rs_topic")
+        pool = pool if topic == "All topics" else pool[pool["topic"] == topic]
+        classes = sorted({c for cl in pool["classes"] for c in str(cl).split(",") if c})
+        cls = f3.selectbox("Class", ["All classes"] + classes, key="rs_class")
+        if cls != "All classes":
+            pool = pool[pool["classes"].apply(lambda c: cls in str(c).split(","))]
+        if pool.empty:
+            st.info("No survey matches this selection.")
+            return
+
+        # the existing "Choose a survey" list, now narrowed by the filters above
+        per_class = completions_by_survey_class()
+        def answers_for(r):
+            return per_class.get((r["survey_id"], cls), 0) if cls != "All classes" else int(r["answered"])
+        labels = {r["survey_id"]: f"{r['title']} · {r['subject']} · {r['topic']} · "
+                                  f"{plural(answers_for(r), 'response')}"
+                                  + (f" in {cls}" if cls != "All classes" else "")
+                                  + (" · AI insight ready" if r["survey_id"] in insights else "")
+                  for _, r in pool.iterrows()}
+        c1, c2, c3 = st.columns([3.2, 1, 0.8], vertical_alignment="bottom")
+        sid = c1.selectbox("Choose a survey", list(labels), format_func=labels.get, key="ai_pick")
+        go = c2.button(":material/search: Research", type="primary", use_container_width=True, key="rs_go")
+        c3.button(":material/close: Clear", use_container_width=True, key="rs_clear", on_click=_clear_research_filters)
+
+    r = usable[usable["survey_id"] == sid].iloc[0]
+    data = survey_responses(sid)
+    if cls != "All classes":
+        data = data[data["class"] == cls]
+    picked = f"{cls}" if cls != "All classes" else "all classes"
+    st.markdown(f"<div class='vm-head-card'>{_avatar(r['subject'])}<div><h2>{_e(r['title'])}</h2>"
+                f"<div class='vm-small' style='margin-top:4px'>{badge(r['subject'].upper(), 'blue')} &nbsp;"
+                f"{_e(r['topic'])} · {badge(picked.upper(), 'purple')} · "
+                f"{plural(len(data), 'response')}</div></div></div>", unsafe_allow_html=True)
+
+    results = st.session_state.setdefault("research", {})
+    key = (sid, cls)
+    if go:
+        _guard()
+        entry = {"n": len(data), "time": datetime.now().strftime("%d %b %Y, %H:%M"), "text": None, "error": None}
+        if len(data) < MIN_GROUP:
+            entry["error"] = (f"Only {plural(len(data), 'response')} for this selection. At least {MIN_GROUP} are "
+                              "needed, so the answers stay hidden to protect student privacy.")
+        else:
+            try:
+                with st.spinner("Researching the selected answers…"):
+                    entry["text"], entry["model"] = generate_research(data, r["title"], r["subject"], r["topic"],
+                                                                       picked)
+                log_answers_view(sid, f"AI research · {picked}", len(data))
+            except AIUnavailable as problem:
+                entry["error"] = str(problem)
+        results[key] = entry
+
+    entry = results.get(key)
+    if not entry:
+        st.info("Choose the survey and class, then press **Research** to analyse exactly these answers. "
+                "You can change the class and press Research again at any time.", icon=":material/info:")
+        saved = insights.get(sid)
+        if saved:
+            with st.expander("Saved insight for the whole survey (all classes)"):
+                _ai_panel(r, int(r["answered"]), saved)
+        return
+
+    st.markdown(f"#### :material/analytics: Analyze this · {_e(r['title'])} · {_e(picked)}")
+    st.caption(f"Research made {entry['time']} from {plural(entry['n'], 'response')}. "
+               "All findings come only from this selection.")
+    if len(data) >= MIN_GROUP:
+        ok = data[data["understood"].astype(str) != ""] if "understood" in data else data.iloc[0:0]
+        if len(ok) >= MIN_GROUP:
+            yes = round((ok["understood"] == "Yes, completely").mean() * 100)
+            part = round((ok["understood"] == "Partly").mean() * 100)
+            no = round((ok["understood"] == "No").mean() * 100)
+            stat_cards([(len(data), "RESPONSES", "navy", "💬", picked),
+                        (f"{yes}%", "FULLY UNDERSTOOD", "green", "✅", "of these answers"),
+                        (f"{part}%", "PARTIALLY", "orange", "⏳", "of these answers"),
+                        (f"{no}%", "DID NOT UNDERSTAND", "red", "🆘", "of these answers")])
+    if entry.get("error"):
+        st.warning(entry["error"], icon=":material/lock:")
+    elif entry.get("text"):
+        level, note = confidence(entry["n"])
+        (st.warning if level == "low" else st.info if level == "medium" else st.success)(note)
+        _insight_cards(entry["text"], RESEARCH_PARTS)
+        st.caption(f"{entry.get('model', '')} · The numbers come from the app; the AI only explains them and can "
+                   "make mistakes.")
+    if len(data) >= MIN_GROUP:
+        with st.expander(":material/bar_chart: Charts for this selection", expanded=True):
+            _results(r, data)
+
+
 def ai_insights_section():
     _guard()
     st.markdown(CSS, unsafe_allow_html=True)
@@ -1427,16 +1544,7 @@ def ai_insights_section():
         if usable.empty:
             st.info("No survey has answers yet.")
             return
-        usable = usable.sort_values("created", ascending=False)
-        labels = {r["survey_id"]: f"{r['title']} · {r['subject']} · {plural(r['answered'], 'response')}"
-                  + (" · AI insight ready" if r["survey_id"] in insights else "") for _, r in usable.iterrows()}
-        sid = st.selectbox("Choose a survey", list(labels), format_func=labels.get, key="ai_pick")
-        r = usable[usable["survey_id"] == sid].iloc[0]
-        st.markdown(f"<div class='vm-head-card'>{_avatar(r['subject'])}<div><h2>{_e(r['title'])}</h2>"
-                    f"<div class='vm-small' style='margin-top:4px'>{badge(r['subject'].upper(), 'blue')} &nbsp;"
-                    f"{_e(r['topic'])} · {_e(r['classes'].replace(',', ', '))} · "
-                    f"{plural(int(r['answered']), 'response')}</div></div></div>", unsafe_allow_html=True)
-        _ai_panel(r, int(r["answered"]), insights.get(sid))
+        _research(usable.sort_values("created", ascending=False), insights)
 
 
 # =====================================================================
