@@ -162,6 +162,85 @@ def reset_demo_dialog():
         st.rerun()
 
 
+@st.dialog("Build the competition demo", width="large")
+def build_demo_dialog():
+    _guard()
+    result = st.session_state.get("demo_result")
+    if result:
+        c = result["counts"]
+        st.success(f"The demo school is ready: {c['teachers']} teachers, {c['students']} students, {c['parents']} parents, "
+                   f"{c['surveys']} surveys and {c['responses']} anonymous answers.")
+        for line in result["ai"]:
+            st.markdown(f"- {line}")
+        st.warning("🔑 Download the login list now: the passwords are shown only here. They are also kept in the "
+                   "encrypted password safe (Settings → Students / Teachers / Parents → Show usernames & passwords).")
+        st.download_button(":material/download: Download demo logins (CSV)",
+                           result["logins"].to_csv(index=False).encode("utf-8-sig"),
+                           file_name="visionmap_demo_logins.csv", mime="text/csv", type="primary",
+                           use_container_width=True)
+        st.caption(f"A backup of the old data was saved in {result['backup']} (on this computer only).")
+        if st.button("Done", use_container_width=True, key="demo_done"):
+            st.session_state.pop("demo_result", None)
+            st.rerun()
+        return
+    st.markdown("**Are you sure you want to replace ALL school data with the competition demo?**")
+    st.markdown("The system builds a complete demo school with today's dates:\n"
+                "- 4 teachers, 8 classes with 15–20 students each, 10 parents (all named “… Demo”)\n"
+                "- 6 weeks of closed weekly surveys with realistic anonymous answers "
+                "(Mathematics improves, Turkish needs attention)\n"
+                "- active surveys open until next week, one draft and one archived survey\n"
+                "- help requests, password requests and messages in the Notification Center\n"
+                "- real AI analyses for the last week (if the AI is on); the Mathematics report is sent to its teacher")
+    st.error("Deleted: all current students, teachers, parents, surveys, answers, requests and messages. "
+             "Kept: your Admin password and profile, the school information and the question bank. "
+             "One backup of the current data is saved first (data/backups).")
+    typed = st.text_input("Type DEMO to confirm", key="demo_confirm")
+    c1, c2 = st.columns(2)
+    if c1.button("Cancel", use_container_width=True, key="demo_cancel"):
+        st.rerun()
+    if c2.button(":material/rocket_launch: Build demo", type="primary", use_container_width=True,
+                 disabled=typed.strip().upper() != "DEMO", key="demo_go"):
+        from app_pages.surveys_admin import run_ai
+        from utils.ai import ai_ready
+        from utils.database import get_conn
+        from utils.demo_builder import build_competition_demo, demo_action_plan
+        from utils.notifications import mark_message_read, send_teacher_report
+        with st.spinner("Building the demo school…"):
+            result = build_competition_demo()
+        lines = []
+        if ai_ready():
+            conn = get_conn()
+            rows = {r["id"]: dict(r) for r in conn.execute(
+                "SELECT s.id AS survey_id, s.id, s.title, COALESCE(s.topic, '') AS topic, sb.name AS subject "
+                "FROM surveys s JOIN subjects sb ON sb.id = s.subject_id")}
+            conn.close()
+            for sid in result["ai_surveys"]:
+                with st.spinner(f"The AI is analysing “{rows[sid]['title']}”…"):
+                    ok, text = run_ai(rows[sid])
+                lines.append(("✅ " if ok else "⚠️ ") + f"{rows[sid]['title']}: " +
+                             ("AI analysis created." if ok else text.replace(":material/auto_awesome: ", "")))
+            math = result["ai_surveys"][0]
+            try:
+                send_teacher_report(math)
+                conn = get_conn()
+                msg = conn.execute("SELECT id, to_id FROM messages WHERE category = 'AI Report' ORDER BY id DESC "
+                                   "LIMIT 1").fetchone()
+                conn.close()
+                mark_message_read(msg["id"], "teacher", msg["to_id"])
+                demo_action_plan(math)
+                lines.append("✅ The Mathematics report was sent to Teacher 2 Demo, who read it and wrote an action plan.")
+            except Exception as problem:  # the demo still works without this step
+                lines.append(f"⚠️ The Mathematics report was not sent: {problem}")
+        else:
+            lines.append("⚠️ The AI is off or not set up: no AI analyses were made. Create them later with ✨ in "
+                         "Notifications → Teacher Reports.")
+        result["ai"] = lines
+        st.session_state["demo_result"] = result
+        for k in [k for k in st.session_state if k.startswith(("st_", "uo_", "pw_", "hr_", "sa_", "tr_", "nc_"))]:
+            st.session_state.pop(k, None)  # old filters may point to deleted people or surveys
+        st.rerun(scope="fragment")
+
+
 @st.dialog("Use generic demo names")
 def demo_names_dialog():
     _guard()
@@ -421,6 +500,12 @@ def settings_section():
                     "<div class='vm-small' style='margin:2px 0 10px 0'>These actions change many records at once. "
                     "Each one asks for confirmation first. Use them only with demo data.</div>",
                     unsafe_allow_html=True)
+        st.markdown("**🏆 Build the competition demo**  \nCreates a complete demo school with today's dates: teachers, "
+                    "classes, students, parents, 6 weeks of surveys with anonymous answers, requests, messages and AI "
+                    "reports. Best before showing VisionMap AI to the jury.")
+        if st.button(":material/rocket_launch: Build competition demo…", key="dz_demo", type="primary"):
+            build_demo_dialog()
+        st.divider()
         d1, d2 = st.columns(2)
         with d1:
             st.markdown("**Reset demo data**  \nReplaces all teachers and students with the demo set. "

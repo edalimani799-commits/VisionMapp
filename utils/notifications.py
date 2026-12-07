@@ -324,6 +324,9 @@ def survey_activity():
     df = pd.DataFrame([dict(r) for r in rows], columns=[
         "survey_id", "title", "topic", "subject", "teacher", "status", "deadline", "created_at", "class",
         "assigned", "completed", "first_at"])
+    now = datetime.now().strftime("%Y-%m-%d %H:%M")
+    if len(df):  # a published survey whose deadline has passed is closed for students (same rule as Surveys)
+        df.loc[(df["status"] == "published") & (df["deadline"] != "") & (df["deadline"] < now), "status"] = "closed"
     df["completed"] = df[["completed", "assigned"]].min(axis=1) if len(df) else df["completed"]
     df["pending"] = (df["assigned"] - df["completed"]).clip(lower=0) if len(df) else df["completed"]
     return df, pd.DataFrame([dict(r) for r in days], columns=["survey_id", "class", "day", "n"])

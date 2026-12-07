@@ -148,7 +148,7 @@ def manage_students(students):
 
 
 ACTION_NAMES = {
-    "view_answers": "Opened anonymous answers", "view_passwords": "Opened the password safe",
+    "demo_build": "Competition demo built", "view_answers": "Opened anonymous answers", "view_passwords": "Opened the password safe",
     "password_request": "Password request", "help_request": "Help request updated", "send_ai_report": "AI report sent to teacher",
     "edit_teacher": "Edited teacher account", "admin_password": "Admin password changed",
     "edit_admin_profile": "Edited Admin profile", "remove_deleted_name": "Removed a deleted name",
@@ -1589,7 +1589,7 @@ LOG_GROUPS = {
     "Classes and teaching": {"add_class", "edit_class", "delete_class", "assign_classes", "plan_visibility",
                              "link_parent", "unlink_parent"},
     "Question bank": {"bank_active", "bank_add", "bank_edit", "bank_new_version"},
-    "Settings": {"setting"},
+    "Settings": {"setting", "demo_build", "make_demo"},
 }
 LOG_COLOURS = {"Individual responses opened": "red", "Password safe opened": "orange", "Surveys": "purple",
                "Accounts and passwords": "blue", "Requests and messages": "pink",
