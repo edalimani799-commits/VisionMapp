@@ -260,6 +260,19 @@ CREATE TABLE IF NOT EXISTS messages (
     sender_id  INTEGER                            -- the teacher's id when a teacher sent it
 );
 
+-- messages from students and teachers to the School Administration (8 Dec). Only the Admin reads them.
+CREATE TABLE IF NOT EXISTS admin_inbox (
+    id         INTEGER PRIMARY KEY,
+    from_role  TEXT NOT NULL CHECK (from_role IN ('student', 'teacher')),
+    from_id    INTEGER NOT NULL,
+    title      TEXT NOT NULL,
+    body       TEXT NOT NULL,
+    created_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
+    is_read    INTEGER NOT NULL DEFAULT 0,
+    read_at    TEXT,
+    deleted    INTEGER NOT NULL DEFAULT 0
+);
+
 -- limited record of deleted accounts (name can be removed -> "Deleted Student")
 CREATE TABLE IF NOT EXISTS deletion_history (
     id           INTEGER PRIMARY KEY,

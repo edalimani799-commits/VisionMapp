@@ -56,7 +56,7 @@ BASE_YES = {"Turkish": 0.70, "Mathematics": 0.38, "English": 0.55, "IT": 0.60}
 TREND = {"Turkish": -0.010, "Mathematics": 0.011, "English": 0.002, "IT": 0.004}  # per day
 CLASS_SHIFT = {"1A": 0.05, "1B": -0.14, "2A": 0.02, "2B": 0.04, "3A": 0.10, "3B": -0.05, "4A": 0.0, "4B": -0.08}
 ENGAGE = {"1A": 0.95, "1B": 0.75, "2A": 0.9, "2B": 0.4, "3A": 0.95, "3B": 0.65, "4A": 0.8, "4B": 0.5}
-CLEAR_TABLES = ["student_vault", "messages", "password_requests", "help_requests", "action_plans", "ai_insights", "responses",
+CLEAR_TABLES = ["student_vault", "admin_inbox", "messages", "password_requests", "help_requests", "action_plans", "ai_insights", "responses",
                 "completions", "survey_classes", "surveys", "survey_autosave", "custom_questions", "parent_children",
                 "parents", "teacher_classes", "students", "teachers", "deletion_history"]
 

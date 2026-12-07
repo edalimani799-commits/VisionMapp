@@ -5,6 +5,7 @@ import plotly.express as px
 import streamlit as st
 
 from app_pages.common import forgot_password_box, messages_box
+from utils.notifications import message_admin, my_admin_messages
 from utils.notifications import HELP_STATUSES, TEACHER_MESSAGE_CATEGORIES, help_requests, latest_shared_insights, \
     send_messages, teacher_send_message, update_help_request
 from utils.styles import plural, topbar, welcome_banner
@@ -386,6 +387,20 @@ def teacher_messages(my_row, my_classes):
         st.success(st.session_state.pop("tmsg_ok"))
     st.caption("Write to one student or to a whole class you teach. It appears in the students' Messages. "
                "Never write survey answers or passwords in a message.")
+    with st.expander(":material/admin_panel_settings: Write to the School Administration"):
+        with st.form("teacher_to_admin", clear_on_submit=True):
+            a_title = st.text_input("Subject *", max_chars=120, key="ta_title")
+            a_body = st.text_area("Message *", max_chars=2000, height=110, key="ta_body")
+            to_admin = st.form_submit_button(":material/send: Send to the School Administration", type="primary")
+        if to_admin:
+            try:
+                message_admin("teacher", my_row["_id"], a_title, a_body)
+                st.session_state["tmsg_ok"] = "Your message was sent to the School Administration."
+                st.rerun()
+            except NotAllowed as problem:
+                st.error(str(problem))
+        for m in my_admin_messages("teacher", my_row["_id"])[:10]:
+            st.caption(f"{m['created_at'][:16]} · {m['title']} · {'read' if m['is_read'] else 'not read yet'}")
     students = _load(STUDENTS_FILE, STUDENT_COLS)
     students = students[(students["class"].isin(my_classes)) & (students["active"] != "no")]
     with st.form("teacher_msg", clear_on_submit=True):

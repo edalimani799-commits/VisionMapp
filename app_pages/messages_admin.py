@@ -1,0 +1,312 @@
+"""
+VisionMap AI – Admin: Messages (8 Dec).
+
+Two workspaces:
+  Inbox            – messages students and teachers wrote to the School Administration (role / class / read filters)
+  Message history  – messages the Admin sent, with View, Edit and Delete; "Create new message" opens the message window
+Server-side checks are in utils/notifications.py (_require_host): only the Admin session can send, edit, delete or read
+the inbox; students and teachers only ever see their own messages.
+"""
+import html
+import secrets
+
+import pandas as pd
+import streamlit as st
+
+from app_pages.notifications_admin import CSS, PRIO_BADGE, RECIPIENT_TYPES, ROLE_BADGE, _guard, _head, _kv
+from utils.config import CLASSES
+from utils.exports import export_buttons, paginate
+from utils.notifications import (
+    AI_REPORT, MESSAGE_CATEGORIES, PRIORITIES, admin_inbox, batch_recipients, delete_inbox_message,
+    delete_message_batch, edit_message_batch, message_history, recipients, send_messages, set_inbox_read,
+)
+from utils.storage import NotAllowed, all_accounts
+from utils.styles import badge, page_title, plural, stat_cards
+
+
+def _done(text):
+    """Close the window and show the same success message as the other windows."""
+    st.session_state["msg_flash"] = text
+    st.rerun()
+
+
+# =====================================================================
+#  WINDOWS
+# =====================================================================
+@st.dialog("New message", width="large")
+def compose_dialog():
+    _guard()
+    if "sm_nonce" not in st.session_state:  # one id per open window: a double click can never send twice
+        st.session_state["sm_nonce"] = secrets.token_hex(4)
+    nonce = st.session_state["sm_nonce"]
+    accounts = all_accounts()
+    accounts = accounts[accounts["active"] == 1].copy()
+    accounts["label"] = accounts["first_name"] + " " + accounts["last_name"] + accounts["detail"].map(
+        lambda d: f" ({d})" if d else "")
+    c1, c2 = st.columns(2)
+    rtype = c1.selectbox("Recipient type *", list(RECIPIENT_TYPES), key="sm_type")
+    kind = RECIPIENT_TYPES[rtype]
+    people, label = [], ""
+    if kind in ("student", "teacher", "parent"):
+        opts = accounts[accounts["role"] == kind.title()].sort_values("label")
+        pick = c2.selectbox("Select recipient *", opts["_id"].tolist(), index=None, key="sm_pick",
+                            format_func=dict(zip(opts["_id"], opts["label"])).get, placeholder="Choose a person…")
+        if pick is not None:
+            people, label = recipients(kind, pick)
+    elif kind in ("class", "class_parents"):
+        cls = c2.selectbox("Class selection *", CLASSES, key="sm_cls")
+        people, label = recipients(kind, cls)
+    elif kind == "selected":
+        opts = accounts.sort_values(["role", "label"])
+        keys = [f"{r}|{i}" for r, i in zip(opts["role"].str.lower(), opts["_id"])]
+        names = dict(zip(keys, opts["role"].str[0] + " · " + opts["label"]))
+        sel = c2.multiselect("Select users *", keys, format_func=names.get, key="sm_sel",
+                             placeholder="Search and pick people…")
+        people, label = recipients("selected", [(k.split("|")[0], int(k.split("|")[1])) for k in sel])
+    else:
+        people, label = recipients(kind)
+        c2.markdown("<div style='height:28px'></div>", unsafe_allow_html=True)
+    c2.markdown(badge(plural(len(people), "recipient").upper(), "green" if people else "grey"), unsafe_allow_html=True)
+    c3, c4 = st.columns(2)
+    cat = c3.selectbox("Message category *", MESSAGE_CATEGORIES, key="sm_cat")
+    prio = c4.selectbox("Message priority", PRIORITIES, index=1, key="sm_prio")
+    title = st.text_input("Message subject *", max_chars=120, key="sm_title")
+    body = st.text_area("Message content *", max_chars=2000, height=160, key="sm_body", placeholder="Write your message…")
+    st.caption("🔒 Never write passwords or survey answers in a message. Only active accounts receive it.")
+    b1, b2 = st.columns(2)
+    if b1.button("Cancel", use_container_width=True, key="sm_cancel"):
+        _clear_compose()
+        st.rerun()
+    used = nonce in st.session_state.get("sm_used", set())
+    if b2.button(":material/send: Send message", type="primary", use_container_width=True, key="sm_send",
+                 disabled=not people or used):
+        if used:
+            return
+        try:
+            n = send_messages(people, label, title, body, cat, prio)
+            st.session_state.setdefault("sm_used", set()).add(nonce)
+            _clear_compose()
+            _done(f"Message sent to {plural(n, 'person')} ({label}).")
+        except NotAllowed as problem:
+            st.error(str(problem))
+
+
+def _clear_compose():
+    for k in ("sm_title", "sm_body", "sm_pick", "sm_sel", "sm_nonce"):
+        st.session_state.pop(k, None)
+
+
+@st.dialog("Message", width="large")
+def view_sent_dialog(m):
+    _guard()
+    st.markdown(f"**{html.escape(m['title'])}** &nbsp;{badge(m['category'].upper(), 'purple')} "
+                f"{badge(m['priority'].upper(), PRIO_BADGE.get(m['priority'], 'blue'))}", unsafe_allow_html=True)
+    st.markdown(_kv([("To", m["batch_label"]), ("Sent", m["created_at"][:16]),
+                     ("Delivered", m["sent"]), ("Read", int(m["read"] or 0))]), unsafe_allow_html=True)
+    st.markdown(f"<div class='vm-nc-full'>{html.escape(m['body'])}</div>", unsafe_allow_html=True)
+    people = pd.DataFrame(batch_recipients(m["batch"]))
+    if not people.empty:
+        people["Status"] = people["read"].map(lambda r: "Read" if r else "Not read yet")
+        st.dataframe(people.rename(columns={"name": "Name", "role": "Role", "read_at": "Read at"})[
+            ["Name", "Role", "Status", "Read at"]], hide_index=True, use_container_width=True)
+
+
+@st.dialog("Edit message", width="large")
+def edit_sent_dialog(m):
+    _guard()
+    st.caption(f"To {m['batch_label']} · the change appears for every recipient.")
+    with st.form(f"me_{m['batch']}"):
+        title = st.text_input("Message subject *", value=m["title"], max_chars=120)
+        body = st.text_area("Message content *", value=m["body"], max_chars=2000, height=160)
+        b1, b2 = st.columns(2)
+        cancel = b1.form_submit_button("Cancel", use_container_width=True)
+        save = b2.form_submit_button(":material/save: Save changes", type="primary", use_container_width=True)
+    if cancel:
+        st.rerun()
+    if save:
+        try:
+            edit_message_batch(m["batch"], title, body)
+            _done("Message updated.")
+        except NotAllowed as problem:
+            st.error(str(problem))
+
+
+@st.dialog("Delete message")
+def delete_sent_dialog(m):
+    _guard()
+    st.markdown(f"Delete **“{html.escape(m['title'])}”**?")
+    st.warning(f"It disappears for all {plural(int(m['sent']), 'recipient')} ({m['batch_label']}). "
+               "This cannot be undone.")
+    b1, b2 = st.columns(2)
+    if b1.button("Cancel", use_container_width=True, key=f"md_c_{m['batch']}"):
+        st.rerun()
+    if b2.button(":material/delete: Delete", type="primary", use_container_width=True, key=f"md_ok_{m['batch']}"):
+        try:
+            delete_message_batch(m["batch"])
+            _done("Message deleted.")
+        except NotAllowed as problem:
+            st.error(str(problem))
+
+
+@st.dialog("Message to the School Administration", width="large")
+def view_inbox_dialog(m):
+    _guard()
+    if not m["is_read"]:
+        set_inbox_read(m["id"], True)
+    st.markdown(f"**{html.escape(m['title'])}** &nbsp;{badge(m['from_role'].upper(), ROLE_BADGE[m['from_role']])}",
+                unsafe_allow_html=True)
+    st.markdown(_kv([("From", m["name"]), ("Class", m["cls"] or "—"), ("Received", m["created_at"][:16]),
+                     ("Status", "Read")]), unsafe_allow_html=True)
+    st.markdown(f"<div class='vm-nc-full'>{html.escape(m['body'])}</div>", unsafe_allow_html=True)
+    if st.button(":material/reply: Answer", type="primary", key=f"ib_r_{m['id']}"):
+        st.session_state["sm_type"] = "One student" if m["from_role"] == "student" else "One teacher"
+        st.session_state["sm_pick"] = int(m["from_id"])
+        st.session_state["sm_title"] = f"Re: {m['title']}"[:120]
+        st.session_state["msg_open_compose"] = True
+        st.rerun()
+
+
+@st.dialog("Delete message")
+def delete_inbox_dialog(m):
+    _guard()
+    st.markdown(f"Delete the message **“{html.escape(m['title'])}”** from {html.escape(m['name'])}?")
+    st.warning("It is removed from your inbox. This cannot be undone.")
+    b1, b2 = st.columns(2)
+    if b1.button("Cancel", use_container_width=True, key=f"ibd_c_{m['id']}"):
+        st.rerun()
+    if b2.button(":material/delete: Delete", type="primary", use_container_width=True, key=f"ibd_ok_{m['id']}"):
+        delete_inbox_message(m["id"])
+        _done("Message deleted.")
+
+
+# =====================================================================
+#  PANELS
+# =====================================================================
+def _inbox_panel():
+    rows = pd.DataFrame(admin_inbox(), columns=["id", "from_role", "from_id", "title", "body", "created_at", "is_read",
+                                                "read_at", "deleted", "name", "cls"])
+    unread = int((rows["is_read"] == 0).sum()) if len(rows) else 0
+    stat_cards([(len(rows), "Messages received", "navy", "message"), (unread, "Unread", "purple", "bell"),
+                (int((rows["from_role"] == "student").sum()) if len(rows) else 0, "From students", "blue", "users"),
+                (int((rows["from_role"] == "teacher").sum()) if len(rows) else 0, "From teachers", "green", "teacher")])
+    with st.container(border=True):
+        f = st.columns([2, 1, 1, 1])
+        q = f[0].text_input("Search", placeholder="Name or subject…", key="ib_q")
+        role = f[1].selectbox("Role", ["All", "Student", "Teacher"], key="ib_role")
+        cls = f[2].selectbox("Class", ["All"] + CLASSES, key="ib_cls")
+        status = f[3].selectbox("Status", ["All", "Unread", "Read"], key="ib_status")
+    if rows.empty:
+        st.info("No messages yet. Students and teachers can write to the School Administration in their panel.")
+        return
+    view = rows
+    if q:
+        view = view[(view["name"] + " " + view["title"]).str.contains(q, case=False, regex=False)]
+    if role != "All":
+        view = view[view["from_role"] == role.lower()]
+    if cls != "All":
+        view = view[view["cls"] == cls]
+    if status != "All":
+        view = view[view["is_read"] == (1 if status == "Read" else 0)]
+    page = paginate(view, "msg_ib")
+    w = [1.8, 0.9, 0.7, 2.4, 1.2, 0.9, 1.3]
+    _head("msg_ib", w, ["From", "Role", "Class", "Subject", "Received", "Status", "Actions"])
+    if page.empty:
+        st.info("No messages match these filters.")
+    for _, m in page.iterrows():
+        m = m.to_dict()
+        with st.container(key=f"vm_row_msgib_{m['id']}"):
+            c = st.columns(w, vertical_alignment="center")
+            c[0].markdown(f"<b>{html.escape(m['name'])}</b>", unsafe_allow_html=True)
+            c[1].markdown(badge(m["from_role"].upper(), ROLE_BADGE[m["from_role"]]), unsafe_allow_html=True)
+            c[2].markdown(badge(m["cls"], "blue") if m["cls"] else "—", unsafe_allow_html=True)
+            c[3].markdown(("<b>● </b>" if not m["is_read"] else "") +
+                          f"<span style='font-size:.88rem'>{html.escape(m['title'])}</span>", unsafe_allow_html=True)
+            c[4].markdown(f"<span style='font-size:.84rem'>{m['created_at'][:16]}</span>", unsafe_allow_html=True)
+            c[5].markdown(badge("UNREAD", "blue") if not m["is_read"] else badge("READ", "grey"), unsafe_allow_html=True)
+            a = c[6].columns(3)
+            if a[0].button(":material/visibility:", key=f"ib_v_{m['id']}", help="View"):
+                view_inbox_dialog(m)
+            if a[1].button(":material/mark_email_unread:" if m["is_read"] else ":material/mark_email_read:",
+                           key=f"ib_t_{m['id']}", help="Mark as unread" if m["is_read"] else "Mark as read"):
+                set_inbox_read(m["id"], not m["is_read"])
+                st.rerun()
+            if a[2].button(":material/delete:", key=f"ib_d_{m['id']}", help="Delete"):
+                delete_inbox_dialog(m)
+
+
+def _history_panel():
+    hist = pd.DataFrame(message_history(), columns=["batch", "first_id", "created_at", "title", "body", "category",
+                                                    "priority", "batch_label", "sent", "read", "roles", "one_role",
+                                                    "one_id"])
+    with st.container(border=True):
+        h = st.columns([2.4, 1.5, 1.3], vertical_alignment="bottom")
+        q = h[0].text_input("Search messages", placeholder="Subject or recipient…", key="mh_q")
+        hc = h[1].selectbox("Category", ["All"] + MESSAGE_CATEGORIES + [AI_REPORT], key="mh_cat")
+        if h[2].button(":material/add: Create new message", type="primary", use_container_width=True, key="mh_new"):
+            _clear_compose()
+            compose_dialog()
+    if hist.empty:
+        st.info("No messages sent yet.")
+        return
+    if q:
+        hist = hist[(hist["title"] + " " + hist["batch_label"]).str.contains(q, case=False, regex=False)]
+    if hc != "All":
+        hist = hist[hist["category"] == hc]
+    hist["role_txt"] = hist["roles"].map(lambda r: ", ".join(sorted({x.title() for x in str(r).split(",")})))
+    export_buttons(pd.DataFrame({"Recipient": hist["batch_label"], "Role": hist["role_txt"], "Subject": hist["title"],
+                                 "Category": hist["category"], "Date sent": hist["created_at"].str[:16],
+                                 "Delivered": hist["sent"], "Read": hist["read"]}), "Message history", "msg_mh")
+    page = paginate(hist, "msg_mh")
+    w = [1.9, 0.95, 2.0, 1.45, 1.1, 1.2, 1.3]
+    _head("msg_mh", w, ["Recipient", "Role", "Subject", "Category", "Date sent", "Delivery", "Actions"])
+    if page.empty:
+        st.info("No messages match these filters.")
+    for _, m in page.iterrows():
+        m = m.to_dict()
+        with st.container(key=f"vm_row_msgmh_{m['batch']}"):
+            c = st.columns(w, vertical_alignment="center")
+            c[0].markdown(f"<b>{html.escape(m['batch_label'])}</b>", unsafe_allow_html=True)
+            c[1].markdown(" ".join(badge(r.upper(), ROLE_BADGE.get(r.lower(), "grey")) for r in m["role_txt"].split(", ")),
+                          unsafe_allow_html=True)
+            c[2].markdown(f"<span style='font-size:.88rem'>{html.escape(m['title'])}</span>", unsafe_allow_html=True)
+            c[3].markdown(f"<span style='font-size:.82rem'>{html.escape(m['category'])}</span>", unsafe_allow_html=True)
+            c[4].markdown(f"<span style='font-size:.84rem'>{m['created_at'][:16]}</span>", unsafe_allow_html=True)
+            c[5].markdown(f"<span class='vm-small'>{int(m['read'] or 0)}/{m['sent']} read</span>", unsafe_allow_html=True)
+            a = c[6].columns(3)
+            if a[0].button(":material/visibility:", key=f"mh_v_{m['batch']}", help="View"):
+                view_sent_dialog(m)
+            if a[1].button(":material/edit:", key=f"mh_e_{m['batch']}", help="Edit"):
+                edit_sent_dialog(m)
+            if a[2].button(":material/delete:", key=f"mh_d_{m['batch']}", help="Delete"):
+                delete_sent_dialog(m)
+
+
+def unread_inbox():
+    try:
+        return sum(1 for m in admin_inbox() if not m["is_read"])
+    except NotAllowed:
+        return 0
+
+
+def messages_section():
+    _guard()
+    st.markdown(CSS, unsafe_allow_html=True)
+    page_title("Messages", "💬")
+    st.caption("Messages from students and teachers, and the messages you sent. Never write passwords or survey "
+               "answers in a message.")
+    if st.session_state.get("msg_flash"):
+        text = st.session_state.pop("msg_flash")
+        st.toast(text, icon=":material/check_circle:")
+        st.success(text)
+    n = unread_inbox()
+    names = {"inbox": f":material/inbox: Inbox{f' ({n})' if n else ''}", "history": ":material/history: Message history"}
+    if st.session_state.get("msg_tab") not in names:
+        st.session_state["msg_tab"] = "inbox"
+    with st.container(key="nc_tab"):
+        tab = st.segmented_control("Messages", list(names), format_func=names.get, key="msg_tab",
+                                   label_visibility="collapsed")
+    st.write("")
+    if st.session_state.pop("msg_open_compose", False):  # "Answer" in an inbox message
+        st.session_state.pop("sm_nonce", None)
+        compose_dialog()
+    (_history_panel if tab == "history" else _inbox_panel)()

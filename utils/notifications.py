@@ -284,10 +284,24 @@ def recipients(kind, value=None):
     raise NotAllowed("Unknown recipient type.")
 
 
+def _require_host():
+    """Server-side check (8 Dec): the Admin session must be logged in. Streamlit keeps session_state on the server,
+    so a student or teacher session can never pass this, whatever it changes in the URL or the page."""
+    try:
+        import streamlit as _st
+        ok = bool(_st.session_state.get("host_ok"))
+    except Exception:
+        ok = False
+    if not ok:
+        raise NotAllowed("Only the School Administration can do this.")
+
+
 def send_messages(to, label, title, body, category="General Announcement", priority="Normal", actor="host",
                   related=None, sender=None, category_override=None):
     """Sends one message to every person in `to` (list of (role, id)). Returns how many were created.
     Never write a password into a message."""
+    if sender is None:  # a message from the School Admin: only the Admin session may send it
+        _require_host()
     title, body = (title or "").strip(), (body or "").strip()
     if not title or not body:
         raise NotAllowed("Please write a subject and a message.")
@@ -346,14 +360,130 @@ def mark_all_read(role, person_id):
     _run(action)
 
 
+def _batch_where(batch):
+    if batch.startswith("m") and batch[1:].isdigit():
+        return "id = ? AND batch_id IS NULL", (int(batch[1:]),)
+    return "batch_id = ?", (batch,)
+
+
+def edit_message_batch(batch, title, body):
+    """The Admin corrects a message it sent (all its copies). Teacher messages cannot be changed here."""
+    _require_host()
+    title, body = (title or "").strip(), (body or "").strip()
+    if not title or not body:
+        raise NotAllowed("Please write a subject and a message.")
+    if len(title) > 120 or len(body) > 2000:
+        raise NotAllowed("The subject can have 120 and the message 2000 characters at most.")
+    where, args = _batch_where(batch)
+
+    def action(conn):
+        cur = conn.execute(f"UPDATE messages SET title = ?, body = ? WHERE {where} AND sender_role = 'admin'",
+                           (title, body) + args)
+        if cur.rowcount == 0:
+            raise NotAllowed("This message cannot be found.")
+        log_action(conn, "host", "edit_message", "batch", batch, f"{cur.rowcount} copies")
+    _run(action)
+
+
+def delete_message_batch(batch):
+    """The Admin deletes a message it sent: it disappears for every recipient."""
+    _require_host()
+    where, args = _batch_where(batch)
+
+    def action(conn):
+        cur = conn.execute(f"DELETE FROM messages WHERE {where} AND sender_role = 'admin'", args)
+        if cur.rowcount == 0:
+            raise NotAllowed("This message cannot be found.")
+        log_action(conn, "host", "delete_message", "batch", batch, f"{cur.rowcount} copies")
+    _run(action)
+
+
+# ---- messages to the School Administration (students and teachers write, only the Admin reads) ----
+def message_admin(role, person_id, title, body):
+    """A student or teacher writes to the School Administration. The sender is the logged-in person (checked)."""
+    if role not in ("student", "teacher"):
+        raise NotAllowed("Unknown sender.")
+    title, body = (title or "").strip(), (body or "").strip()
+    if not title or not body:
+        raise NotAllowed("Please write a subject and a message.")
+    if len(title) > 120 or len(body) > 2000:
+        raise NotAllowed("The subject can have 120 and the message 2000 characters at most.")
+
+    def action(conn):
+        table = ROLE_TABLES[role]
+        if conn.execute(f"SELECT 1 FROM {table} WHERE id = ? AND active = 1", (int(person_id),)).fetchone() is None:
+            raise NotAllowed("Your account is not active.")
+        last = conn.execute("SELECT created_at FROM admin_inbox WHERE from_role = ? AND from_id = ? ORDER BY id DESC "
+                            "LIMIT 1", (role, int(person_id))).fetchone()
+        if last and last["created_at"] >= _now()[:16] and conn.execute(
+                "SELECT COUNT(*) FROM admin_inbox WHERE from_role = ? AND from_id = ? AND created_at >= ?",
+                (role, int(person_id), _now()[:16])).fetchone()[0] >= 3:
+            raise NotAllowed("Please wait a minute before sending another message.")
+        conn.execute("INSERT INTO admin_inbox (from_role, from_id, title, body, created_at) VALUES (?, ?, ?, ?, ?)",
+                     (role, int(person_id), title, body, _now()))
+    _run(action)
+
+
+def my_admin_messages(role, person_id):
+    """What this student/teacher wrote to the School Administration (only their own messages)."""
+    conn = get_conn()
+    try:
+        return [dict(r) for r in conn.execute(
+            "SELECT id, title, body, created_at, is_read FROM admin_inbox WHERE from_role = ? AND from_id = ? "
+            "AND deleted = 0 ORDER BY id DESC", (role, int(person_id)))]
+    finally:
+        conn.close()
+
+
+def admin_inbox():
+    """Messages to the School Administration, with the sender's name and class. Admin only."""
+    _require_host()
+    conn = get_conn()
+    try:
+        out = []
+        for r in conn.execute("SELECT * FROM admin_inbox WHERE deleted = 0 ORDER BY id DESC"):
+            r = dict(r)
+            if r["from_role"] == "student":
+                p = conn.execute("SELECT st.first_name || ' ' || st.last_name AS name, COALESCE(c.name, '') AS cls "
+                                 "FROM students st LEFT JOIN classes c ON c.id = st.class_id WHERE st.id = ?",
+                                 (r["from_id"],)).fetchone()
+            else:
+                p = conn.execute("SELECT first_name || ' ' || last_name AS name, '' AS cls FROM teachers WHERE id = ?",
+                                 (r["from_id"],)).fetchone()
+            r["name"], r["cls"] = (p["name"], p["cls"]) if p else ("Deleted account", "")
+            out.append(r)
+        return out
+    finally:
+        conn.close()
+
+
+def set_inbox_read(message_id, read=True):
+    _require_host()
+
+    def action(conn):
+        conn.execute("UPDATE admin_inbox SET is_read = ?, read_at = CASE WHEN ? THEN COALESCE(read_at, ?) END "
+                     "WHERE id = ?", (int(read), int(read), _now(), int(message_id)))
+    _run(action)
+
+
+def delete_inbox_message(message_id):
+    _require_host()
+
+    def action(conn):
+        conn.execute("UPDATE admin_inbox SET deleted = 1 WHERE id = ?", (int(message_id),))
+        log_action(conn, "host", "delete_inbox_message", "message", message_id, "")
+    _run(action)
+
+
 def message_history():
-    """One row per sent message (a message to a class is one row). Newest first."""
+    """One row per message the Admin sent (a message to a class is one row). Newest first."""
+    _require_host()
     conn = get_conn()
     rows = conn.execute(
         "SELECT COALESCE(batch_id, 'm' || id) AS batch, MIN(id) AS first_id, MAX(created_at) AS created_at, "
         "title, body, category, priority, MAX(batch_label) AS batch_label, COUNT(*) AS sent, SUM(is_read) AS read, "
         "GROUP_CONCAT(DISTINCT to_role) AS roles, MIN(to_role) AS one_role, MIN(to_id) AS one_id "
-        "FROM messages GROUP BY batch ORDER BY first_id DESC").fetchall()
+        "FROM messages WHERE sender_role = 'admin' GROUP BY batch ORDER BY first_id DESC").fetchall()
     out = []
     for r in rows:
         r = dict(r)
@@ -367,8 +497,9 @@ def message_history():
 
 
 def batch_recipients(batch):
+    _require_host()
     conn = get_conn()
-    where = ("id = ?", (int(batch[1:]),)) if batch.startswith("m") and batch[1:].isdigit() else ("batch_id = ?", (batch,))
+    where = _batch_where(batch)
     out = []
     for m in conn.execute(f"SELECT to_role, to_id, is_read, read_at FROM messages WHERE {where[0]}", where[1]):
         p = conn.execute(f"SELECT first_name, last_name FROM {ROLE_TABLES[m['to_role']]} WHERE id = ?",

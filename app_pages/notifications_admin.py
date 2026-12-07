@@ -83,6 +83,9 @@ def _guard():
 def _flash():
     if st.session_state.get("nc_msg"):
         kind, text = st.session_state.pop("nc_msg")
+        st.session_state.pop("nc_sent_keys", None)  # the window was closed: the next one may send again
+        if kind == "ok":
+            st.toast(text, icon=":material/check_circle:")
         (st.success if kind == "ok" else st.error)(text)
 
 
@@ -123,10 +126,14 @@ def _compose(people, label, subject, category, key, after=None, note="", related
     b1, b2 = st.columns(2)
     if b1.button("Cancel", use_container_width=True, key=f"{key}_cancel"):
         st.rerun()
+    done = st.session_state.setdefault("nc_sent_keys", set())
     if b2.button(":material/send: Send message", type="primary", use_container_width=True, key=f"{key}_send",
-                 disabled=not people):
+                 disabled=not people or key in done):
+        if key in done:  # a double click never sends twice
+            return
         try:
             n = send_messages(people, label, title, body, cat, prio, related=related)
+            done.add(key)
             if after:
                 after()
             st.session_state["nc_msg"] = ("ok", f"Message sent to {plural(n, 'person')}.")
@@ -717,113 +724,6 @@ RECIPIENT_TYPES = {"One student": "student", "One teacher": "teacher", "One pare
                    "A whole class (students)": "class", "Parents of a class": "class_parents",
                    "All students": "all_students", "All teachers": "all_teachers", "All parents": "all_parents",
                    "Selected users": "selected"}
-
-
-@st.dialog("Sent message", width="large")
-def history_dialog(m):
-    _guard()
-    st.markdown(f"**{html.escape(m['title'])}** &nbsp;{badge(m['category'].upper(), 'purple')} "
-                f"{badge(m['priority'].upper(), PRIO_BADGE.get(m['priority'], 'blue'))}", unsafe_allow_html=True)
-    st.caption(f"To {m['batch_label']} · sent {m['created_at'][:16]}")
-    st.markdown(f"<div class='vm-nc-full'>{html.escape(m['body'])}</div>", unsafe_allow_html=True)
-    people = pd.DataFrame(batch_recipients(m["batch"]))
-    st.markdown(f"**Delivery:** delivered to {plural(len(people), 'person')} · read by {int(people['read'].sum())}")
-    people["Status"] = people["read"].map(lambda r: "Read" if r else "Not read yet")
-    st.dataframe(people.rename(columns={"name": "Name", "role": "Role", "read_at": "Read at"})[
-        ["Name", "Role", "Status", "Read at"]], hide_index=True, use_container_width=True)
-
-
-def _send_panel():
-    if st.session_state.pop("sm_clear", False):
-        for k in ("sm_title", "sm_body", "sm_pick", "sm_sel"):
-            st.session_state.pop(k, None)
-    accounts = all_accounts()
-    accounts = accounts[accounts["active"] == 1].copy()
-    accounts["label"] = accounts["first_name"] + " " + accounts["last_name"] + accounts["detail"].map(
-        lambda d: f" ({d})" if d else "")
-    with st.container(border=True):
-        st.markdown(f"#### {svg_icon('send', 18, PURPLE)} New message", unsafe_allow_html=True)
-        c1, c2 = st.columns(2)
-        rtype = c1.selectbox("Recipient type *", list(RECIPIENT_TYPES), key="sm_type")
-        kind = RECIPIENT_TYPES[rtype]
-        people, label = [], ""
-        if kind in ("student", "teacher", "parent"):
-            opts = accounts[accounts["role"] == kind.title()].sort_values("label")
-            pick = c2.selectbox("Select recipient *", opts["_id"].tolist(), index=None, key="sm_pick",
-                                format_func=dict(zip(opts["_id"], opts["label"])).get, placeholder="Choose a person…")
-            if pick is not None:
-                people, label = recipients(kind, pick)
-        elif kind in ("class", "class_parents"):
-            cls = c2.selectbox("Class selection *", CLASSES, key="sm_cls")
-            people, label = recipients(kind, cls)
-        elif kind == "selected":
-            opts = accounts.sort_values(["role", "label"])
-            keys = [f"{r}|{i}" for r, i in zip(opts["role"].str.lower(), opts["_id"])]
-            names = dict(zip(keys, opts["role"].str[0] + " · " + opts["label"]))
-            sel = c2.multiselect("Select users *", keys, format_func=names.get, key="sm_sel",
-                                 placeholder="Search and pick people…")
-            people, label = recipients("selected", [(k.split("|")[0], int(k.split("|")[1])) for k in sel])
-        else:
-            people, label = recipients(kind)
-            c2.markdown("<div style='height:28px'></div>", unsafe_allow_html=True)
-        c2.markdown(badge(f"{plural(len(people), 'recipient')}".upper(), "green" if people else "grey"),
-                    unsafe_allow_html=True)
-        c3, c4 = st.columns(2)
-        cat = c3.selectbox("Message category *", MESSAGE_CATEGORIES, key="sm_cat")
-        prio = c4.selectbox("Message priority", PRIORITIES, index=1, key="sm_prio")
-        title = st.text_input("Message subject *", max_chars=120, key="sm_title")
-        body = st.text_area("Message content *", max_chars=2000, height=160, key="sm_body",
-                            placeholder="Write your message…")
-        st.caption("🔒 Never write passwords or survey answers in a message. Only active accounts receive it.")
-        b1, b2, _ = st.columns([1, 1.4, 2.6])
-        if b1.button("Cancel", use_container_width=True, key="sm_cancel"):
-            st.session_state["sm_clear"] = True
-            st.rerun()
-        if b2.button(":material/send: Send message", type="primary", use_container_width=True, key="sm_send",
-                     disabled=not people):
-            try:
-                n = send_messages(people, label, title, body, cat, prio)
-                st.session_state["nc_msg"] = ("ok", f"Message sent to {plural(n, 'person')} ({label}).")
-                st.session_state["sm_clear"] = True
-                st.rerun()
-            except NotAllowed as problem:
-                st.error(str(problem))
-
-    st.markdown(f"#### {svg_icon('message', 18, NAVY)} Message history", unsafe_allow_html=True)
-    hist = pd.DataFrame(message_history(), columns=["batch", "first_id", "created_at", "title", "body", "category",
-                                                    "priority", "batch_label", "sent", "read", "roles", "one_role",
-                                                    "one_id"])
-    if hist.empty:
-        st.info("No messages sent yet.")
-        return
-    h1, h2 = st.columns([2.4, 1.6])
-    q = h1.text_input("Search messages", placeholder="Subject or recipient…", key="mh_q")
-    hc = h2.selectbox("Category", ["All"] + MESSAGE_CATEGORIES + [AI_REPORT], key="mh_cat")
-    if q:
-        hist = hist[(hist["title"] + " " + hist["batch_label"]).str.contains(q, case=False, regex=False)]
-    if hc != "All":
-        hist = hist[hist["category"] == hc]
-    hist["role_txt"] = hist["roles"].map(lambda r: ", ".join(sorted({x.title() for x in str(r).split(",")})))
-    export_buttons(pd.DataFrame({"Recipient": hist["batch_label"], "Role": hist["role_txt"], "Subject": hist["title"],
-                                 "Category": hist["category"], "Date sent": hist["created_at"].str[:16],
-                                 "Delivered": hist["sent"], "Read": hist["read"]}), "Message history", "nc_mh")
-    page = paginate(hist, "nc_mh")
-    w = [1.9, 0.95, 2.0, 1.55, 1.15, 1.35, 0.6]
-    _head("nc_mh", w, ["Recipient", "Role", "Subject", "Category", "Date sent", "Delivery", ""])
-    for _, m in page.iterrows():
-        with st.container(key=f"vm_row_ncmh_{m['batch']}"):
-            c = st.columns(w, vertical_alignment="center")
-            c[0].markdown(f"<b>{html.escape(m['batch_label'])}</b>", unsafe_allow_html=True)
-            c[1].markdown(" ".join(badge(r.upper(), ROLE_BADGE.get(r.lower(), "grey")) for r in m["role_txt"].split(", ")),
-                          unsafe_allow_html=True)
-            c[2].markdown(f"<span style='font-size:.88rem'>{html.escape(m['title'])}</span>", unsafe_allow_html=True)
-            c[3].markdown(f"<span style='font-size:.82rem'>{html.escape(m['category'])}</span>", unsafe_allow_html=True)
-            c[4].markdown(f"<span style='font-size:.84rem'>{m['created_at'][:16]}</span>", unsafe_allow_html=True)
-            read = int(m["read"] or 0)
-            c[5].markdown(badge("DELIVERED", "green") + f"<span class='vm-small'>{read}/{m['sent']} read</span>",
-                          unsafe_allow_html=True)
-            if c[6].button(":material/visibility:", key=f"mh_{m['batch']}", help="View message"):
-                history_dialog(m.to_dict())
 
 
 # =====================================================================

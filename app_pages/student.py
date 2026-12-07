@@ -21,6 +21,7 @@ from utils.config import (
     DEFAULT_QUESTIONS, MAX_ANSWER_CHARS, QUESTION_BANK, RESPONSE_COLS, RESPONSES_FILE, STUDENTS_FILE, STUDENT_COLS,
     SUBJECTS, SURVEYS_FILE, SURVEY_COLS,
 )
+from utils.notifications import message_admin, my_admin_messages
 from utils.notifications import HELP_CATEGORIES, PRIORITIES, ask_for_help, mark_all_read, mark_message_read, \
     messages_for, request_password, student_cancel_help, student_edit_help, student_teachers
 from utils.storage import AlreadySubmitted, NotAllowed, SurveyNotAvailable, load_data, school_info, session_ok, \
@@ -756,8 +757,41 @@ def message_overview_dialog(m):
     st.caption("Press Open to read the whole message (it is then marked as read).")
 
 
+@st.dialog("Write to the School Administration", width="large")
+def write_admin_dialog(me):
+    st.caption("Only the School Administration reads this. For help with a lesson, use Help Request.")
+    with st.form("st_to_admin"):
+        title = st.text_input("Subject *", max_chars=120)
+        body = st.text_area("Message *", max_chars=2000, height=150,
+                            placeholder="Do not write passwords or your survey answers.")
+        b1, b2 = st.columns(2)
+        cancel = b1.form_submit_button("Cancel", use_container_width=True)
+        send = b2.form_submit_button(":material/send: Send message", type="primary", use_container_width=True)
+    if cancel:
+        st.rerun()
+    if send:
+        try:
+            message_admin("student", me["_id"], title, body)
+            st.session_state["st_admin_ok"] = "Message sent to the School Administration."
+            st.rerun()
+        except NotAllowed as problem:
+            st.error(str(problem))
+
+
 def messages_page(me, msgs):
     page_title("Messages", "message")
+    if st.session_state.get("st_admin_ok"):
+        text = st.session_state.pop("st_admin_ok")
+        st.toast(text, icon=":material/check_circle:")
+        st.success(text)
+    if st.button(":material/edit: Write to the School Administration", key="st_admin_new"):
+        write_admin_dialog(me)
+    mine = my_admin_messages("student", me["_id"])
+    if mine:
+        with st.expander(f":material/outbox: My messages to the School Administration ({len(mine)})"):
+            for m in mine[:20]:
+                st.markdown(f"**{html.escape(m['title'])}** · <span class='vm-small'>{m['created_at'][:16]} · "
+                            f"{'read' if m['is_read'] else 'not read yet'}</span>", unsafe_allow_html=True)
     unread = sum(1 for m in msgs if not m["is_read"])
     st.caption(f"Messages from your teachers and answers to your help requests · {plural(unread, 'unread message')}. "
                "School announcements are in Notifications.")

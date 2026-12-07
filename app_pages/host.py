@@ -31,6 +31,7 @@ from utils.storage import (
     get_setting, set_setting, log_answers_view, check_admin_password, admin_profile,
 )
 from app_pages.notifications_admin import notification_count, notifications_section
+from app_pages.messages_admin import messages_section, unread_inbox
 from app_pages.analytics import analytics_section
 from app_pages.surveys_admin import ai_insights_section, surveys_section
 from app_pages.settings_admin import my_account_section, settings_section
@@ -1696,18 +1697,19 @@ def access_logs_section():
 MENU = {
     "OVERVIEW": ["Dashboard", "Analytics", "AI Insights"],  # Reports hidden (7 Dec): Notifications > Teacher Reports
     "RECORDS": ["Students", "Parents", "Teachers", "Classes", "Surveys"],
-    "SYSTEM": ["Notifications", "Access Logs"],  # Archive page hidden (7 Dec), code kept in history_section
+    "SYSTEM": ["Notifications", "Messages", "Access Logs"],  # Archive page hidden (7 Dec), code kept in history_section
     "ACCOUNT": ["My Account", "Settings", "About"],
 }
 ICONS = {"Dashboard": ":material/dashboard:", "Analytics": ":material/insights:", "AI Insights": ":material/auto_awesome:",
          "Reports": ":material/description:", "Students": ":material/school:", "Parents": ":material/family_restroom:",
          "Teachers": ":material/person:", "Classes": ":material/meeting_room:", "Surveys": ":material/assignment:",
-         "Notifications": ":material/notifications:", "Archive": ":material/inventory_2:",
+         "Notifications": ":material/notifications:", "Messages": ":material/forum:", "Archive": ":material/inventory_2:",
          "Access Logs": ":material/shield:", "My Account": ":material/account_circle:", "About": ":material/info:",
          "Settings": ":material/settings:"}
 SECTIONS = {
     "Dashboard": dashboard_section, "Analytics": analytics_section, "AI Insights": ai_insights_section, "Reports": reports_section, "Students": students_section,
     "Parents": parents_section, "Classes": classes_section, "Notifications": notifications_section,
+    "Messages": messages_section,
     "Teachers": teachers_section, "Surveys": surveys_section, "Archive": history_section,
     "Access Logs": access_logs_section, "My Account": my_account_section, "Settings": settings_section,
     "About": about_section,
@@ -1723,6 +1725,9 @@ def admin_menu():
             label = f"{ICONS[page]}  {page}"
             if page == "Notifications":
                 n = notification_count()
+                label += f"  ({n})" if n else ""
+            if page == "Messages":
+                n = unread_inbox()
                 label += f"  ({n})" if n else ""
             if st.sidebar.button(label, key=f"menu_{page}", use_container_width=True,
                                  type="primary" if page == current else "secondary"):
