@@ -25,7 +25,7 @@ import pandas as pd
 import plotly.express as px
 import streamlit as st
 
-from utils.ai import AIUnavailable, ai_ready, ai_switched_on, ask_assistant, confidence, generate_insight, \
+from utils.ai import AIUnavailable, ai_ready, ai_switched_on, ask_assistant_stream, confidence, generate_insight, \
     generate_research
 from utils.config import CLASSES, COMPLETION_COLS, COMPLETIONS_FILE, QUESTION_BANK, SUBJECTS, SURVEYS_FILE, \
     SURVEY_COLS, TEACHERS_FILE, TEACHER_COLS, answer_label
@@ -92,6 +92,14 @@ CSS = _html(f"""
 .vm-hero-ai .slogan {{ font-weight:800; font-size:1.05rem; letter-spacing:-.2px; text-align:right; }}
 [class*="st-key-vm_research"] {{ background:#fff; border-radius:18px; padding:16px 18px 10px 18px;
   box-shadow:0 2px 14px rgba(15,37,87,.08); border-top:5px solid {BLUE}; margin-bottom:12px; }}
+[class*="st-key-aq_"] button {{ height:auto !important; min-height:58px; padding:8px 12px !important;
+  background:#F7F4FE !important; border:1px solid #E5DCFB !important; border-radius:14px !important;
+  justify-content:flex-start !important; text-align:left; color:#3B2A7A !important; }}
+[class*="st-key-aq_"] button:hover {{ background:#EFE7FD !important; border-color:{PURPLE} !important; }}
+[class*="st-key-aq_"] button p {{ white-space:normal !important; text-align:left; font-size:.78rem; line-height:1.3;
+  color:#6B5BA8; }}
+[class*="st-key-aq_"] button p strong {{ color:#3B2A7A; font-size:.86rem; }}
+[class*="st-key-aq_"] button div {{ justify-content:flex-start !important; }}
 [class*="st-key-vm_assistant"] {{ background:#fff; border-radius:18px; padding:16px 16px 6px 16px;
   box-shadow:0 2px 14px rgba(15,37,87,.10); border-top:5px solid {PURPLE}; }}
 .vm-as-h {{ display:flex; align-items:center; gap:10px; font-weight:800; font-size:1.05rem; color:{NAVY}; }}
@@ -527,7 +535,7 @@ def list_view():
     export_buttons(export, "Surveys", "surveys")
     page = paginate(view, "surveys")
 
-    widths = [2.7, 1.6, 1.2, 1.3, 1.1, 1.3, 1.2, 1.9]
+    widths = [2.7, 1.35, 1.25, 1.3, 1.0, 1.35, 1.2, 1.55]
     with st.container(key="vm_thead_sv"):
         for col, head in zip(st.columns(widths), ["Survey", "Course", "Classes", "Teacher", "Status",
                                                    "Deadline", "Responses", "Actions"]):
@@ -1356,8 +1364,14 @@ def _answer_html(text):
     return "".join(out)
 
 
-QUICK_QUESTIONS = ["How did today go?", "Which survey needs attention?", "Compare the classes",
-                   "Which topics are the hardest?"]
+QUICK_QUESTIONS = [
+    (":material/today:", "How did today go?", "Answers and activity today and this week"),
+    (":material/priority_high:", "Which survey needs attention?", "Low understanding or low participation"),
+    (":material/compare_arrows:", "Compare the classes", "Participation and answers per class"),
+    (":material/psychology_alt:", "Which topics are the hardest?", "Topics students named most often"),
+    (":material/trending_up:", "Which subject is doing best?", "Understanding per subject"),
+    (":material/event_upcoming:", "Which surveys close soon?", "Active surveys and their deadlines"),
+]
 
 
 def _assistant():
@@ -1379,29 +1393,33 @@ def _assistant():
                 box.markdown(f"<div class='vm-bubble me'>{_e(text)}</div>", unsafe_allow_html=True)
             else:
                 box.markdown(f"<div class='vm-bubble ai'>{_answer_html(text)}</div>", unsafe_allow_html=True)
+        st.markdown("<div class='vm-small' style='margin:8px 0 4px 0;font-weight:700'>TRY ASKING</div>",
+                    unsafe_allow_html=True)
         q = st.columns(2)
         picked = None
-        for i, text in enumerate(QUICK_QUESTIONS):
-            if q[i % 2].button(text, key=f"aq_{i}", use_container_width=True):
+        for i, (icon, text, hint) in enumerate(QUICK_QUESTIONS):
+            if q[i % 2].button(f"{icon} **{text}**  \n{hint}", key=f"aq_{i}", use_container_width=True):
                 picked = text
         with st.form("ask_ai", clear_on_submit=True, border=False):
-            question = st.text_input("Your question", placeholder="e.g. How did the Mathematics surveys go this week?",
+            question = st.text_input("Your question", placeholder="Ask anything about your surveys…",
                                      label_visibility="collapsed", max_chars=500)
-            f1, f2 = st.columns([1, 1])
+            f1, f2 = st.columns([1.3, 1])
             asked = f1.form_submit_button(":material/send: Ask AI", type="primary", use_container_width=True)
             cleared = f2.form_submit_button(":material/delete_sweep: Clear chat", use_container_width=True)
         if cleared:
             st.session_state["ai_chat"] = []
             st.rerun()
-        question = picked or (question if asked else "")
-        if question.strip():
+        question = (picked or (question if asked else "")).strip()
+        if question:
             _guard()
-            try:
-                with st.spinner("Thinking…"):
-                    answer, _ = ask_assistant(question, _school_facts(), chat)
-                chat += [("user", question.strip()), ("assistant", answer)]
-            except AIUnavailable as problem:
-                chat += [("user", question.strip()), ("assistant", f"_{problem}_")]
+            box.markdown(f"<div class='vm-bubble me'>{_e(question)}</div>", unsafe_allow_html=True)
+            with box:
+                try:  # the answer appears word by word, like in a chat app
+                    answer = st.write_stream(ask_assistant_stream(question, _school_facts(), chat))
+                    answer = answer if isinstance(answer, str) else "".join(map(str, answer))
+                except AIUnavailable as problem:
+                    answer = f"_{problem}_"
+            chat += [("user", question), ("assistant", answer or "_No answer. Please try again._")]
             st.rerun()
         st.caption("Answers can contain mistakes. Numbers come from the app; no student names are shared.")
 

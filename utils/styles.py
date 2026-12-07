@@ -145,7 +145,25 @@ def apply_styles():
     /* ---------- tables made of Streamlit rows (they can hold buttons) ---------- */
     [class*="st-key-vm_thead"] {{ background:var(--vm-navy); border-radius:10px 10px 0 0; padding:10px 14px 2px 14px; margin-bottom:-14px; }}
     [class*="st-key-vm_thead"] p {{ color:#FFFFFF !important; font-size:0.74rem; letter-spacing:0.6px; }}
-    [class*="st-key-vm_row_"] {{ background:#FFFFFF; border-bottom:1px solid var(--vm-border); padding:6px 14px; margin-bottom:-14px; }}
+    [class*="st-key-vm_row_"] {{ background:#FFFFFF; border-bottom:1px solid var(--vm-border); padding:10px 14px;
+        margin-bottom:-14px; min-height:62px; justify-content:center; }}
+    [class*="st-key-vm_row_"] [data-testid="stHorizontalBlock"], [class*="st-key-vm_thead"] [data-testid="stHorizontalBlock"] {{
+        gap:0.8rem !important; align-items:center; }}
+    [class*="st-key-vm_row_"] [data-testid="stColumn"] {{ min-width:0; }}
+    [class*="st-key-vm_row_"] [data-testid="stVerticalBlock"] {{ gap:0.15rem; }}
+    [class*="st-key-vm_row_"] [data-testid="stMarkdownContainer"] p {{ margin:0; line-height:1.35; }}
+    [class*="st-key-vm_row_"] [data-testid="stMarkdownContainer"] {{ overflow:hidden; }}
+    [class*="st-key-vm_row_"] .vm-small, [class*="st-key-vm_row_"] .vm-sv-txt {{ display:block; overflow:hidden;
+        text-overflow:ellipsis; white-space:nowrap; }}
+    [class*="st-key-vm_row_"] .vm-sv-cell > div {{ min-width:0; }}
+    [class*="st-key-vm_row_"] .vm-sv-t {{ display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; }}
+    /* action buttons in a row: small, side by side, never cut */
+    [class*="st-key-vm_row_"] [data-testid="stColumn"] [data-testid="stHorizontalBlock"] {{ gap:6px !important;
+        flex-wrap:nowrap !important; }}
+    [class*="st-key-vm_row_"] [data-testid="stColumn"] [data-testid="stHorizontalBlock"] > [data-testid="stColumn"] {{
+        flex:0 0 auto !important; width:auto !important; min-width:0 !important; }}
+    [class*="st-key-vm_row_"] .stButton > button, [class*="st-key-vm_row_"] [data-testid="stPopover"] button {{
+        min-width:36px; height:34px; padding:0 8px !important; justify-content:center; }}
     [class*="st-key-vm_row_"]:hover {{ background:#F6F8FC; }}
     [class*="st-key-vm_row_"] .stButton > button {{ background:#F1F4FA; color:var(--vm-navy); border:1px solid var(--vm-border);
         padding:2px 8px; min-height:32px; }}

@@ -253,3 +253,55 @@ def generate_research(data, title, subject, topic, class_name):
     stats["selection"] = {"survey": title, "lesson_topic": topic, "class": class_name, "responses": len(data)}
     return _call([{"role": "system", "content": RESEARCH_PROMPT},
                   {"role": "user", "content": "Selected survey data (JSON):\n" + json.dumps(stats)}])
+
+
+CHAT_MODELS = ["openai/gpt-oss-20b", "openai/gpt-oss-120b"]  # the small model answers faster in the chat
+
+
+def ask_assistant_stream(question, facts, history=()):
+    """Like ask_assistant, but gives the answer piece by piece while it is being written."""
+    if not ai_switched_on():
+        raise AIUnavailable("The AI is switched off by the Admin.")
+    key = _secret("GROQ_API_KEY")
+    if not key:
+        raise AIUnavailable("AI is not set up yet (no GROQ_API_KEY in secrets.toml).")
+    question = str(question or "").strip()[:500]
+    if not question:
+        raise AIUnavailable("Please type a question first.")
+    messages = [{"role": "system", "content": ASSISTANT_PROMPT + "\n\nSchool data (JSON):\n" + json.dumps(facts)}]
+    for role, text in list(history)[-6:]:
+        messages.append({"role": role, "content": str(text)[:1500]})
+    messages.append({"role": "user", "content": question})
+    last_error = None
+    for model in [_secret("GROQ_CHAT_MODEL", CHAT_MODELS[0])] + CHAT_MODELS:
+        body = {"model": model, "temperature": 0.3, "max_completion_tokens": 900, "messages": messages,
+                "stream": True}
+        if model.startswith("openai/gpt-oss"):
+            body.update({"reasoning_effort": "low", "include_reasoning": False})
+        request = urllib.request.Request(
+            GROQ_URL, data=json.dumps(body).encode(), method="POST",
+            headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json",
+                     "User-Agent": "VisionMapAI/1.0"})
+        try:
+            with urllib.request.urlopen(request, timeout=45) as reply:
+                for raw in reply:
+                    line = raw.decode("utf-8", "ignore").strip()
+                    if not line.startswith("data:"):
+                        continue
+                    data = line[5:].strip()
+                    if data == "[DONE]":
+                        return
+                    piece = (json.loads(data)["choices"][0].get("delta") or {}).get("content")
+                    if piece:
+                        yield piece
+            return
+        except urllib.error.HTTPError as e:
+            last_error = e
+            if e.code == 404:
+                continue
+            if e.code == 429:
+                raise AIUnavailable("The free AI limit is reached for now. Please try again in a minute.")
+            raise AIUnavailable(f"The AI service answered with an error ({e.code}).")
+        except (urllib.error.URLError, TimeoutError, OSError):
+            raise AIUnavailable("The AI service cannot be reached. Check the internet connection.")
+    raise AIUnavailable(f"No AI model is available right now ({last_error}).")
