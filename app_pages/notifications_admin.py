@@ -28,9 +28,11 @@ from utils.styles import BLUE, GREEN, NAVY, ORANGE, PURPLE, RED, _html, badge, p
 
 PW_BADGE = {"pending": ("PENDING", "orange"), "approved": ("APPROVED", "blue"), "rejected": ("REJECTED", "red"),
             "completed": ("COMPLETED", "green")}
-HELP_BADGE = {"new": ("NEW", "purple"), "in_progress": ("IN PROGRESS", "orange"), "resolved": ("RESOLVED", "green"),
+HELP_BADGE = {"new": ("NEW", "purple"), "in_progress": ("IN PROGRESS", "orange"), "waiting": ("WAITING FOR RESPONSE", "blue"),
+              "resolved": ("RESOLVED", "green"),
               "closed": ("CLOSED", "grey")}
-HELP_LABEL = {"new": "New", "in_progress": "In Progress", "resolved": "Resolved", "closed": "Closed"}
+HELP_LABEL = {"new": "New", "in_progress": "In Progress", "waiting": "Waiting for Response", "resolved": "Resolved",
+              "closed": "Closed"}
 PRIO_BADGE = {"High": "red", "Normal": "blue", "Low": "grey"}
 ROLE_BADGE = {"student": "blue", "teacher": "purple", "parent": "pink"}
 SURVEY_BADGE = {"published": ("ACTIVE", "green"), "closed": ("CLOSED", "grey"), "archived": ("ARCHIVED", "dark")}
@@ -329,14 +331,19 @@ def _help_panel():
     rows = help_requests()
     helps = pd.DataFrame(rows, columns=["id", "student_id", "class_id", "subject_id", "survey_id", "created_on",
                                         "status", "category", "description", "priority", "updated_at", "student",
-                                        "username", "class", "subject"])
-    n = helps["status"].value_counts().to_dict() if len(helps) else {}
-    stat_cards([(len(helps), "Total help requests", "navy", "help"), (n.get("new", 0), "New requests", "purple", "bell"),
+                                        "username", "class", "subject", "title", "to_role", "teacher", "cancelled"])
+    helps["sent_to"] = [("Teacher: " + t if r == "teacher" else "School Administrator")
+                        for r, t in zip(helps["to_role"], helps["teacher"])]
+    mine = helps[(helps["to_role"] == "admin") & (helps["cancelled"] == 0)]
+    n = mine["status"].value_counts().to_dict() if len(mine) else {}
+    stat_cards([(len(mine), "Requests to the Admin", "navy", "help"), (n.get("new", 0), "New requests", "purple", "bell"),
                 (n.get("in_progress", 0), "In progress", "orange", "clock"),
                 (n.get("resolved", 0), "Resolved", "green", "check", f"{n.get('closed', 0)} closed")])
     with st.container(border=True):
-        f = st.columns([2.2, 1, 1.6, 1.3])
+        f = st.columns([2, 0.9, 1.5, 1.4, 1.6])
         q = f[0].text_input("Search", placeholder="Student, username or text…", key="hr_q")
+        to = f[4].selectbox("Sent to", ["School Administrator", "Teachers", "Everyone"], key="hr_to",
+                            help="Requests sent to a teacher are answered in the Teacher panel. You can follow them here.")
         cls = f[1].selectbox("Class", ["All"] + CLASSES, key="hr_cls")
         cat = f[2].selectbox("Category", ["All"] + HELP_CATEGORIES, key="hr_cat")
         status = f[3].selectbox("Status", ["All"] + [HELP_LABEL[s] for s in HELP_STATUSES], key="hr_status")
@@ -344,8 +351,10 @@ def _help_panel():
         st.info("No help requests yet. Students can ask for help in their panel or after a survey.")
         return
     view = helps.copy()
+    if to != "Everyone":
+        view = view[view["to_role"] == ("admin" if to == "School Administrator" else "teacher")]
     if q:
-        view = view[(view["student"] + " " + view["username"] + " " + view["description"])
+        view = view[(view["student"] + " " + view["username"] + " " + view["title"] + " " + view["description"])
                     .str.contains(q, case=False, regex=False)]
     if cls != "All":
         view = view[view["class"] == cls]
@@ -356,7 +365,7 @@ def _help_panel():
     export_buttons(pd.DataFrame({
         "Student": view["student"], "Username": view["username"],
         "Class": view["class"], "Category": view["category"], "Description": view["description"],
-        "Submitted": view["created_on"], "Priority": view["priority"],
+        "Submitted": view["created_on"], "Priority": view["priority"], "Sent to": view["sent_to"],
         "Status": view["status"].map(HELP_LABEL)}), "Help requests", "nc_help")
     page = paginate(view, "nc_help")
     w = [1.6, 0.65, 1.3, 2.4, 1.0, 0.9, 1.1, 1.9]
@@ -372,10 +381,14 @@ def _help_panel():
                           unsafe_allow_html=True)
             c[1].markdown(badge(h["class"] or "—", "blue"), unsafe_allow_html=True)
             c[2].markdown(f"<span style='font-size:.84rem'>{html.escape(h['category'])}</span>", unsafe_allow_html=True)
-            c[3].markdown(f"<div class='vm-nc-desc'>{html.escape(h['description'] or '—')}</div>", unsafe_allow_html=True)
+            c[3].markdown((f"<b style='font-size:.85rem'>{html.escape(h['title'])}</b>" if h["title"] else "")
+                          + f"<div class='vm-nc-desc'>{html.escape(h['description'] or '—')}</div>"
+                          + (f"<span class='vm-small'>→ {html.escape(h['sent_to'])}</span>" if h["to_role"] == "teacher"
+                             else ""), unsafe_allow_html=True)
             c[4].markdown(f"<span style='font-size:.85rem'>{h['created_on']}</span>", unsafe_allow_html=True)
             c[5].markdown(badge(h["priority"].upper(), PRIO_BADGE[h["priority"]]), unsafe_allow_html=True)
-            c[6].markdown(badge(*HELP_BADGE[h["status"]]), unsafe_allow_html=True)
+            c[6].markdown(badge("CANCELLED BY STUDENT", "grey") if h["cancelled"] else badge(*HELP_BADGE[h["status"]]),
+                          unsafe_allow_html=True)
             a = c[7].columns(4)
             if a[0].button(":material/open_in_full:", key=f"hv_{h['id']}", help="View full request / update status"):
                 help_dialog(h)
@@ -895,7 +908,7 @@ def _send_panel():
 # =====================================================================
 def notification_count():
     pw = sum(1 for r in password_requests() if r["status"] == "pending")
-    return pw + sum(1 for h in help_requests() if h["status"] == "new")
+    return pw + sum(1 for h in help_requests("admin") if h["status"] == "new" and not h["cancelled"])
 
 
 def notifications_section():
@@ -905,7 +918,7 @@ def notifications_section():
     st.caption("Requests, survey participation and messages in one place. Every number comes from the database.")
     _flash()
     pw_pending = sum(1 for r in password_requests() if r["status"] == "pending")
-    help_new = sum(1 for h in help_requests() if h["status"] == "new")
+    help_new = sum(1 for h in help_requests("admin") if h["status"] == "new" and not h["cancelled"])
     ready = sum(1 for r in teacher_report_rows() if r["state"] == "ready")
     names = {"pw": f":material/key: Password Requests{f' ({pw_pending})' if pw_pending else ''}",
              "help": f":material/support: Help Requests{f' ({help_new})' if help_new else ''}",

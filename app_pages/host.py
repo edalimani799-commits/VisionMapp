@@ -374,7 +374,7 @@ def dashboard_section():
     published = surveys[(surveys["status"] == "published")
                         & ((surveys["deadline"] == "") | (surveys["deadline"] >= now_str))]
     drafts = surveys[surveys["status"] == "draft"]
-    open_helps = helps[helps["status"].isin(["new", "in_progress"])]
+    open_helps = helps[helps["status"].isin(["new", "in_progress", "waiting"])]
     new_helps = len(this_period(helps, "date"))
 
     # ---- Colourful number cards (all numbers come from the database) ----

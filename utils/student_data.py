@@ -65,20 +65,24 @@ def student_surveys(student_id):
 
 
 def student_help_requests(student_id):
-    """The student's own help requests with the newest answer from the school (if any)."""
+    """The student's OWN help requests (cancelled ones are hidden) with every answer from the school."""
     conn = get_conn()
     try:
         rows = conn.execute(
-            "SELECT h.id, h.created_on, h.category, h.description, h.status, h.priority, h.updated_at, "
-            "COALESCE(sb.name, '') AS subject FROM help_requests h LEFT JOIN subjects sb ON sb.id = h.subject_id "
-            "WHERE h.student_id = ? ORDER BY h.id DESC", (int(student_id),)).fetchall()
+            "SELECT h.id, h.created_on, h.category, h.description, h.status, h.priority, h.updated_at, h.title, "
+            "h.to_role, COALESCE(t.first_name || ' ' || t.last_name, '') AS teacher, COALESCE(sb.name, '') AS subject "
+            "FROM help_requests h LEFT JOIN subjects sb ON sb.id = h.subject_id "
+            "LEFT JOIN teachers t ON t.id = h.to_teacher_id "
+            "WHERE h.student_id = ? AND h.cancelled = 0 ORDER BY h.id DESC", (int(student_id),)).fetchall()
         out = []
         for r in rows:
             r = dict(r)
-            m = conn.execute("SELECT title, body, created_at FROM messages WHERE to_role = 'student' AND to_id = ? "
-                             "AND related_type = 'help' AND related_id = ? ORDER BY id DESC LIMIT 1",
-                             (int(student_id), r["id"])).fetchone()
-            r["response"] = dict(m) if m else None
+            r["sent_to"] = f"Teacher: {r['teacher']}" if r["to_role"] == "teacher" else "School Administrator"
+            r["title"] = r["title"] or r["category"]
+            r["responses"] = [dict(m) for m in conn.execute(
+                "SELECT title, body, created_at, sender, sender_role FROM messages WHERE to_role = 'student' "
+                "AND to_id = ? AND related_type = 'help' AND related_id = ? ORDER BY id", (int(student_id), r["id"]))]
+            r["response"] = r["responses"][-1] if r["responses"] else None
             out.append(r)
         return out
     finally:

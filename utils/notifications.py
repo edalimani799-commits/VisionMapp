@@ -32,7 +32,7 @@ def request_password(role, username):
 
 
 PW_STATUSES = ["pending", "approved", "rejected", "completed"]
-HELP_STATUSES = ["new", "in_progress", "resolved", "closed"]
+HELP_STATUSES = ["new", "in_progress", "waiting", "resolved", "closed"]
 HELP_CATEGORIES = ["Academic Support", "Technical Problem", "Account Problem", "General Assistance", "Other"]
 PRIORITIES = ["Low", "Normal", "High"]
 MESSAGE_CATEGORIES = ["General Announcement", "Password Request Response", "Help Request Response",
@@ -116,56 +116,130 @@ def dismiss_password_request(request_id):
 
 
 # ---- help requests ----
-def help_requests():
-    """Every help request with the student's name, username and class (newest first)."""
+def help_requests(to_role=None, teacher_id=None):
+    """Help requests with the student's name, username, class and recipient (newest first).
+    to_role='teacher' + teacher_id: only the requests sent to that teacher (Teacher panel)."""
+    where, args = "", []
+    if to_role == "teacher":
+        where, args = "WHERE h.to_role = 'teacher' AND h.to_teacher_id = ? AND h.cancelled = 0", [int(teacher_id)]
+    elif to_role == "admin":
+        where = "WHERE h.to_role = 'admin'"
     conn = get_conn()
     rows = conn.execute(
         "SELECT h.*, st.first_name || ' ' || st.last_name AS student, COALESCE(st.username, '') AS username, "
-        "COALESCE(c.name, '') AS class, COALESCE(sb.name, '') AS subject "
+        "COALESCE(c.name, '') AS class, COALESCE(sb.name, '') AS subject, "
+        "COALESCE(t.first_name || ' ' || t.last_name, '') AS teacher "
         "FROM help_requests h JOIN students st ON st.id = h.student_id "
         "LEFT JOIN classes c ON c.id = st.class_id LEFT JOIN subjects sb ON sb.id = h.subject_id "
-        "ORDER BY h.id DESC").fetchall()
+        f"LEFT JOIN teachers t ON t.id = h.to_teacher_id {where} ORDER BY h.id DESC", args).fetchall()
     conn.close()
     return [dict(r) for r in rows]
 
 
-def ask_for_help(student_id, category, description, subject="", priority="Normal"):
-    """A student sends a help request from their panel (no survey answers are attached)."""
-    description = (description or "").strip()
+def student_teachers(student_id):
+    """Active teachers who teach the student's class: the only teachers a student may send a request to."""
+    conn = get_conn()
+    try:
+        return [dict(r) for r in conn.execute(
+            "SELECT DISTINCT t.id, t.first_name || ' ' || t.last_name AS name, sb.name AS subject "
+            "FROM students st JOIN teacher_classes tc ON tc.class_id = st.class_id JOIN teachers t ON t.id = tc.teacher_id "
+            "JOIN subjects sb ON sb.id = tc.subject_id WHERE st.id = ? AND t.active = 1 ORDER BY sb.name, name",
+            (int(student_id),))]
+    finally:
+        conn.close()
+
+
+def _check_help_text(title, category, description, priority):
+    title, description = (title or "").strip(), (description or "").strip()
     if category not in HELP_CATEGORIES:
         raise NotAllowed("Please choose a category.")
     if priority not in PRIORITIES:
-        priority = "Normal"
+        raise NotAllowed("Please choose a priority.")
     if len(description) < 5:
         raise NotAllowed("Please describe your problem in a few words.")
-    if len(description) > 800:
-        raise NotAllowed("Please write at most 800 characters.")
+    if len(description) > 800 or len(title) > 100:
+        raise NotAllowed("The subject can have 100 and the description 800 characters at most.")
+    return title, description
+
+
+def ask_for_help(student_id, category, description, subject="", priority="Normal", title="", to_role="admin",
+                 teacher_id=None):
+    """A student sends a help request to the school Admin or to one of their own teachers.
+    No survey answers are ever attached."""
+    title, description = _check_help_text(title, category, description, priority)
+    if to_role not in ("admin", "teacher"):
+        raise NotAllowed("Please choose who should receive the request.")
 
     def action(conn):
         me = conn.execute("SELECT id, class_id FROM students WHERE id = ? AND active = 1", (int(student_id),)).fetchone()
         if me is None:
             raise NotAllowed("Your account is not active.")
-        if conn.execute("SELECT COUNT(*) FROM help_requests WHERE student_id = ? AND status = 'new'",
+        if conn.execute("SELECT COUNT(*) FROM help_requests WHERE student_id = ? AND status = 'new' AND cancelled = 0",
                         (me["id"],)).fetchone()[0] >= 3:
-            raise NotAllowed("You already have 3 open requests. Please wait for an answer from the school.")
+            raise NotAllowed("You already have 3 new requests. Please wait for an answer first.")
+        tid = None
+        if to_role == "teacher":  # checked on the server: the teacher must teach this student's class
+            ok = conn.execute("SELECT 1 FROM teacher_classes tc JOIN teachers t ON t.id = tc.teacher_id "
+                              "WHERE tc.teacher_id = ? AND tc.class_id = ? AND t.active = 1",
+                              (int(teacher_id or 0), me["class_id"])).fetchone()
+            if not ok:
+                raise NotAllowed("Please choose one of your own teachers.")
+            tid = int(teacher_id)
         sub = conn.execute("SELECT id FROM subjects WHERE name = ?", (subject,)).fetchone() if subject else None
         conn.execute("INSERT INTO help_requests (student_id, class_id, subject_id, created_on, category, description, "
-                     "status, priority) VALUES (?, ?, ?, ?, ?, ?, 'new', ?)",
-                     (me["id"], me["class_id"], sub["id"] if sub else None, datetime.now().strftime("%Y-%m-%d"),
-                      category, description, priority))
+                     "status, priority, title, to_role, to_teacher_id, updated_at) "
+                     "VALUES (?, ?, ?, ?, ?, ?, 'new', ?, ?, ?, ?, NULL)",
+                     (me["id"], me["class_id"], sub["id"] if sub else None, datetime.now().strftime("%Y-%m-%d %H:%M"),
+                      category, description, priority, title or category, to_role, tid))
     _run(action)
 
 
-def update_help_request(request_id, status=None, priority=None, actor="host"):
+def student_edit_help(student_id, request_id, title, category, priority, description):
+    """A student changes their OWN request, only while it is not resolved, closed or cancelled."""
+    title, description = _check_help_text(title, category, description, priority)
+
+    def action(conn):
+        row = conn.execute("SELECT status FROM help_requests WHERE id = ? AND student_id = ? AND cancelled = 0",
+                           (int(request_id), int(student_id))).fetchone()
+        if row is None:
+            raise NotAllowed("This request cannot be found.")
+        if row["status"] in ("resolved", "closed"):
+            raise NotAllowed("A resolved or closed request cannot be changed.")
+        status = "in_progress" if row["status"] == "waiting" else row["status"]  # the student has answered
+        conn.execute("UPDATE help_requests SET title = ?, category = ?, priority = ?, description = ?, status = ?, "
+                     "updated_at = ? WHERE id = ? AND student_id = ?",
+                     (title or category, category, priority, description, status, _now(), int(request_id),
+                      int(student_id)))
+    _run(action)
+
+
+def student_cancel_help(student_id, request_id):
+    """'Delete' for students = cancel: the request disappears from their list but the school keeps the record."""
+    def action(conn):
+        cur = conn.execute("UPDATE help_requests SET cancelled = 1, status = 'closed', updated_at = ? "
+                           "WHERE id = ? AND student_id = ? AND cancelled = 0",
+                           (_now(), int(request_id), int(student_id)))
+        if cur.rowcount == 0:
+            raise NotAllowed("This request cannot be found.")
+    _run(action)
+
+
+def update_help_request(request_id, status=None, priority=None, actor="host", teacher_id=None):
+    """Admin (any request) or a teacher (only requests sent to them) changes the status or priority."""
     if status is not None and status not in HELP_STATUSES:
         raise NotAllowed("Unknown status.")
     if priority is not None and priority not in PRIORITIES:
         raise NotAllowed("Unknown priority.")
 
     def action(conn):
-        row = conn.execute("SELECT status, priority FROM help_requests WHERE id = ?", (int(request_id),)).fetchone()
+        row = conn.execute("SELECT status, priority, to_role, to_teacher_id, cancelled FROM help_requests WHERE id = ?",
+                           (int(request_id),)).fetchone()
         if row is None:
             raise NotAllowed("This help request does not exist any more.")
+        if teacher_id is not None and (row["to_role"] != "teacher" or row["to_teacher_id"] != int(teacher_id)):
+            raise NotAllowed("This request was not sent to you.")
+        if row["cancelled"]:
+            raise NotAllowed("The student has cancelled this request.")
         conn.execute("UPDATE help_requests SET status = ?, priority = ?, updated_at = ? WHERE id = ?",
                      (status or row["status"], priority or row["priority"], _now(), int(request_id)))
         log_action(conn, actor, "help_request", "request", request_id, status or priority)
@@ -210,7 +284,7 @@ def recipients(kind, value=None):
 
 
 def send_messages(to, label, title, body, category="General Announcement", priority="Normal", actor="host",
-                  related=None):
+                  related=None, sender=None):
     """Sends one message to every person in `to` (list of (role, id)). Returns how many were created.
     Never write a password into a message."""
     title, body = (title or "").strip(), (body or "").strip()
@@ -227,9 +301,12 @@ def send_messages(to, label, title, body, category="General Announcement", prior
 
     def action(conn):
         rel_type, rel_id = related or (None, None)  # e.g. ("help", 12): the answer to help request 12
+        name, s_role, s_id = sender or ("School Admin", "admin", None)  # a teacher: ("Ana Demo", "teacher", 4)
         conn.executemany("INSERT INTO messages (to_role, to_id, title, body, category, priority, batch_id, batch_label, "
-                         "related_type, related_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                         [(r, i, title, body, category, priority, batch, label, rel_type, rel_id) for r, i in to])
+                         "related_type, related_id, sender, sender_role, sender_id) "
+                         "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                         [(r, i, title, body, category, priority, batch, label, rel_type, rel_id, name, s_role, s_id)
+                          for r, i in to])
         log_action(conn, actor, "send_message", "batch", batch, f"{len(to)} recipients")  # the text is not logged
     _run(action)
     return len(to)

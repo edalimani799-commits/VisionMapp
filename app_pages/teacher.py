@@ -5,7 +5,8 @@ import plotly.express as px
 import streamlit as st
 
 from app_pages.common import forgot_password_box, messages_box
-from utils.notifications import latest_shared_insights
+from utils.notifications import HELP_STATUSES, help_requests, latest_shared_insights, send_messages, \
+    update_help_request
 from utils.styles import plural, topbar, welcome_banner
 
 from reports import ai_conclusion, class_breakdown, mind_map, smart_summary, teacher_pdf
@@ -109,10 +110,14 @@ def teacher_page():
         answered = sum(done.get((s["survey_id"], c), 0) for c in cls)
         return answered, expected
 
-    notifications(my_surveys, participation, saved_ai, now_s)
+    notifications(my_surveys, participation, saved_ai, now_s,
+                  sum(1 for h in help_requests("teacher", my_row["_id"]) if h["status"] == "new"))
 
-    t_over, t_surveys, t_progress, t_plans = st.tabs(
-        ["📊 Overview", "📝 My Surveys", "📈 Progress", "🎯 Action Plans"])
+    my_help = help_requests("teacher", my_row["_id"])
+    new_help = sum(1 for h in my_help if h["status"] == "new")
+    t_over, t_surveys, t_progress, t_plans, t_help = st.tabs(
+        ["📊 Overview", "📝 My Surveys", "📈 Progress", "🎯 Action Plans",
+         f"🆘 Help Requests{f' ({new_help})' if new_help else ''}"])
     with t_over:
         overview(me, my_row, class_choice, mine, my_surveys, saved_ai)
     with t_surveys:
@@ -121,11 +126,15 @@ def teacher_page():
         progress(mine)
     with t_plans:
         plan_history(my_row)
+    with t_help:
+        teacher_help(my_row, my_help)
 
 
-def notifications(my_surveys, participation, saved_ai, now_s):
+def notifications(my_surveys, participation, saved_ai, now_s, new_help=0):
     """Short notices for the teacher (rule 92)."""
     notes = []
+    if new_help:
+        notes.append(f"🆘 **{plural(new_help, 'new help request')}** from your students (see Help Requests).")
     soon = (datetime.now() + timedelta(hours=24)).strftime("%Y-%m-%d %H:%M")
     week_ago = (datetime.now() - timedelta(days=7)).strftime("%Y-%m-%d")
     for _, s in my_surveys.iterrows():
@@ -302,3 +311,66 @@ def plan_history(my_row):
     for p in plans:
         st.markdown(f"**{p['title']}** · {p['cls']} · *{p['created_at'][:16]}*  \n{p['text']}")
         st.divider()
+
+
+# ---------------- Help requests sent to this teacher (7 Dec) ----------------
+HELP_LABEL = {"new": "New", "in_progress": "In Progress", "waiting": "Waiting for Response", "resolved": "Resolved",
+              "closed": "Closed"}
+HELP_COLOUR = {"new": "🟣", "in_progress": "🟠", "waiting": "🔵", "resolved": "🟢", "closed": "⚪"}
+
+
+@st.dialog("Help request", width="large")
+def teacher_help_dialog(h, my_row):
+    me = f"{my_row['first_name']} {my_row['last_name']}"
+    st.markdown(f"**{h['title'] or h['category']}** · {h['student']} · Class {h['class']}")
+    st.caption(f"{h['category']} · {h['priority']} priority · sent {h['created_on']} · "
+               f"status: {HELP_LABEL[h['status']]}")
+    st.markdown(f"> {h['description']}")
+    st.caption("🔒 Only the request is shown. The student's survey answers stay anonymous.")
+    c1, c2 = st.columns([2, 1])
+    status = c1.selectbox("Status", HELP_STATUSES, index=HELP_STATUSES.index(h["status"]),
+                          format_func=HELP_LABEL.get, key=f"ths_{h['id']}")
+    c2.markdown("<div style='height:28px'></div>", unsafe_allow_html=True)
+    if c2.button(":material/save: Save status", use_container_width=True, key=f"thsave_{h['id']}"):
+        try:
+            update_help_request(h["id"], status, actor=f"teacher:{my_row['_id']}", teacher_id=my_row["_id"])
+            st.session_state["teacher_msg"] = f"The request of {h['student']} was updated."
+            st.rerun()
+        except NotAllowed as problem:
+            st.error(str(problem))
+    st.markdown("**Respond to the student**")
+    body = st.text_area("Your answer", max_chars=2000, key=f"thb_{h['id']}",
+                        placeholder="e.g. Come to room 12 on Monday after the 4th lesson, we will practise together.")
+    if st.button(":material/send: Send answer", type="primary", key=f"thsend_{h['id']}"):
+        try:
+            send_messages([("student", h["student_id"])], h["student"],
+                          f"About your help request: {h['title'] or h['category']}", body, "Help Request Response",
+                          actor=f"teacher:{my_row['_id']}", related=("help", h["id"]),
+                          sender=(me, "teacher", int(my_row["_id"])))
+            new = status if status != h["status"] else ("in_progress" if h["status"] == "new" else h["status"])
+            update_help_request(h["id"], new, actor=f"teacher:{my_row['_id']}", teacher_id=my_row["_id"])
+            st.session_state["teacher_msg"] = f"Your answer was sent to {h['student']}."
+            st.rerun()
+        except NotAllowed as problem:
+            st.error(str(problem))
+
+
+def teacher_help(my_row, my_help):
+    if st.session_state.get("teacher_msg"):
+        st.success(st.session_state.pop("teacher_msg"))
+    st.caption("Help requests that your students sent to you. Only you (and the school Admin) can see them.")
+    if not my_help:
+        st.info("No help requests yet.")
+        return
+    show = st.segmented_control("Show", ["Open", "All"], default="Open", key="th_show")
+    rows = [h for h in my_help if show == "All" or h["status"] not in ("resolved", "closed")]
+    if not rows:
+        st.info("No open requests. 🎉")
+    for h in rows:
+        with st.container(border=True):
+            a, b = st.columns([5, 1.2], vertical_alignment="center")
+            a.markdown(f"{HELP_COLOUR[h['status']]} **{h['title'] or h['category']}** · {h['student']} · "
+                       f"Class {h['class']}  \n{h['category']} · {h['priority']} priority · {h['created_on']} · "
+                       f"*{HELP_LABEL[h['status']]}*")
+            if b.button(":material/open_in_full: Open", key=f"tho_{h['id']}", use_container_width=True):
+                teacher_help_dialog(h, my_row)

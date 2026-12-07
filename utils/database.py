@@ -122,11 +122,16 @@ CREATE TABLE IF NOT EXISTS help_requests (
     subject_id INTEGER REFERENCES subjects(id),
     survey_id  TEXT REFERENCES surveys(id) ON DELETE SET NULL,
     created_on TEXT NOT NULL,
-    status     TEXT NOT NULL DEFAULT 'new' CHECK (status IN ('new', 'in_progress', 'resolved', 'closed')),
+    status     TEXT NOT NULL DEFAULT 'new'
+               CHECK (status IN ('new', 'in_progress', 'waiting', 'resolved', 'closed')),
     category   TEXT NOT NULL DEFAULT 'Academic Support',
     description TEXT NOT NULL DEFAULT '',
     priority   TEXT NOT NULL DEFAULT 'Normal' CHECK (priority IN ('Low', 'Normal', 'High')),
-    updated_at TEXT
+    updated_at TEXT,
+    title      TEXT NOT NULL DEFAULT '',          -- the student's short subject line
+    to_role    TEXT NOT NULL DEFAULT 'admin' CHECK (to_role IN ('admin', 'teacher')),
+    to_teacher_id INTEGER REFERENCES teachers(id) ON DELETE SET NULL,
+    cancelled  INTEGER NOT NULL DEFAULT 0           -- cancelled by the student (kept for the school's records)
 );
 
 CREATE TABLE IF NOT EXISTS action_plans (
@@ -241,7 +246,9 @@ CREATE TABLE IF NOT EXISTS messages (
     batch_label TEXT,                -- e.g. "Class 1A (students)"
     read_at    TEXT,
     related_type TEXT,               -- e.g. 'help' when the message answers a help request
-    related_id INTEGER
+    related_id INTEGER,
+    sender_role TEXT NOT NULL DEFAULT 'admin',   -- admin or teacher
+    sender_id  INTEGER                            -- the teacher's id when a teacher sent it
 );
 
 -- limited record of deleted accounts (name can be removed -> "Deleted Student")
@@ -363,7 +370,8 @@ def init_db(path=DB_PATH):
                           ("priority", "TEXT NOT NULL DEFAULT 'Normal'"),
                           ("sender", "TEXT NOT NULL DEFAULT 'School Admin'"), ("batch_id", "TEXT"),
                           ("batch_label", "TEXT"), ("read_at", "TEXT"), ("related_type", "TEXT"),
-                          ("related_id", "INTEGER")):
+                          ("related_id", "INTEGER"), ("sender_role", "TEXT NOT NULL DEFAULT 'admin'"),
+                          ("sender_id", "INTEGER")):
             if col not in mcols:
                 conn.execute(f"ALTER TABLE messages ADD COLUMN {col} {kind}")
         # Teacher Reports: the Admin reviews an AI analysis and sends it to the teacher
@@ -373,7 +381,7 @@ def init_db(path=DB_PATH):
                 conn.execute(f"ALTER TABLE ai_insights ADD COLUMN {col} TEXT")
         for table, marker, mapping in (
                 ("password_requests", "'pending'", {"open": "pending", "handled": "completed", "dismissed": "rejected"}),
-                ("help_requests", "'in_progress'", {"open": "new", "handled": "resolved"})):
+                ("help_requests", "'waiting'", {"open": "new", "handled": "resolved"})):
             sql = conn.execute("SELECT sql FROM sqlite_master WHERE name = ?", (table,)).fetchone()[0]
             if marker not in sql:
                 old_cols = [r["name"] for r in conn.execute(f"PRAGMA table_info({table})")]
@@ -382,7 +390,7 @@ def init_db(path=DB_PATH):
                 conn.executescript(SCHEMA)
                 cols = ", ".join(c for c in old_cols if c != "status")
                 case = "CASE status " + " ".join(f"WHEN '{a}' THEN '{b}'" for a, b in mapping.items()) + \
-                       f" ELSE '{list(mapping.values())[0]}' END"
+                       " ELSE status END"  # statuses that are already valid stay as they are
                 conn.execute(f"INSERT INTO {table} ({cols}, status) SELECT {cols}, {case} FROM {table}_old")
                 conn.execute(f"DROP TABLE {table}_old")
                 conn.execute("PRAGMA foreign_keys = ON")

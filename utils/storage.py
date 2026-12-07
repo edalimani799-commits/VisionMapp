@@ -78,6 +78,7 @@ LOAD_SQL = {
         FROM help_requests h JOIN students st ON st.id = h.student_id
         LEFT JOIN classes sc ON sc.id = st.class_id
         LEFT JOIN classes c ON c.id = h.class_id LEFT JOIN subjects sb ON sb.id = h.subject_id
+        WHERE h.to_role = 'admin' AND h.cancelled = 0
         ORDER BY h.id""",
     RESPONSES_FILE: """
         SELECT r.id AS _id, r.answered_on AS timestamp, COALESCE(c.name, '') AS class, '' AS student,
@@ -311,7 +312,7 @@ def _save_responses(conn, df):
 def _save_help(conn, df):
     students = _student_ids(conn)
     for r in _rows(df):
-        status = r.get("status") if r.get("status") in ("new", "in_progress", "resolved", "closed") else "new"
+        status = r.get("status") if r.get("status") in ("new", "in_progress", "waiting", "resolved", "closed") else "new"
         if r["_id"]:
             conn.execute("UPDATE help_requests SET status = ? WHERE id = ?", (status, int(r["_id"])))
         elif students.get(r.get("student", "")):

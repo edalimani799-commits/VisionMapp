@@ -1,7 +1,7 @@
 """
 VisionMap AI – Student panel (redesign 7 Dec).
 
-Menu: Overview · My Surveys · Survey History · Notifications · Messages · Help Request · My Account
+Menu: Dashboard · My Surveys · Survey History · Notifications · Messages · Help Request · My Account
 Privacy (unchanged): WHO answered (completions) and WHAT was answered (responses, no name) are saved
 separately. A student sees their own answers only with their private answer code.
 Every data function checks the logged-in student on the server (utils/student_data.py, utils/storage.py).
@@ -12,6 +12,8 @@ import secrets
 from datetime import datetime
 
 import pandas as pd
+import plotly.express as px
+import plotly.graph_objects as go
 import streamlit as st
 
 from utils.auth import check_password
@@ -20,7 +22,7 @@ from utils.config import (
     SUBJECTS, SURVEYS_FILE, SURVEY_COLS,
 )
 from utils.notifications import HELP_CATEGORIES, PRIORITIES, ask_for_help, mark_all_read, mark_message_read, \
-    messages_for, request_password
+    messages_for, request_password, student_cancel_help, student_edit_help, student_teachers
 from utils.storage import AlreadySubmitted, NotAllowed, SurveyNotAvailable, load_data, school_info, session_ok, \
     submit_survey, update_answers
 from utils.student_data import (
@@ -30,13 +32,14 @@ from utils.student_data import (
 from utils.styles import BLUE, GREEN, NAVY, ORANGE, PURPLE, RED, _html, badge, menu_title, page_title, plural, \
     stat_cards, svg_icon, topbar
 
-PAGES = ["Overview", "My Surveys", "Survey History", "Notifications", "Messages", "Help Request", "My Account"]
-ICONS = {"Overview": ":material/dashboard:", "My Surveys": ":material/assignment:",
+PAGES = ["Dashboard", "My Surveys", "Survey History", "Notifications", "Messages", "Help Request", "My Account"]
+ICONS = {"Dashboard": ":material/dashboard:", "My Surveys": ":material/assignment:",
          "Survey History": ":material/history:", "Notifications": ":material/notifications:",
          "Messages": ":material/mail:", "Help Request": ":material/support:", "My Account": ":material/account_circle:"}
 STATE_BADGE = {"done": ("✓ SUCCESSFULLY DONE", "green"), "open": ("PENDING", "orange"),
                "due_soon": ("⏰ DUE SOON", "purple"), "overdue": ("✗ NOT DONE · OVERDUE", "red")}
-HELP_BADGE = {"new": ("NEW", "purple"), "in_progress": ("IN PROGRESS", "orange"), "resolved": ("RESOLVED", "green"),
+HELP_BADGE = {"new": ("NEW", "purple"), "in_progress": ("IN PROGRESS", "orange"), "waiting": ("WAITING FOR RESPONSE", "blue"),
+              "resolved": ("RESOLVED", "green"),
               "closed": ("CLOSED", "grey")}
 SUBJECT_COLOURS = [PURPLE, BLUE, GREEN, ORANGE, "#E0338A", NAVY]
 
@@ -79,6 +82,8 @@ CSS = _html(f"""
 .vm-msg .top {{ display:flex; justify-content:space-between; gap:8px; flex-wrap:wrap; font-size:.78rem; color:#6B7488; }}
 .vm-msg b {{ color:{NAVY}; }}
 .vm-msg .pv {{ font-size:.86rem; color:#3B4457; margin-top:4px; }}
+.st-key-vm_green_btn button {{ background:{GREEN} !important; border-color:{GREEN} !important; color:#fff !important; }}
+.st-key-vm_green_btn button:hover {{ background:#1B8A3B !important; }}
 .vm-code {{ background:linear-gradient(135deg,{NAVY},{PURPLE}); color:#fff; border-radius:18px; padding:18px 20px;
   text-align:center; margin:8px 0; }}
 .vm-code .c {{ font-family:ui-monospace,Menlo,monospace; font-size:2rem; letter-spacing:4px; font-weight:800; }}
@@ -158,7 +163,7 @@ def student_login():
             else:
                 st.session_state["student_user"] = me.iloc[0]["username"]
                 st.session_state["student_version"] = me.iloc[0]["session_version"]
-                st.session_state["student_page"] = "Overview"
+                st.session_state["student_page"] = "Dashboard"
                 st.rerun()
         with st.expander(":material/key: Forgot your password?"):
             st.caption("Only the school Admin can give you a new password. Send a request: it goes to the Admin's "
@@ -245,50 +250,193 @@ def _ring(pct):
             f"fill='{NAVY}'>{pct}%</text></svg>")
 
 
-def overview_page(me, prof, surveys, notes):
+def _layout(fig, height=260):
+    fig.update_layout(height=height, margin=dict(l=10, r=10, t=10, b=10), paper_bgcolor="rgba(0,0,0,0)",
+                      plot_bgcolor="rgba(0,0,0,0)", legend=dict(orientation="h", y=-0.2, title=None))
+    return fig
+
+
+def _chart(fig, key, height=260):
+    st.plotly_chart(_layout(fig, height), use_container_width=True, config={"displayModeBar": False}, key=key)
+
+
+def dashboard_page(me, prof, surveys, notes, msgs):
+    """The student's own dashboard. Every number comes only from this student's assignments and submissions."""
     school = school_info()
     now = datetime.now()
-    st.markdown(f"<div class='vm-welcome'><div><h2>Welcome, {html.escape(prof['first_name'])}!</h2>"
-                f"<p>{html.escape(prof['first_name'] + ' ' + prof['last_name'])} · Class {html.escape(prof['class'])} · "
-                f"{html.escape(school['school_name'])}</p></div><div class='clock'><b>{now:%H:%M}</b>"
-                f"<span>{now:%A, %d %B %Y}</span></div></div>", unsafe_allow_html=True)
     total = len(surveys)
-    done = sum(1 for s in surveys if s["state"] == "done")
-    pending = sum(1 for s in surveys if s["state"] in ("open", "due_soon"))
-    rate = round(done / total * 100) if total else 0
-    stat_cards([(total, "Assigned surveys", "navy", "clipboard"), (done, "Completed", "green", "check"),
-                (pending, "Pending", "orange", "clock"), (f"{rate}%", "Completion rate", "purple", "chart")])
-    left, right = st.columns([1, 1.25], gap="large")
-    with left:
-        with st.container(border=True):
-            st.markdown(_h("users", "My profile"), unsafe_allow_html=True)
-            initials = html.escape((prof["first_name"][:1] + prof["last_name"][:1]).upper())
-            st.markdown(f"<div class='vm-st-prof'><div class='vm-st-av'>{initials}</div><div><b style='font-size:1.1rem;"
-                        f"color:{NAVY}'>{html.escape(prof['first_name'] + ' ' + prof['last_name'])}</b><br>"
-                        f"{badge('STUDENT', 'blue')} {badge('CLASS ' + prof['class'], 'purple')}</div></div>"
-                        + _kv([("Class / grade", prof["class"]), ("School", school["school_name"])]),
-                        unsafe_allow_html=True)
-        with st.container(border=True):
-            st.markdown(_h("trend", "My survey progress"), unsafe_allow_html=True)
-            st.markdown(f"<div class='vm-ring'>{_ring(rate)}<div class='txt'><b>Your survey completion: {rate}%</b>"
-                        f"<span>{done} of {plural(total, 'survey')} done"
-                        + (f" · {pending} still open" if pending else " · great job!") + "</span></div></div>",
-                        unsafe_allow_html=True)
-            if pending and st.button(":material/edit_note: Answer my open surveys", type="primary",
-                                     use_container_width=True, key="ov_go"):
-                _go("My Surveys", st_filter="Pending")
-    with right:
-        with st.container(border=True):
-            st.markdown(_h("bell", "Recent activity"), unsafe_allow_html=True)
-            recent = notes + [{"key": f"done_{s['survey_id']}", "when": str(s["submitted_at"])[:16],
-                               "category": "Completed", "title": f"You completed “{s['title']}”",
-                               "text": f"{s['subject']} · thank you for your feedback!", "icon": "check", "read": True}
-                              for s in surveys if s["state"] == "done"]
-            _activity(sorted(recent, key=lambda n: n["when"], reverse=True), 7)
-            if st.button("See all notifications", key="ov_notes", use_container_width=True):
-                _go("Notifications")
-    st.caption("🔒 Your answers are anonymous. Teachers and the school only see grouped results, never your name "
-               "next to your answers.")
+    done = [s for s in surveys if s["state"] == "done"]
+    pending = [s for s in surveys if s["state"] in ("open", "due_soon")]
+    overdue = [s for s in surveys if s["state"] == "overdue"]
+    rate = round(len(done) / total * 100) if total else 0
+
+    # 1) welcome and student information
+    initials = html.escape((prof["first_name"][:1] + prof["last_name"][:1]).upper())
+    st.markdown(f"<div class='vm-welcome'><div style='display:flex;gap:16px;align-items:center'>"
+                f"<div class='vm-st-av' style='background:rgba(255,255,255,.18)'>{initials}</div><div>"
+                f"<h2>Welcome, {html.escape(prof['first_name'])}!</h2>"
+                f"<p>{html.escape(prof['first_name'] + ' ' + prof['last_name'])} · Class {html.escape(prof['class'])} · "
+                f"{html.escape(school['school_name'])} · Student</p></div></div><div class='clock'><b>{now:%H:%M}</b>"
+                f"<span>{now:%A, %d %B %Y}</span></div></div>", unsafe_allow_html=True)
+
+    # 2) my progress
+    st.markdown(_h("trend", "My Progress"), unsafe_allow_html=True)
+    stat_cards([(total, "Total assigned surveys", "navy", "clipboard"), (len(done), "Completed surveys", "green", "check"),
+                (len(pending), "Pending surveys", "orange", "clock"), (f"{rate}%", "Survey completion rate", "purple", "chart")])
+    st.progress(rate / 100, text=f"Your survey completion: {rate}% ({len(done)} of {plural(total, 'survey')})")
+    if pending and st.button(":material/edit_note: Answer my open surveys", type="primary", key="db_go"):
+        _go("My Surveys", st_tab="Open Surveys")
+
+    # 3) my activity + 6) recent notifications
+    left, right = st.columns([1.2, 1], gap="large")
+    with left, st.container(border=True):
+        st.markdown(_h("clock", "My Activity"), unsafe_allow_html=True)
+        acts = [{"when": s["created_at"][:16], "title": f"Survey assigned: {s['title']}", "text": s["subject"],
+                 "category": "Survey assigned", "icon": "clipboard", "read": True} for s in surveys]
+        acts += [{"when": str(s["submitted_at"])[:16], "title": f"You completed “{s['title']}”", "text": s["subject"],
+                  "category": "Survey completed", "icon": "check", "read": True} for s in done]
+        acts += [{"when": str(h["created_on"])[:16], "title": f"Help request sent: {h['title']}", "text": h["sent_to"],
+                  "category": "Help request", "icon": "help", "read": True} for h in student_help_requests(me["_id"])]
+        acts += [{"when": m["created_at"][:16], "title": f"Message received: {m['title']}",
+                  "text": m.get("sender") or "School Admin", "category": "Message", "icon": "message",
+                  "read": bool(m["is_read"])} for m in msgs]
+        _activity(sorted(acts, key=lambda a: a["when"], reverse=True), 7)
+    with right, st.container(border=True):
+        st.markdown(_h("bell", "Recent Notifications"), unsafe_allow_html=True)
+        _activity(notes, 5)
+        if st.button("See all notifications", key="db_notes", use_container_width=True):
+            _go("Notifications")
+
+    # 4) my survey activity (charts)
+    st.markdown(_h("chart", "My Survey Activity"), unsafe_allow_html=True)
+    if not total:
+        st.info("No surveys have been sent to your class yet. Your charts appear here after your first survey.")
+        return
+    c1, c2, c3 = st.columns(3, gap="medium")
+    with c1, st.container(border=True):
+        st.markdown("**Survey participation**")
+        fig = go.Figure(go.Pie(labels=["Completed", "Pending", "Overdue"],
+                               values=[len(done), len(pending), len(overdue)], hole=0.6, sort=False,
+                               marker=dict(colors=[GREEN, ORANGE, RED]), textinfo="value"))
+        fig.update_layout(annotations=[dict(text=f"<b>{rate}%</b>", x=0.5, y=0.5, showarrow=False, font_size=20)])
+        _chart(fig, "db_c1")
+    months = pd.DataFrame({"month": [str(s["submitted_at"])[:7] for s in done]})
+    with c2, st.container(border=True):
+        st.markdown("**Surveys completed per month**")
+        if months.empty:
+            st.caption("You have not completed a survey yet.")
+        else:
+            m = months.value_counts("month").sort_index().reset_index(name="surveys")
+            m["label"] = pd.to_datetime(m["month"] + "-01").dt.strftime("%b %Y")
+            fig = px.line(m, x="label", y="surveys", markers=True, color_discrete_sequence=[PURPLE])
+            fig.update_layout(xaxis_title=None, yaxis_title="Completed", yaxis=dict(rangemode="tozero", dtick=1))
+            _chart(fig, "db_c2")
+    with c3, st.container(border=True):
+        st.markdown("**My completion over time**")
+        weeks = sorted({pd.Timestamp(s["created_at"][:10]).to_period("W").start_time for s in surveys})
+        if len(weeks) < 2:
+            st.caption("Not enough history yet (at least 2 weeks of surveys are needed).")
+        else:
+            pts = []
+            for w in weeks:  # all surveys assigned up to that week, and how many of them you completed by then
+                end = w + pd.Timedelta(days=7)
+                given = [s for s in surveys if pd.Timestamp(s["created_at"][:10]) < end]
+                ok = [s for s in given if s["submitted_at"] and pd.Timestamp(str(s["submitted_at"])[:10]) < end]
+                pts.append({"week": w.strftime("%d %b"), "pct": round(len(ok) / len(given) * 100) if given else 0})
+            fig = px.area(pd.DataFrame(pts), x="week", y="pct", markers=True, color_discrete_sequence=[GREEN])
+            fig.update_layout(xaxis_title=None, yaxis_title="Completion %", yaxis=dict(range=[0, 105]))
+            _chart(fig, "db_c3")
+
+    # 5) my participation
+    st.markdown(_h("users", "My Participation"), unsafe_allow_html=True)
+    p1, p2 = st.columns([1, 1.6], gap="large")
+    week_ago = (now - pd.Timedelta(days=7)).strftime("%Y-%m-%d")
+    month_ago = (now - pd.Timedelta(days=30)).strftime("%Y-%m-%d")
+    last7 = sum(1 for s in done if str(s["submitted_at"])[:10] >= week_ago)
+    last30 = sum(1 for s in done if str(s["submitted_at"])[:10] >= month_ago)
+    given30 = sum(1 for s in surveys if s["created_at"][:10] >= month_ago)
+    with p1, st.container(border=True):
+        st.markdown(_kv([("Surveys assigned to you", total), ("Surveys you submitted", len(done)),
+                         ("Overall participation", f"{rate}%"), ("Completed in the last 7 days", last7),
+                         ("Last 30 days", f"{last30} of {given30} new surveys"),
+                         ("Missed (closed without answer)", len(overdue))]), unsafe_allow_html=True)
+        if given30:
+            trend = round(last30 / given30 * 100)
+            st.caption(("📈 Recent participation is higher than your overall rate. Great!" if trend > rate else
+                        "📉 Recent participation is lower than your overall rate. Check your open surveys."
+                        if trend < rate else "➡️ Your recent participation is the same as your overall rate."))
+    with p2, st.container(border=True):
+        st.markdown("**Participation by subject**")
+        subj = pd.DataFrame([{"subject": s["subject"], "done": s["state"] == "done"} for s in surveys])
+        g = subj.groupby("subject").agg(assigned=("done", "size"), completed=("done", "sum")).reset_index()
+        long = g.melt(id_vars="subject", value_vars=["assigned", "completed"], var_name="kind", value_name="surveys")
+        long["kind"] = long["kind"].str.title()
+        fig = px.bar(long, x="subject", y="surveys", color="kind", barmode="group", text="surveys",
+                     color_discrete_map={"Assigned": "#C9BFF2", "Completed": GREEN})
+        fig.update_layout(xaxis_title=None, yaxis_title=None, yaxis=dict(dtick=1))
+        _chart(fig, "db_c4", 270)
+    st.caption("🔒 Only your own information is shown here. Nobody is compared or ranked, and your answers stay "
+               "anonymous.")
+
+
+OPEN_STATE = {"open": ("PENDING", "orange"), "due_soon": ("✗ NOT DONE · CLOSES SOON", "purple"),
+              "overdue": ("OVERDUE", "red")}
+OPEN_COLS = ["Survey Name", "Survey Title", "Subject", "Created By", "Class", "Date Assigned", "Deadline", "Status"]
+DONE_COLS = ["Survey Name", "Survey Title", "Subject", "Created By", "Submission Date", "Completion Status"]
+SORTS = ["Newest", "Oldest", "Subject", "Deadline", "Survey Status"]
+
+
+@st.dialog("Survey overview", width="large")
+def survey_overview_dialog(s):
+    text, colour = (STATE_BADGE["done"] if s["state"] == "done" else OPEN_STATE[s["state"]])
+    st.markdown(f"**{html.escape(s['title'])}** &nbsp;{badge(text, colour)}", unsafe_allow_html=True)
+    st.markdown(_kv([("Survey name", s["title"]), ("Survey title (lesson topic)", s["topic"] or "—"),
+                     ("Subject", s["subject"]), ("Teacher", s["teacher"] or "School"),
+                     ("Assigned", s["created_at"][:10]), ("Deadline", nice(s["deadline"])),
+                     ("Description", f"Short feedback about the lesson “{s['topic'] or s['title']}”"),
+                     ("Questions", plural(len([k for k in str(s['questions']).split(',') if k in QUESTION_BANK])
+                                          or len(DEFAULT_QUESTIONS), 'question'))]), unsafe_allow_html=True)
+    if s["state"] == "done":
+        st.success(f"✓ Submitted successfully on {str(s['submitted_at'])[:16]}. Your answers were saved anonymously.")
+    elif s["is_open"]:
+        if st.button(":material/edit_note: Open survey", type="primary", use_container_width=True, key=f"ovo_{s['survey_id']}"):
+            _go("My Surveys", student_survey=s["survey_id"])
+    else:
+        st.warning("🔒 This survey closed before you answered it.")
+
+
+def _sort(rows, how):
+    order = {"due_soon": 0, "open": 1, "overdue": 2, "done": 3}
+    keys = {"Newest": lambda s: s["created_at"], "Oldest": lambda s: s["created_at"],
+            "Subject": lambda s: (s["subject"], s["title"]), "Deadline": lambda s: s["deadline"] or "9999",
+            "Survey Status": lambda s: (order[s["state"]], s["deadline"] or "9999")}
+    return sorted(rows, key=keys[how], reverse=how == "Newest")
+
+
+def _survey_cell(s, col):
+    if col == "Survey Name":
+        return f"<b>{html.escape(s['title'])}</b>"
+    if col == "Survey Title":
+        return f"<span style='font-size:.85rem'>{html.escape(s['topic'] or '—')}</span>"
+    if col == "Subject":
+        return badge(s["subject"].upper(), "blue")
+    if col == "Created By":
+        return f"<span style='font-size:.85rem'>{html.escape(s['teacher'] or 'School')}</span>"
+    if col == "Class":
+        return badge(s["class"], "purple")
+    if col == "Date Assigned":
+        return f"<span style='font-size:.85rem'>{s['created_at'][:10]}</span>"
+    if col == "Deadline":
+        return f"<span style='font-size:.85rem'>{nice(s['deadline'])}</span>"
+    if col == "Submission Date":
+        return f"<span style='font-size:.85rem'>{str(s['submitted_at'])[:16]}</span>"
+    if col == "Completion Status":
+        return badge("✓ SUCCESSFULLY DONE", "green")
+    return badge(*OPEN_STATE[s["state"]])  # Status
+
+
+WIDTH = {"Survey Name": 2.0, "Survey Title": 1.4, "Subject": 1.1, "Created By": 1.2, "Class": 0.6,
+         "Date Assigned": 1.0, "Deadline": 1.3, "Status": 1.5, "Submission Date": 1.3, "Completion Status": 1.6}
 
 
 def surveys_page(me, prof, surveys):
@@ -296,44 +444,52 @@ def surveys_page(me, prof, surveys):
         return survey_detail(me, prof, surveys)
     page_title("My Surveys", "clipboard")
     st.caption(f"Surveys sent to class {prof['class']}. Only surveys of your own class are shown.")
-    if not surveys:
-        st.info("No surveys have been sent to your class yet.")
-        return
+    open_rows = [s for s in surveys if s["state"] != "done"]
+    done_rows = [s for s in surveys if s["state"] == "done"]
+    tab = st.segmented_control("Surveys", ["Open Surveys", "Completed Surveys"], default="Open Surveys",
+                               key="st_tab", label_visibility="collapsed",
+                               format_func=lambda t: f"{t} ({len(open_rows) if t.startswith('Open') else len(done_rows)})")
+    tab = tab or "Open Surveys"
+    is_open = tab == "Open Surveys"
     with st.container(border=True):
-        f = st.columns([2, 1.3, 1.3])
-        q = f[0].text_input("Search", placeholder="Title or subject…", key="st_q")
-        subjects = sorted({s["subject"] for s in surveys} | set(SUBJECTS))
-        subj = f[1].selectbox("Subject", ["All subjects"] + subjects, key="st_subj")
-        kind = f[2].selectbox("Show", ["All surveys", "Pending", "Completed", "Overdue"], key="st_filter")
-    view = surveys
+        f = st.columns([2, 1.3, 1.3, 1.2, 0.9], vertical_alignment="bottom")
+        q = f[0].text_input("Search", placeholder="Title, topic or subject…", key="st_q")
+        subj = f[1].selectbox("Subject", ["All subjects"] + sorted({s["subject"] for s in surveys if s["subject"]}),
+                              key="st_subj")
+        kind = f[2].selectbox("Status", ["All Open Surveys", "Pending", "Not Done", "Overdue"], key="st_filter",
+                              disabled=not is_open, help="Pending: still open · Not Done: closes within 48 hours · "
+                                                         "Overdue: closed before you answered")
+        how = f[3].selectbox("Sort by", SORTS, key="st_sort")
+        with f[4].popover(":material/view_column:", help="Choose the columns", use_container_width=True):
+            all_cols = OPEN_COLS if is_open else DONE_COLS
+            cols = [c for c in all_cols if st.checkbox(c, value=True, key=f"stcol_{tab[:4]}_{c}")]
+    rows = open_rows if is_open else done_rows
     if q:
-        view = [s for s in view if q.lower() in f"{s['title']} {s['subject']} {s['topic']}".lower()]
+        rows = [s for s in rows if q.lower() in f"{s['title']} {s['topic']} {s['subject']}".lower()]
     if subj != "All subjects":
-        view = [s for s in view if s["subject"] == subj]
-    view = [s for s in view if kind == "All surveys" or
-            (kind == "Pending" and s["state"] in ("open", "due_soon")) or
-            (kind == "Completed" and s["state"] == "done") or (kind == "Overdue" and s["state"] == "overdue")]
-    order = {"due_soon": 0, "open": 1, "done": 2, "overdue": 3}
-    view = sorted(view, key=lambda s: (order[s["state"]], s["deadline"] or "9999"))
-    st.caption(f"Showing {plural(len(view), 'survey')}.")
-    if not view:
-        st.info("No surveys match these filters.")
-    for s in view:
-        text, colour = STATE_BADGE[s["state"]]
-        when = ("Submitted " + str(s["submitted_at"])[:16]) if s["state"] == "done" else (
-            f"Deadline: {nice(s['deadline'])}" if s["deadline"] else "No deadline")
-        st.markdown(f"<div class='vm-sv' style='--c:{_colour(s['subject'])}'><div class='top'><h4>"
-                    f"{html.escape(s['title'])}</h4>{badge(text, colour)}</div><div class='meta'>"
-                    f"{badge(s['subject'].upper(), 'blue')} &nbsp;Topic: {html.escape(s['topic'] or '—')} · "
-                    f"Created by <b>{html.escape(s['teacher'] or 'School')}</b> · Class {html.escape(s['class'])}<br>"
-                    f"Created {s['created_at'][:10]} · {when}</div></div>", unsafe_allow_html=True)
-        if s["is_open"] and s["state"] != "done":
-            if st.button(":material/edit_note: Open survey", key=f"open_{s['survey_id']}", type="primary"):
+        rows = [s for s in rows if s["subject"] == subj]
+    if is_open and kind != "All Open Surveys":
+        rows = [s for s in rows if s["state"] == {"Pending": "open", "Not Done": "due_soon", "Overdue": "overdue"}[kind]]
+    rows = _sort(rows, how)
+    cols = cols or ["Survey Name"]
+    st.caption(f"Showing {plural(len(rows), 'survey')}. Use :material/view_column: to choose the columns.")
+    widths = [WIDTH[c] for c in cols] + [1.4 if is_open else 0.6]
+    with st.container(key=f"vm_thead_stsv_{tab[:4]}"):
+        for col, head in zip(st.columns(widths), cols + ["Actions"]):
+            col.markdown(f"**{head.upper()}**")
+    if not rows:
+        st.info("No surveys here." if not surveys else "No surveys match these filters.")
+    for s in rows:
+        with st.container(key=f"vm_row_stsv_{s['survey_id']}"):
+            c = st.columns(widths, vertical_alignment="center")
+            for i, col in enumerate(cols):
+                c[i].markdown(_survey_cell(s, col), unsafe_allow_html=True)
+            a = c[-1].columns(2 if is_open else 1)
+            if a[0].button(":material/visibility:", key=f"sov_{s['survey_id']}", help="Overview"):
+                survey_overview_dialog(s)
+            if is_open and s["is_open"] and a[1].button(":material/edit_note:", key=f"sop_{s['survey_id']}",
+                                                         help="Open survey", type="primary"):
                 _go("My Surveys", student_survey=s["survey_id"])
-        elif s["state"] == "done":
-            if st.button(":material/task_alt: View confirmation", key=f"conf_{s['survey_id']}"):
-                confirmation_dialog(s)
-        st.write("")
 
 
 @st.dialog("Submission confirmation")
@@ -510,11 +666,20 @@ def notifications_page(me, notes):
                 st.rerun()
 
 
+def _sender(m):
+    role = "Teacher" if m.get("sender_role") == "teacher" else "School Administrator"
+    return m.get("sender") or "School Admin", role
+
+
 @st.dialog("Message", width="large")
-def message_dialog(m, me_id):
+def message_dialog(m, me_id, helps):
+    name, role = _sender(m)
     st.markdown(f"### {html.escape(m['title'])}")
-    st.caption(f"From {m.get('sender') or 'School Admin'} (Administrator) · {m['created_at'][:16]} · "
-               f"{m.get('category') or 'Message'} · {m.get('priority') or 'Normal'} priority")
+    related = next((h for h in helps if m.get("related_type") == "help" and h["id"] == m.get("related_id")), None)
+    st.markdown(_kv([("Sender", name), ("Sender role", role), ("Date and time", m["created_at"][:16]),
+                     ("Category", m.get("category") or "Message"),
+                     ("Related request", f"HR-{related['id']:04d} · {related['title']}" if related else "—"),
+                     ("Priority", m.get("priority") or "Normal")]), unsafe_allow_html=True)
     if m.get("category") == "AI Report":
         st.markdown(m["body"])
     else:
@@ -525,61 +690,220 @@ def message_dialog(m, me_id):
         mark_message_read(m["id"], "student", me_id)
 
 
+@st.dialog("Message overview")
+def message_overview_dialog(m):
+    name, role = _sender(m)
+    st.markdown(f"**{html.escape(m['title'])}**")
+    st.caption(f"{name} ({role}) · {m['created_at'][:16]} · {m.get('category') or 'Message'} · "
+               f"{'Read' if m['is_read'] else 'Unread'}")
+    st.write(m["body"][:220] + ("…" if len(m["body"]) > 220 else ""))
+    st.caption("Press Open to read the whole message (it is then marked as read).")
+
+
 def messages_page(me, msgs):
     page_title("Messages", "message")
     unread = sum(1 for m in msgs if not m["is_read"])
-    st.caption(f"Messages from the school. {plural(unread, 'unread message')}.")
-    if not msgs:
-        st.info("No messages yet.")
-        return
-    for m in msgs[:50]:
-        new = not m["is_read"]
-        a, b = st.columns([6, 1], vertical_alignment="center")
-        a.markdown(f"<div class='vm-msg {'unread' if new else ''}'><div class='top'><span><b>"
-                   f"{html.escape(m.get('sender') or 'School Admin')}</b> · Administrator</span>"
-                   f"<span>{m['created_at'][:16]} · {'● Unread' if new else 'Read'}</span></div>"
-                   f"<b>{html.escape(m['title'])}</b><div class='pv'>{html.escape(m['body'][:120])}"
-                   f"{'…' if len(m['body']) > 120 else ''}</div></div>", unsafe_allow_html=True)
-        if b.button(":material/open_in_full: Open", key=f"msg_{m['id']}", use_container_width=True):
-            message_dialog(m, me["_id"])
+    st.caption(f"Messages sent to you by the school and your teachers · {plural(unread, 'unread message')}.")
+    with st.container(border=True):
+        f = st.columns([2, 1.6])
+        q = f[0].text_input("Search", placeholder="Sender or subject…", key="sm_q")
+        show = f[1].selectbox("Show", ["All Messages", "Unread", "Read", "Administrator Messages", "Teacher Messages"],
+                              key="sm_show")
+    rows = msgs
+    if q:
+        rows = [m for m in rows if q.lower() in f"{m['title']} {_sender(m)[0]}".lower()]
+    rows = [m for m in rows if show == "All Messages" or (show == "Unread" and not m["is_read"]) or
+            (show == "Read" and m["is_read"]) or
+            (show == "Administrator Messages" and m.get("sender_role") != "teacher") or
+            (show == "Teacher Messages" and m.get("sender_role") == "teacher")]
+    w = [0.8, 2.2, 1.4, 1.3, 1.5, 1.1, 0.8, 1.3]
+    with st.container(key="vm_thead_stmsg"):
+        for col, head in zip(st.columns(w), ["ID", "Subject", "Created by", "Sender role", "Category", "Received",
+                                             "Status", "Actions"]):
+            col.markdown(f"**{head.upper()}**")
+    if not rows:
+        st.info("No messages yet." if not msgs else "No messages match these filters.")
+    helps = student_help_requests(me["_id"]) if rows else []
+    for m in rows[:60]:
+        name, role = _sender(m)
+        with st.container(key=f"vm_row_stmsg_{m['id']}"):
+            c = st.columns(w, vertical_alignment="center")
+            c[0].markdown(f"<span style='font-family:ui-monospace,Menlo,monospace;font-size:.8rem;color:#5B6478'>"
+                          f"MSG-{m['id']:04d}</span>", unsafe_allow_html=True)
+            c[1].markdown(("<b>● </b>" if not m["is_read"] else "") + f"<b>{html.escape(m['title'])}</b>",
+                          unsafe_allow_html=True)
+            c[2].markdown(f"<span style='font-size:.85rem'>{html.escape(name)}</span>", unsafe_allow_html=True)
+            c[3].markdown(badge(role.upper(), "purple" if role == "Teacher" else "blue"), unsafe_allow_html=True)
+            c[4].markdown(f"<span style='font-size:.82rem'>{html.escape(m.get('category') or 'Message')}</span>",
+                          unsafe_allow_html=True)
+            c[5].markdown(f"<span style='font-size:.82rem'>{m['created_at'][:16]}</span>", unsafe_allow_html=True)
+            c[6].markdown(badge("UNREAD", "orange") if not m["is_read"] else badge("READ", "grey"),
+                          unsafe_allow_html=True)
+            a = c[7].columns(2)
+            if a[0].button(":material/visibility:", key=f"mov_{m['id']}", help="Overview"):
+                message_overview_dialog(m)
+            if a[1].button(":material/open_in_full:", key=f"mop_{m['id']}", help="Open"):
+                message_dialog(m, me["_id"], helps)
+
+
+STUDENT_HELP_LABEL = {"new": "New", "in_progress": "In Progress", "waiting": "Waiting for Response",
+                      "resolved": "Resolved", "closed": "Closed"}
+PRIO_COLOUR = {"High": "red", "Normal": "blue", "Low": "grey"}
+
+
+def _help_fields(me, key, h=None):
+    """The fields of a help request (new or edit). Returns the values."""
+    c1, c2 = st.columns(2)
+    category = c1.selectbox("Request category *", HELP_CATEGORIES,
+                            index=HELP_CATEGORIES.index(h["category"]) if h else 0, key=f"{key}_cat")
+    priority = c2.selectbox("Priority", PRIORITIES, index=PRIORITIES.index(h["priority"]) if h else 1, key=f"{key}_prio")
+    title = st.text_input("Subject *", value=h["title"] if h else "", max_chars=100, key=f"{key}_title",
+                          placeholder="e.g. Problems understanding Mathematics")
+    text = st.text_area("Description *", value=h["description"] if h else "", max_chars=800, height=130,
+                        key=f"{key}_desc", placeholder="Explain your problem. Do not write passwords.")
+    return title, category, priority, text
+
+
+@st.dialog("Create Help Request", width="large")
+def create_help_dialog(me):
+    title, category, priority, text = _help_fields(me, "nh")
+    st.markdown("**Send to** \\*")
+    to = st.radio("Send to", ["Teacher", "School Administrator"], horizontal=True, key="nh_to",
+                  label_visibility="collapsed")
+    teacher_id = None
+    if to == "Teacher":
+        teachers = student_teachers(me["_id"])
+        if not teachers:
+            st.warning("No teacher is assigned to your class yet. Please send it to the School Administrator.")
+        else:
+            labels = {t["id"]: f"{t['name']} · {t['subject']}" for t in teachers}
+            teacher_id = st.selectbox("Teacher *", list(labels), format_func=labels.get, key="nh_teacher")
+    else:
+        st.caption("The request goes to the school administration (Notification Center).")
+    st.caption("🔒 Only you and the person you choose (and the school Admin) can see this request.")
+    b1, b2 = st.columns(2)
+    if b1.button("Cancel", use_container_width=True, key="nh_cancel"):
+        st.rerun()
+    if b2.button(":material/send: Submit Request", type="primary", use_container_width=True, key="nh_send"):
+        try:
+            ask_for_help(me["_id"], category, text, "", priority, title,
+                         "teacher" if to == "Teacher" else "admin", teacher_id)
+            st.session_state["st_msg"] = "Your help request was sent. You will get a notification when it is answered."
+            st.rerun()
+        except NotAllowed as problem:
+            st.error(str(problem))
+
+
+@st.dialog("Help request", width="large")
+def help_overview_dialog(h):
+    st.markdown(f"**HR-{h['id']:04d} · {html.escape(h['title'])}** &nbsp;{badge(*HELP_BADGE[h['status']])}",
+                unsafe_allow_html=True)
+    st.markdown(_kv([("Sent to", h["sent_to"]), ("Category", h["category"]), ("Priority", h["priority"]),
+                     ("Submitted", str(h["created_on"])[:16]), ("Last updated", (h["updated_at"] or "—")[:16]),
+                     ("Status", STUDENT_HELP_LABEL[h["status"]])]), unsafe_allow_html=True)
+    st.markdown("**Description**")
+    st.markdown(f"<div style='white-space:pre-wrap;background:#F7F8FB;border:1px solid #E3E7EF;border-radius:12px;"
+                f"padding:12px 14px'>{html.escape(h['description'])}</div>", unsafe_allow_html=True)
+    st.markdown("**Answers**")
+    if not h["responses"]:
+        st.caption("No answer yet. You will get a notification when someone answers.")
+    for r in h["responses"]:
+        who = f"{r['sender'] or 'School Admin'} ({'Teacher' if r['sender_role'] == 'teacher' else 'School Administrator'})"
+        st.markdown(f"<div class='vm-msg unread'><div class='top'><span><b>{html.escape(who)}</b></span>"
+                    f"<span>{r['created_at'][:16]}</span></div><div class='pv' style='white-space:pre-wrap'>"
+                    f"{html.escape(r['body'])}</div></div>", unsafe_allow_html=True)
+    if h["status"] == "waiting":
+        st.info("The school is waiting for your answer: use ✏️ Edit to add the missing information.")
+
+
+@st.dialog("Edit help request", width="large")
+def edit_help_dialog(me, h):
+    title, category, priority, text = _help_fields(me, f"eh{h['id']}", h)
+    st.caption(f"Sent to: {h['sent_to']} (cannot be changed).")
+    b1, b2 = st.columns(2)
+    if b1.button("Cancel", use_container_width=True, key=f"eh_c_{h['id']}"):
+        st.rerun()
+    if b2.button(":material/save: Save changes", type="primary", use_container_width=True, key=f"eh_s_{h['id']}"):
+        try:
+            student_edit_help(me["_id"], h["id"], title, category, priority, text)
+            st.session_state["st_msg"] = "Your request was updated."
+            st.rerun()
+        except NotAllowed as problem:
+            st.error(str(problem))
+
+
+@st.dialog("Delete help request")
+def cancel_help_dialog(me, h):
+    st.markdown(f"**Are you sure you want to delete the request “{html.escape(h['title'])}”?**")
+    st.caption("It disappears from your list and is marked as cancelled. The school keeps a record of it.")
+    b1, b2 = st.columns(2)
+    if b1.button("Cancel", use_container_width=True, key=f"ch_c_{h['id']}"):
+        st.rerun()
+    if b2.button(":material/delete: Delete", type="primary", use_container_width=True, key=f"ch_d_{h['id']}"):
+        try:
+            student_cancel_help(me["_id"], h["id"])
+            st.session_state["st_msg"] = "Your request was deleted (cancelled)."
+            st.rerun()
+        except NotAllowed as problem:
+            st.error(str(problem))
 
 
 def help_page(me, prof):
     page_title("Help Request", "help")
-    st.caption("Contact the school administration if you have a problem or need help. Only you and the Admin can "
-               "see your requests. Your survey answers are never attached.")
-    with st.container(border=True):
-        st.markdown(_h("help", "New help request"), unsafe_allow_html=True)
-        with st.form(f"help_form_{me['_id']}", clear_on_submit=True):
-            c1, c2, c3 = st.columns([1.4, 1.4, 1])
-            category = c1.selectbox("Request category *", HELP_CATEGORIES)
-            subject = c2.selectbox("Subject", ["—"] + list(SUBJECTS))
-            priority = c3.selectbox("Priority", PRIORITIES, index=1)
-            text = st.text_area("Description *", max_chars=800, height=110,
-                                placeholder="e.g. I do not understand fractions and would like extra exercises.")
-            sent = st.form_submit_button(":material/send: Submit request", type="primary")
-        if sent:
-            try:
-                ask_for_help(me["_id"], category, text, "" if subject == "—" else subject, priority)
-                st.success("Your request was sent. You will get a notification when the school answers.")
-            except NotAllowed as problem:
-                st.error(str(problem))
-    st.markdown(_h("clock", "My requests"), unsafe_allow_html=True)
+    if st.session_state.get("st_msg"):
+        st.success(st.session_state.pop("st_msg"))
+    a, b = st.columns([3, 1.4], vertical_alignment="center")
+    a.caption("Ask your teacher or the school administration for help. Only you and the person you choose (and the "
+              "school Admin) can see your requests. Your survey answers are never attached.")
+    with b, st.container(key="vm_green_btn"):
+        if st.button(":material/add: Create Help Request", type="primary", use_container_width=True, key="nh_open"):
+            create_help_dialog(me)
     reqs = student_help_requests(me["_id"])
-    if not reqs:
-        st.info("You have not sent a help request yet.")
-    for h in reqs:
-        with st.container(border=True):
-            st.markdown(f"**{html.escape(h['category'])}** · {html.escape(h['subject'] or 'General')} &nbsp;"
-                        f"{badge(*HELP_BADGE[h['status']])}", unsafe_allow_html=True)
-            st.caption(f"Sent {h['created_on']}" + (f" · updated {h['updated_at'][:16]}" if h["updated_at"] else ""))
-            st.write(h["description"] or "—")
-            if h["response"]:
-                st.markdown(f"<div class='vm-msg unread'><div class='top'><span><b>Answer from the school</b></span>"
-                            f"<span>{h['response']['created_at'][:16]}</span></div><div class='pv' style='white-space:"
-                            f"pre-wrap'>{html.escape(h['response']['body'])}</div></div>", unsafe_allow_html=True)
-            else:
-                st.caption("No answer yet.")
+    st.markdown(_h("clock", "My Requests"), unsafe_allow_html=True)
+    with st.container(border=True):
+        f = st.columns([2, 1.6, 1.2])
+        q = f[0].text_input("Search", placeholder="Subject, category or text…", key="hq_q")
+        show = f[1].selectbox("Status", ["All Requests"] + list(STUDENT_HELP_LABEL.values()), key="hq_status")
+        how = f[2].selectbox("Sort by", ["Submission Date", "Priority", "Status", "Category"], key="hq_sort")
+    rows = reqs
+    if q:
+        rows = [h for h in rows if q.lower() in f"{h['title']} {h['category']} {h['description']}".lower()]
+    if show != "All Requests":
+        rows = [h for h in rows if STUDENT_HELP_LABEL[h["status"]] == show]
+    prio = {"High": 0, "Normal": 1, "Low": 2}
+    status_order = {s: i for i, s in enumerate(STUDENT_HELP_LABEL)}
+    rows = sorted(rows, key={"Submission Date": lambda h: str(h["created_on"]), "Priority": lambda h: prio[h["priority"]],
+                             "Status": lambda h: status_order[h["status"]], "Category": lambda h: h["category"]}[how],
+                  reverse=how == "Submission Date")
+    w = [0.85, 2.0, 1.3, 0.85, 1.5, 1.05, 1.05, 1.35, 1.4]
+    with st.container(key="vm_thead_sthelp"):
+        for col, head in zip(st.columns(w), ["ID", "Subject", "Category", "Priority", "Sent to", "Submitted",
+                                             "Updated", "Status", "Actions"]):
+            col.markdown(f"**{head.upper()}**")
+    if not rows:
+        st.info("You have not sent a help request yet." if not reqs else "No requests match these filters.")
+    for h in rows:
+        with st.container(key=f"vm_row_sthelp_{h['id']}"):
+            c = st.columns(w, vertical_alignment="center")
+            c[0].markdown(f"<span style='font-family:ui-monospace,Menlo,monospace;font-size:.8rem;color:#5B6478'>"
+                          f"HR-{h['id']:04d}</span>", unsafe_allow_html=True)
+            c[1].markdown(f"<b>{html.escape(h['title'])}</b>" + (" <span style='color:#2F5BD3'>💬</span>"
+                                                                 if h["responses"] else ""), unsafe_allow_html=True)
+            c[2].markdown(f"<span style='font-size:.84rem'>{html.escape(h['category'])}</span>", unsafe_allow_html=True)
+            c[3].markdown(badge(h["priority"].upper(), PRIO_COLOUR[h["priority"]]), unsafe_allow_html=True)
+            c[4].markdown(f"<span style='font-size:.84rem'>{html.escape(h['sent_to'])}</span>", unsafe_allow_html=True)
+            c[5].markdown(f"<span style='font-size:.82rem'>{str(h['created_on'])[:10]}</span>", unsafe_allow_html=True)
+            c[6].markdown(f"<span style='font-size:.82rem'>{(h['updated_at'] or '—')[:10]}</span>", unsafe_allow_html=True)
+            c[7].markdown(badge(*HELP_BADGE[h["status"]]), unsafe_allow_html=True)
+            a = c[8].columns(3)
+            if a[0].button(":material/visibility:", key=f"hov_{h['id']}", help="Overview"):
+                help_overview_dialog(h)
+            if a[1].button(":material/edit:", key=f"hed_{h['id']}", help="Edit",
+                           disabled=h["status"] in ("resolved", "closed")):
+                edit_help_dialog(me, h)
+            if a[2].button(":material/delete:", key=f"hdl_{h['id']}", help="Delete"):
+                cancel_help_dialog(me, h)
+    st.caption("💬 = the request has an answer. Open 👁 to read it.")
 
 
 @st.dialog("Request a new password")
@@ -631,7 +955,9 @@ def account_page(me, prof):
 #  STUDENT PAGE
 # =====================================================================
 def student_menu(unread):
-    current = st.session_state.get("student_page", "Overview")
+    current = st.session_state.get("student_page", "Dashboard")
+    if current not in PAGES:
+        current = "Dashboard"
     menu_title("STUDENT")
     for page in PAGES:
         label = f"{ICONS[page]}  {page}" + (f"  ({unread})" if page == "Notifications" and unread else "")
@@ -657,8 +983,8 @@ def student_page():
     notes = student_notifications(me["_id"], prof["username"], surveys, msgs)
     page = student_menu(sum(1 for n in notes if not n["read"]))
     topbar(page, f"{prof['first_name']} {prof['last_name']}")
-    if page == "Overview":
-        overview_page(me, prof, surveys, notes)
+    if page == "Dashboard":
+        dashboard_page(me, prof, surveys, notes, msgs)
     elif page == "My Surveys":
         surveys_page(me, prof, surveys)
     elif page == "Survey History":

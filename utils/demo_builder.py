@@ -247,6 +247,21 @@ def build_competition_demo(actor="host", seed=None):
                              "description, status, priority) VALUES (?, (SELECT class_id FROM students WHERE id = ?), "
                              "NULL, ?, ?, ?, ?, ?)", (stid, stid, f"{today - timedelta(days=rng.randint(0, 4)):%Y-%m-%d}",
                                                       category, text, status, prio))
+            # one request sent to a teacher, already answered by the teacher (Teacher panel → Help Requests)
+            stid = pick("1A")
+            cur = conn.execute("INSERT INTO help_requests (student_id, class_id, created_on, category, title, description, "
+                               "status, priority, to_role, to_teacher_id, updated_at) VALUES (?, ?, ?, 'Academic Support', "
+                               "'Problems understanding equations', 'I can solve easy equations but I get lost when the "
+                               "x is on both sides.', 'waiting', 'High', 'teacher', ?, ?)",
+                               (stid, class_id["1A"], f"{today - timedelta(days=2):%Y-%m-%d} 15:10",
+                                teacher_of["Mathematics"], f"{today - timedelta(days=1):%Y-%m-%d} 12:30"))
+            conn.execute("INSERT INTO messages (to_role, to_id, title, body, category, batch_id, batch_label, created_at, "
+                         "related_type, related_id, sender, sender_role, sender_id) VALUES ('student', ?, ?, ?, "
+                         "'Help Request Response', ?, 'Student', ?, 'help', ?, 'Teacher 2 Demo', 'teacher', ?)",
+                         (stid, "About your help request: Problems understanding equations",
+                          "Thank you for asking! Which exercise was the most difficult? Write the page number and we "
+                          "will practise it together on Monday.", secrets.token_hex(6),
+                          f"{today - timedelta(days=1):%Y-%m-%d} 12:30", cur.lastrowid, teacher_of["Mathematics"]))
             for role, username, status, days_ago in (("student", "student7", "pending", 0),
                                                      ("parent", "parent3", "pending", 1),
                                                      ("teacher", "teacher4", "completed", 6)):
