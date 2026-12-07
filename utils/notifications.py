@@ -129,11 +129,13 @@ def help_requests():
     return [dict(r) for r in rows]
 
 
-def ask_for_help(student_id, category, description, subject=""):
+def ask_for_help(student_id, category, description, subject="", priority="Normal"):
     """A student sends a help request from their panel (no survey answers are attached)."""
     description = (description or "").strip()
     if category not in HELP_CATEGORIES:
         raise NotAllowed("Please choose a category.")
+    if priority not in PRIORITIES:
+        priority = "Normal"
     if len(description) < 5:
         raise NotAllowed("Please describe your problem in a few words.")
     if len(description) > 800:
@@ -148,9 +150,9 @@ def ask_for_help(student_id, category, description, subject=""):
             raise NotAllowed("You already have 3 open requests. Please wait for an answer from the school.")
         sub = conn.execute("SELECT id FROM subjects WHERE name = ?", (subject,)).fetchone() if subject else None
         conn.execute("INSERT INTO help_requests (student_id, class_id, subject_id, created_on, category, description, "
-                     "status) VALUES (?, ?, ?, ?, ?, ?, 'new')",
+                     "status, priority) VALUES (?, ?, ?, ?, ?, ?, 'new', ?)",
                      (me["id"], me["class_id"], sub["id"] if sub else None, datetime.now().strftime("%Y-%m-%d"),
-                      category, description))
+                      category, description, priority))
     _run(action)
 
 
@@ -207,7 +209,8 @@ def recipients(kind, value=None):
     raise NotAllowed("Unknown recipient type.")
 
 
-def send_messages(to, label, title, body, category="General Announcement", priority="Normal", actor="host"):
+def send_messages(to, label, title, body, category="General Announcement", priority="Normal", actor="host",
+                  related=None):
     """Sends one message to every person in `to` (list of (role, id)). Returns how many were created.
     Never write a password into a message."""
     title, body = (title or "").strip(), (body or "").strip()
@@ -223,9 +226,10 @@ def send_messages(to, label, title, body, category="General Announcement", prior
     batch = secrets.token_hex(6)
 
     def action(conn):
-        conn.executemany("INSERT INTO messages (to_role, to_id, title, body, category, priority, batch_id, batch_label) "
-                         "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-                         [(r, i, title, body, category, priority, batch, label) for r, i in to])
+        rel_type, rel_id = related or (None, None)  # e.g. ("help", 12): the answer to help request 12
+        conn.executemany("INSERT INTO messages (to_role, to_id, title, body, category, priority, batch_id, batch_label, "
+                         "related_type, related_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                         [(r, i, title, body, category, priority, batch, label, rel_type, rel_id) for r, i in to])
         log_action(conn, actor, "send_message", "batch", batch, f"{len(to)} recipients")  # the text is not logged
     _run(action)
     return len(to)

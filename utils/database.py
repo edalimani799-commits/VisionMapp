@@ -239,7 +239,9 @@ CREATE TABLE IF NOT EXISTS messages (
     sender     TEXT NOT NULL DEFAULT 'School Admin',
     batch_id   TEXT,                 -- one id for a message sent to a group (class, all students ...)
     batch_label TEXT,                -- e.g. "Class 1A (students)"
-    read_at    TEXT
+    read_at    TEXT,
+    related_type TEXT,               -- e.g. 'help' when the message answers a help request
+    related_id INTEGER
 );
 
 -- limited record of deleted accounts (name can be removed -> "Deleted Student")
@@ -360,7 +362,8 @@ def init_db(path=DB_PATH):
         for col, kind in (("category", "TEXT NOT NULL DEFAULT 'General Announcement'"),
                           ("priority", "TEXT NOT NULL DEFAULT 'Normal'"),
                           ("sender", "TEXT NOT NULL DEFAULT 'School Admin'"), ("batch_id", "TEXT"),
-                          ("batch_label", "TEXT"), ("read_at", "TEXT")):
+                          ("batch_label", "TEXT"), ("read_at", "TEXT"), ("related_type", "TEXT"),
+                          ("related_id", "INTEGER")):
             if col not in mcols:
                 conn.execute(f"ALTER TABLE messages ADD COLUMN {col} {kind}")
         # Teacher Reports: the Admin reviews an AI analysis and sends it to the teacher

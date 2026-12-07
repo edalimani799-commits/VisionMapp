@@ -108,7 +108,7 @@ def _bar(pct):
 # =====================================================================
 #  MESSAGE WINDOW (used by every workspace)
 # =====================================================================
-def _compose(people, label, subject, category, key, after=None, note=""):
+def _compose(people, label, subject, category, key, after=None, note="", related=None):
     """Subject + message for a fixed list of people. `after` runs only when the messages were really saved."""
     st.markdown(f"**To:** {html.escape(label)} &nbsp;{badge(plural(len(people), 'recipient').upper(), 'blue')}",
                 unsafe_allow_html=True)
@@ -127,7 +127,7 @@ def _compose(people, label, subject, category, key, after=None, note=""):
     if b2.button(":material/send: Send message", type="primary", use_container_width=True, key=f"{key}_send",
                  disabled=not people):
         try:
-            n = send_messages(people, label, title, body, cat, prio)
+            n = send_messages(people, label, title, body, cat, prio, related=related)
             if after:
                 after()
             st.session_state["nc_msg"] = ("ok", f"Message sent to {plural(n, 'person')}.")
@@ -137,9 +137,9 @@ def _compose(people, label, subject, category, key, after=None, note=""):
 
 
 @st.dialog("Send message", width="large")
-def message_dialog(people, label, subject, category, key, after=None, note=""):
+def message_dialog(people, label, subject, category, key, after=None, note="", related=None):
     _guard()
-    _compose(people, label, subject, category, key, after, note)
+    _compose(people, label, subject, category, key, after, note, related)
 
 
 # =====================================================================
@@ -177,7 +177,7 @@ def pw_approve_dialog(r):
             _compose(people, name, "Your password was reset",
                      "Password Request Response", f"pwa_{r['id']}",
                      note="Suggested text: Your password was reset. Please collect your new password from the school "
-                          "administrator.")
+                          "administrator.", related=("password", r["id"]))
         if st.button("Done", key=f"pw_done_{r['id']}", use_container_width=True):
             st.session_state.pop(key, None)
             st.rerun()
@@ -321,7 +321,8 @@ def help_dialog(h):
         _compose([("student", h["student_id"])], h["student"], f"About your help request ({h['category']})",
                  "Help Request Response", f"hmsg_{h['id']}",
                  after=lambda: update_help_request(h["id"], status if status != h["status"] else "in_progress"
-                                                   if h["status"] == "new" else status, prio))
+                                                   if h["status"] == "new" else status, prio),
+                 related=("help", h["id"]))
 
 
 def _help_panel():
@@ -380,7 +381,7 @@ def _help_panel():
                 help_dialog(h)
             if a[1].button(":material/mail:", key=f"hm_{h['id']}", help="Send message"):
                 message_dialog([("student", h["student_id"])], h["student"], f"About your help request ({h['category']})",
-                               "Help Request Response", f"hmm_{h['id']}")
+                               "Help Request Response", f"hmm_{h['id']}", related=("help", h["id"]))
             if a[2].button(":material/task_alt:", key=f"hr_{h['id']}", help="Mark as resolved",
                            disabled=h["status"] in ("resolved", "closed")):
                 update_help_request(h["id"], "resolved")
