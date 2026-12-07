@@ -292,8 +292,9 @@ def help_dialog(h):
     text, colour = HELP_BADGE[h["status"]]
     st.markdown(f"**{html.escape(h['student'])}** &nbsp;{badge(text, colour)} "
                 f"{badge(h['priority'].upper() + ' PRIORITY', PRIO_BADGE[h['priority']])}", unsafe_allow_html=True)
-    st.markdown(_kv([("Request ID", f"HR-{h['id']:04d}"), ("Class", h["class"]), ("Username", h["username"]),
-                     ("Category", h["category"]), ("Subject", h["subject"]), ("Submitted", h["created_on"])]),
+    st.markdown(_kv([("Class", h["class"]), ("Username", h["username"]),
+                     ("Category", h["category"]), ("Subject", h["subject"]), ("Submitted", h["created_on"]),
+                     ("Priority", h["priority"])]),
                 unsafe_allow_html=True)
     st.markdown("**Full request**")
     st.markdown(f"<div class='vm-nc-full'>{html.escape(h['description'] or 'No description.')}</div>",
@@ -309,7 +310,7 @@ def help_dialog(h):
     if c3.button(":material/save: Save", use_container_width=True, key=f"hsave_{h['id']}"):
         try:
             update_help_request(h["id"], status, prio)
-            st.session_state["nc_msg"] = ("ok", f"Help request HR-{h['id']:04d} was updated.")
+            st.session_state["nc_msg"] = ("ok", f"The help request of {h['student']} was updated.")
             st.rerun()
         except NotAllowed as problem:
             st.error(str(problem))
@@ -350,13 +351,13 @@ def _help_panel():
     if status != "All":
         view = view[view["status"] == {v: k for k, v in HELP_LABEL.items()}[status]]
     export_buttons(pd.DataFrame({
-        "Request ID": view["id"].map(lambda i: f"HR-{i:04d}"), "Student": view["student"], "Username": view["username"],
+        "Student": view["student"], "Username": view["username"],
         "Class": view["class"], "Category": view["category"], "Description": view["description"],
         "Submitted": view["created_on"], "Priority": view["priority"],
         "Status": view["status"].map(HELP_LABEL)}), "Help requests", "nc_help")
     page = paginate(view, "nc_help")
-    w = [0.85, 1.45, 0.6, 1.25, 2.1, 1.0, 0.9, 1.1, 1.9]
-    _head("nc_help", w, ["ID", "Student", "Class", "Category", "Request", "Date", "Priority", "Status", "Actions"])
+    w = [1.6, 0.65, 1.3, 2.4, 1.0, 0.9, 1.1, 1.9]
+    _head("nc_help", w, ["Student", "Class", "Category", "Request", "Date", "Priority", "Status", "Actions"])
     if page.empty:
         st.info("No requests match these filters.")
     for _, h in page.iterrows():
@@ -364,16 +365,15 @@ def _help_panel():
         h["id"], h["student_id"] = int(h["id"]), int(h["student_id"])
         with st.container(key=f"vm_row_nchelp_{h['id']}"):
             c = st.columns(w, vertical_alignment="center")
-            c[0].markdown(f"<span class='vm-nc-id'>HR-{h['id']:04d}</span>", unsafe_allow_html=True)
-            c[1].markdown(f"<b>{html.escape(h['student'])}</b><span class='vm-small'>{html.escape(h['username'])}</span>",
+            c[0].markdown(f"<b>{html.escape(h['student'])}</b><span class='vm-small'>{html.escape(h['username'])}</span>",
                           unsafe_allow_html=True)
-            c[2].markdown(badge(h["class"] or "—", "blue"), unsafe_allow_html=True)
-            c[3].markdown(f"<span style='font-size:.84rem'>{html.escape(h['category'])}</span>", unsafe_allow_html=True)
-            c[4].markdown(f"<div class='vm-nc-desc'>{html.escape(h['description'] or '—')}</div>", unsafe_allow_html=True)
-            c[5].markdown(f"<span style='font-size:.85rem'>{h['created_on']}</span>", unsafe_allow_html=True)
-            c[6].markdown(badge(h["priority"].upper(), PRIO_BADGE[h["priority"]]), unsafe_allow_html=True)
-            c[7].markdown(badge(*HELP_BADGE[h["status"]]), unsafe_allow_html=True)
-            a = c[8].columns(4)
+            c[1].markdown(badge(h["class"] or "—", "blue"), unsafe_allow_html=True)
+            c[2].markdown(f"<span style='font-size:.84rem'>{html.escape(h['category'])}</span>", unsafe_allow_html=True)
+            c[3].markdown(f"<div class='vm-nc-desc'>{html.escape(h['description'] or '—')}</div>", unsafe_allow_html=True)
+            c[4].markdown(f"<span style='font-size:.85rem'>{h['created_on']}</span>", unsafe_allow_html=True)
+            c[5].markdown(badge(h["priority"].upper(), PRIO_BADGE[h["priority"]]), unsafe_allow_html=True)
+            c[6].markdown(badge(*HELP_BADGE[h["status"]]), unsafe_allow_html=True)
+            a = c[7].columns(4)
             if a[0].button(":material/open_in_full:", key=f"hv_{h['id']}", help="View full request / update status"):
                 help_dialog(h)
             if a[1].button(":material/mail:", key=f"hm_{h['id']}", help="Send message"):
@@ -382,12 +382,12 @@ def _help_panel():
             if a[2].button(":material/task_alt:", key=f"hr_{h['id']}", help="Mark as resolved",
                            disabled=h["status"] in ("resolved", "closed")):
                 update_help_request(h["id"], "resolved")
-                st.session_state["nc_msg"] = ("ok", f"HR-{h['id']:04d} marked as resolved.")
+                st.session_state["nc_msg"] = ("ok", f"The help request of {h['student']} was marked as resolved.")
                 st.rerun()
             if a[3].button(":material/cancel:", key=f"hc_{h['id']}", help="Close request",
                            disabled=h["status"] == "closed"):
                 update_help_request(h["id"], "closed")
-                st.session_state["nc_msg"] = ("ok", f"HR-{h['id']:04d} was closed.")
+                st.session_state["nc_msg"] = ("ok", f"The help request of {h['student']} was closed.")
                 st.rerun()
 
 
