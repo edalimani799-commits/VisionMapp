@@ -300,6 +300,13 @@ SEED_QUESTIONS = [
     ("Support", "Would a short review before the next lesson help you?", "yesno", None),
     ("Support", "Which kind of support would help you?", "multiple",
      ["Extra examples", "Slower pace", "Small groups", "Extra exercises", "Individual help"]),
+    ("Revision and exams", "How ready do you feel for a test on this topic? (1 = not ready, 5 = fully ready)",
+     "scale", None),
+    ("Revision and exams", "How do you usually revise for a test?", "multiple",
+     ["My notes", "Textbook", "Practice exercises", "Videos", "Studying with friends"]),
+    ("Revision and exams", "Do you have a plan for revising this topic before the exam?", "choice",
+     ["Yes", "Partly", "No"]),
+    ("Revision and exams", "Which topic should be revised before the exam?", "text", None),
     ("General", "How would you rate this lesson overall? (1 = poor, 5 = excellent)", "scale", None),
     ("General", "What did you like most about this lesson?", "text", None),
     ("General", "What could be improved?", "text", None),
@@ -405,6 +412,12 @@ def init_db(path=DB_PATH):
                 conn.execute("PRAGMA foreign_keys = ON")
         conn.execute("UPDATE help_requests SET description = 'Asked for extra help after a survey.' "
                      "WHERE description = '' AND survey_id IS NOT NULL")
+        if conn.execute("SELECT 1 FROM question_bank").fetchone():  # 8 Dec: add new ready-made questions once
+            have = {r[0] for r in conn.execute("SELECT text FROM question_bank")}
+            for category, text, kind, options in SEED_QUESTIONS:
+                if category == "Revision and exams" and text not in have:
+                    conn.execute("INSERT INTO question_bank (category, text, type, options) VALUES (?, ?, ?, ?)",
+                                 (category, text, kind, json.dumps(options) if options else None))
         if not conn.execute("SELECT 1 FROM question_bank").fetchone():
             for category, text, kind, options in SEED_QUESTIONS:
                 conn.execute("INSERT INTO question_bank (category, text, type, options) VALUES (?, ?, ?, ?)",

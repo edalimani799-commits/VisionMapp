@@ -68,7 +68,23 @@ TEMPLATES = {
     "Homework and materials": ["How helpful were the lesson materials? (1 = not helpful, 5 = very helpful)",
                                "How was the amount of homework?", "Was the homework related to the lesson?",
                                "Which materials helped you most?"],
+    "Revision and exam readiness": ["How ready do you feel for a test on this topic? (1 = not ready, 5 = fully ready)",
+                                    "Which topic should be revised before the exam?",
+                                    "How do you usually revise for a test?",
+                                    "Do you have a plan for revising this topic before the exam?",
+                                    "Would a short review before the next lesson help you?"],
+    "Classroom engagement and support": ["How engaged did you feel in this lesson? (1 = not at all, 5 = very)",
+                                         "Do you feel comfortable asking questions in class?",
+                                         "Was there enough time to practise?", "What made it hard to focus?",
+                                         "Which kind of support would help you?"],
 }
+DRAG_STYLE = """
+.sortable-component { background: transparent; border: none; padding: 0; }
+.sortable-item, .sortable-item:hover { background: #F7F4FE; color: #2B3447; border: 1px solid #E5DCFB;
+  border-radius: 12px; font-family: sans-serif; font-size: 14px; font-weight: 600; padding: 8px 12px; }
+"""
+TEMPLATE_ICONS = {"Lesson check": "fact_check", "Teaching style": "co_present", "Homework and materials": "menu_book",
+                  "Revision and exam readiness": "event_note", "Classroom engagement and support": "diversity_3"}
 
 CSS = _html(f"""
 <style>
@@ -152,6 +168,12 @@ CSS = _html(f"""
 [class*="st-key-vm_q_"] {{ background:#fff; border-radius:14px; border-left:6px solid {BLUE};
   padding:14px 18px 6px 18px; box-shadow:0 2px 10px rgba(15,37,87,.06); margin-bottom:6px; }}
 [class*="st-key-vm_q_std"] {{ border-left-color:{GREEN}; }}
+.st-key-w_tpls {{ display:flex; flex-direction:row; flex-wrap:wrap; gap:8px; margin-bottom:10px; }}
+.st-key-w_tpls > div {{ width:auto !important; }}
+.st-key-w_tpls button {{ border-radius:999px !important; background:#F7F4FE !important; border:1px solid #E5DCFB !important;
+  color:{PURPLE} !important; font-weight:700; padding:4px 14px !important; }}
+.st-key-w_drag {{ background:#fff; border:1px dashed #C9BCF5; border-left:5px solid {PURPLE}; border-radius:16px;
+  padding:14px 16px; margin-top:14px; }}
 .st-key-sv_tabs [data-testid="stButtonGroup"] {{ display:flex; flex-wrap:nowrap; overflow-x:auto; gap:0;
   border-bottom:2px solid #E3E7EF; width:100%; }}
 .st-key-sv_tabs [data-testid="stButtonGroup"] button {{ border:none !important; background:transparent !important;
@@ -811,30 +833,19 @@ def _step_questions(w):
     st.markdown(f"#### Questions &nbsp; {badge(f'{total}/{MAX_QUESTIONS}', 'red' if total > MAX_QUESTIONS else 'purple')}",
                 unsafe_allow_html=True)
     _err(w, "count", _check_questions)
-    t = st.columns(len(TEMPLATES) + 1)
-    t[0].markdown("<div class='vm-small' style='padding-top:8px'>Ready-made templates:</div>", unsafe_allow_html=True)
-    for i, name in enumerate(TEMPLATES, start=1):
-        t[i].button(f":material/content_copy: {name}", key=f"w_tpl_{i}", on_click=_apply_template, args=(w, name), use_container_width=True,
-                    help="Replaces the questions below (the understanding question always stays first)")
-
-    left, right = st.columns([3, 2], gap="medium")
+    st.markdown("<div class='vm-small' style='margin-bottom:4px'>Ready-made templates (replace the questions below; "
+                "the understanding question always stays first):</div>", unsafe_allow_html=True)
+    with st.container(key="w_tpls"):
+        for i, name in enumerate(TEMPLATES, start=1):
+            st.button(f":material/{TEMPLATE_ICONS[name]}: {name}", key=f"w_tpl_{i}", on_click=_apply_template,
+                      args=(w, name), help=f"{len(TEMPLATES[name])} questions from the bank + the understanding question")
+    left = st.container()
     with left:
         std = QUESTION_BANK[STANDARD]
         with st.container(key="vm_q_std"):
             st.markdown(f"**1. {std['text']}** &nbsp; {badge('ALWAYS FIRST', 'green')}", unsafe_allow_html=True)
             st.markdown(f"<div class='vm-small'>Multiple choice · {' / '.join(std['labels'].values())} · "
                         "every report uses this question, so it cannot be removed.</div>", unsafe_allow_html=True)
-
-        if sort_items and len(w["qs"]) > 1:
-            with st.container(border=True):
-                st.markdown("**:material/drag_indicator: Drag the questions to change their order**")
-                labels = [f"{n + 2}. {q['text'][:70] or 'Untitled question'}" for n, q in enumerate(w["qs"])]
-                by_label = dict(zip(labels, w["qs"]))
-                order_key = "w_sort_" + "_".join(q["uid"][:4] for q in w["qs"])
-                new = sort_items(labels, key=order_key)
-                if new and new != labels and set(new) == set(labels):
-                    w["qs"] = [by_label[x] for x in new]
-                    st.rerun()
 
         for i, q in enumerate(w["qs"]):
             with st.container(key=f"vm_q_{q['uid']}"):
@@ -864,28 +875,26 @@ def _step_questions(w):
                     b[1].button(":material/arrow_downward:", key=f"wq_d_{q['uid']}", disabled=i == len(w["qs"]) - 1, on_click=_move,
                                 args=(w, i, 1), help="Move down")
                 b[2].button(":material/delete:", key=f"wq_x_{q['uid']}", on_click=_remove, args=(w, i), help="Remove question")
-        st.button(":material/add: Add your own question", key="w_add", on_click=_add_blank, args=(w,),
-                  disabled=total >= MAX_QUESTIONS)
+        a1, a2, _ = st.columns([1.3, 1.5, 2])
+        a1.button(":material/add: Add your own question", key="w_add", on_click=_add_blank, args=(w,),
+                  disabled=total >= MAX_QUESTIONS, use_container_width=True)
+        if a2.button(":material/menu_book: Add from question bank", key="w_bank_open", use_container_width=True,
+                     disabled=total >= MAX_QUESTIONS, help="Opens the question bank. A bank question is copied, "
+                                                           "so later bank changes never change this survey."):
+            bank_dialog(w)
 
-    with right:
-        with st.container(border=True):
-            st.markdown("**:material/menu_book: Add from question bank**")
-            bank = bank_questions()
-            s1, s2 = st.columns([1.4, 1])
-            find = s1.text_input("Search", key="w_bank_find", placeholder="Search questions…",
-                                 label_visibility="collapsed")
-            cats = ["All categories"] + sorted({b["category"] for b in bank})
-            cat = s2.selectbox("Category", cats, key="w_bank_cat", label_visibility="collapsed")
-            picked = {q.get("bank_id") for q in w["qs"]}
-            shown = [b for b in bank if (cat == "All categories" or b["category"] == cat)
-                     and find.lower() in b["text"].lower()]
-            box = st.container(height=430)
-            for b in shown:
-                on = b["id"] in picked
-                box.checkbox(f"{b['text']}  ·  *{TYPE_NAMES[b['type']]}*", value=on, key=f"w_bank_{b['id']}_{int(on)}",
-                             on_change=_toggle_bank, args=(w, b),
-                             disabled=not on and total >= MAX_QUESTIONS)
-            st.caption("Ticked = in this survey. A bank question is copied, so later bank changes never change it.")
+        if sort_items and len(w["qs"]) > 1:  # drag and drop at the end (the arrows above always work too)
+            with st.container(key="w_drag"):
+                st.markdown("**:material/drag_indicator: Drag to arrange the order**")
+                st.markdown("<div class='vm-small'>Question 1 (understanding) always stays first.</div>",
+                            unsafe_allow_html=True)
+                labels = [f"{n + 2}. {q['text'][:70] or 'Untitled question'}" for n, q in enumerate(w["qs"])]
+                by_label = dict(zip(labels, w["qs"]))
+                order_key = "w_sort_" + "_".join(q["uid"][:4] for q in w["qs"])
+                new = sort_items(labels, direction="vertical", custom_style=DRAG_STYLE, key=order_key)
+                if new and new != labels and set(new) == set(labels):
+                    w["qs"] = [by_label[x] for x in new]
+                    st.rerun()
 
 
 def _step_review(w):
@@ -1223,11 +1232,17 @@ BANK_TYPE = {"choice": "Multiple choice", "multiple": "Checkboxes", "text": "Sho
 
 
 @st.dialog("Question bank", width="large")
-def bank_dialog():
+def bank_dialog(wizard=None):
+    """The question bank. With wizard (Create survey → Add from question bank) the last column adds/removes."""
     _guard()
     all_q = bank_questions(include_inactive=True)
-    st.caption("Ready-made questions for your surveys. A question that already has answers is never changed: "
-               "saving it creates a new version, so old results never mix with new ones.")
+    if wizard is not None:
+        total = len(wizard["qs"]) + 1
+        st.markdown(f"Click :material/add: to add a question to this survey, :material/check: to take it out. "
+                    f"&nbsp;{badge(f'{total}/{MAX_QUESTIONS}', 'purple')}", unsafe_allow_html=True)
+    else:
+        st.caption("Ready-made questions for your surveys. A question that already has answers is never changed: "
+                   "saving it creates a new version, so old results never mix with new ones.")
     cats = sorted({b["category"] for b in all_q})
     f1, f2 = st.columns([2, 1])
     find = f1.text_input("Search", key="bk_find", placeholder="Search questions…")
@@ -1250,10 +1265,23 @@ def bank_dialog():
                 opts = (" / ".join(b["options"]) if b["options"] else
                         {"scale": "1 – 5", "yesno": "Yes / No"}.get(b["type"], "Written answer"))
                 c[3].markdown(f"<span class='vm-small'>{_e(opts)}</span>", unsafe_allow_html=True)
-                if c[4].button(":material/edit:", key=f"bk_edit_{b['id']}", help="Edit this question"):
+                if wizard is not None:
+                    on = any(q.get("bank_id") == b["id"] for q in wizard["qs"])
+                    if c[4].button(":material/check:" if on else ":material/add:", key=f"bk_add_{b['id']}",
+                                   type="primary" if on else "secondary",
+                                   disabled=not on and total >= MAX_QUESTIONS,
+                                   help="Remove from this survey" if on else
+                                   ("Maximum 10 questions" if total >= MAX_QUESTIONS else "Add to this survey")):
+                        _toggle_bank(wizard, b)
+                        st.rerun(scope="fragment")
+                elif c[4].button(":material/edit:", key=f"bk_edit_{b['id']}", help="Edit this question"):
                     st.session_state["bk_pick"] = b["id"]
                     st.rerun(scope="fragment")
 
+    if wizard is not None:
+        if st.button(":material/done: Done", type="primary", key="bk_done"):
+            st.rerun()
+        return
     st.markdown("**:material/edit: Add or change a question**")
     choices = {None: "+ New question"} | {b["id"]: f"{b['category']} · {b['text']}" for b in all_q if b["active"]}
     pick = st.selectbox("Question", list(choices), format_func=choices.get, key="bk_pick")
