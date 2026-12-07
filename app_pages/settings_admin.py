@@ -300,7 +300,6 @@ def _account_table(role, people, extra_label, extra_col, has_pw, key):
         "Login": [("Password set" if has_pw.get(str(i)) else "No password yet") for i in view["_id"]],
         "Status": view["active"].map(lambda a: "Inactive" if a == "no" else "Active")})
     export = H.password_bar(table, export, view["_id"])
-    shown_pw = H.demo_passwords(table)  # {} unless demo mode and unlocked
     export_buttons(export, f"{role} accounts", f"set_{key}")
     page = paginate(view, f"set_{key}")
 
@@ -313,7 +312,7 @@ def _account_table(role, people, extra_label, extra_col, has_pw, key):
         st.info("No accounts match these filters.")
     for _, r in page.iterrows():
         pid = r["_id"]
-        user, pw = _login_cells(r, has_pw.get(str(pid)), shown_pw.get(str(pid), ""))
+        user, pw = _login_cells(r, has_pw.get(str(pid)))
         with st.container(key=f"vm_row_set_{key}_{pid}"):
             c = st.columns(widths, vertical_alignment="center")
             c[0].markdown(f"<b>{html.escape(r['first_name'])}</b>", unsafe_allow_html=True)
@@ -336,8 +335,8 @@ def _account_table(role, people, extra_label, extra_col, has_pw, key):
             if a4.button(":material/delete:", key=f"sd_{key}_{pid}", help="Delete"):
                 {"Student": H.student_delete_dialog, "Teacher": H.delete_teacher_dialog,
                  "Parent": H.delete_parent_dialog}[role](r)
-    st.caption("Real passwords are never shown (only a secure hash is stored): the key button creates a new one, "
-               "shown once. Demo accounts: “Show usernames & passwords” (Admin password needed, logged).")
+    st.caption("Passwords are never shown in this table. Use the key button to create a new password, or "
+               "“Show usernames & passwords” above (Admin password needed, logged) for the exports.")
 
 
 def _people():

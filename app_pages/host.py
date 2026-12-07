@@ -8,7 +8,7 @@ import time
 from utils.database import ACADEMIC_YEAR, get_conn
 from utils.styles import BRAND, apply_dark_mode, school_name, plural, badge, menu_title, page_title, stat_cards, status_tabs, topbar, welcome_banner
 
-from reports import DEMO_MODE, show_reports, teacher_pdf
+from reports import show_reports, teacher_pdf
 from utils.mailer import MailUnavailable, mail_ready, send_report, valid_email
 from utils.auth import hash_password, new_password
 from utils.config import (
@@ -36,6 +36,7 @@ from app_pages.surveys_admin import ai_insights_section, surveys_section
 from app_pages.settings_admin import my_account_section, settings_section
 from app_pages.about_admin import about_section
 from utils.exports import export_buttons, paginate
+from utils.secret_box import available as secret_box_ready
 from utils.ai import AIUnavailable, ai_ready, ai_switched_on, confidence, generate_insight
 
 
@@ -274,9 +275,10 @@ def host_page():
 
     section = admin_menu()
     dark = get_setting("admin_theme", "light") == "dark"   # the Admin's choice is saved in the database
-    st.sidebar.toggle("🌙 Dark mode", value=dark, key="admin_dark_toggle",
-                      on_change=lambda: set_setting("admin_theme", "dark" if st.session_state["admin_dark_toggle"]
-                                                    else "light"))
+    st.sidebar.markdown("<br>", unsafe_allow_html=True)
+    if st.sidebar.button("Light mode" if dark else "Dark mode", key="admin_dark_btn"):  # same style as Log out
+        set_setting("admin_theme", "light" if dark else "dark")
+        st.rerun()
     if dark:
         apply_dark_mode()
     topbar(section, admin_profile()["full_name"])
@@ -892,11 +894,10 @@ def _passwords_unlocked():
     return st.session_state.get("pw_unlocked_until", 0) > time.time()
 
 
-@st.dialog("🔒 Show demo passwords")
+@st.dialog("🔒 Show usernames & passwords")
 def unlock_passwords_dialog():
-    st.caption(f"Only DEMO accounts (made by Build competition demo) have a stored password, so the jury demo can "
-               f"log in. Real accounts only have a secure hash: their password can never be shown. Type the Admin "
-               f"password again to see the demo passwords for {UNLOCK_MINUTES} minutes. 🔍 This access is logged.")
+    st.caption(f"Passwords are stored encrypted. Type the Admin password again to see them for "
+               f"{UNLOCK_MINUTES} minutes. 🔍 This access is logged.")
     pwd = st.text_input("Admin password", type="password", key="unlock_pwd")
     if st.button("Unlock", type="primary", key="unlock_btn"):
         if check_admin_password(pwd):
@@ -906,37 +907,24 @@ def unlock_passwords_dialog():
         st.error("Wrong password.")
 
 
-def demo_passwords(table):
-    """{id: password} of DEMO accounts while the Admin has unlocked them (demo mode only), otherwise {}."""
-    if not DEMO_MODE or not _passwords_unlocked():
-        return {}
-    logged = st.session_state.setdefault("pw_logged", set())
-    pw = saved_passwords(table, log=table not in logged)
-    logged.add(table)
-    return pw
-
-
 def password_bar(table, export, ids):
-    """Demo mode: 'Show demo passwords' (Admin password again, 10 minutes, logged). The demo passwords then appear
-    in the table and in CSV / PDF / PRINT. Real accounts never show a password (only a secure hash is stored)."""
-    if not DEMO_MODE:
-        st.caption("🔒 Passwords are stored only as secure hashes. To give someone a password, create a new one "
-                   "(key button): it is shown once.")
+    """Adds a Password column to the CSV / PDF / PRINT export while the safe is unlocked."""
+    if not secret_box_ready():
+        st.caption("🔒 Password safe is off. To turn it on: `./venv/bin/pip install cryptography` "
+                   "and add PASSWORD_KEY to secrets.toml.")
         return export
     if not _passwords_unlocked():
-        if st.button(":material/key: Show usernames & passwords", key=f"unlock_{table}",
-                     help="Demo accounts only. Real accounts never show a password."):
+        if st.button(":material/key: Show usernames & passwords", key=f"unlock_{table}"):
             unlock_passwords_dialog()
         return export
     logged = st.session_state.setdefault("pw_logged", set())
     pw = saved_passwords(table, log=table not in logged)
     logged.add(table)
     export = export.copy()
-    export["Password"] = [pw.get(str(i)) or "— (not a demo account: only a hash is stored)" for i in ids]
+    export["Password"] = [pw.get(str(i)) or "— (create a new one to see it)" for i in ids]
     left = int((st.session_state["pw_unlocked_until"] - time.time()) // 60) + 1
     c1, c2 = st.columns([4, 1])
-    c1.warning(f"🔓 Demo passwords are visible in the table and in CSV / PDF / PRINT for {left} more minute(s). "
-               "This access is logged.")
+    c1.warning(f"🔓 Passwords are visible in CSV / PDF / PRINT for {left} more minute(s). This access is logged.")
     if c2.button(":material/lock: Hide", key=f"lock_{table}", use_container_width=True):
         st.session_state.pop("pw_unlocked_until", None)
         st.rerun()

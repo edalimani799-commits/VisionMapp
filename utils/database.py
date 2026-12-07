@@ -235,17 +235,6 @@ CREATE TABLE IF NOT EXISTS student_vault (
     PRIMARY KEY (student_id, survey_id)
 );
 
--- DEMO ONLY (8 Dec): passwords of the accounts made by "Build competition demo", so the jury demo can log in.
--- Real accounts never have a readable password anywhere (only the PBKDF2 hash).
-CREATE TABLE IF NOT EXISTS demo_credentials (
-    role       TEXT    NOT NULL CHECK (role IN ('student', 'teacher', 'parent')),
-    person_id  INTEGER NOT NULL,
-    username   TEXT    NOT NULL,
-    password   TEXT    NOT NULL,
-    created_at TEXT    NOT NULL DEFAULT (datetime('now', 'localtime')),
-    PRIMARY KEY (role, person_id)
-);
-
 CREATE TABLE IF NOT EXISTS settings (
     key   TEXT PRIMARY KEY,
     value TEXT
@@ -360,11 +349,10 @@ def init_db(path=DB_PATH):
             conn.execute("ALTER TABLE action_plans ADD COLUMN visible_to_parents INTEGER NOT NULL DEFAULT 0")
         if "email_notifications" not in [r["name"] for r in conn.execute("PRAGMA table_info(parents)")]:
             conn.execute("ALTER TABLE parents ADD COLUMN email_notifications INTEGER NOT NULL DEFAULT 1")
-        # the old password safe (6 Dec) is switched off (8 Dec): no readable copy of a real password is kept
+        # encrypted copy of new passwords, for the Admin's password safe (see utils/secret_box.py)
         for table in ("students", "teachers", "parents"):
             if "password_secret" not in [r["name"] for r in conn.execute(f"PRAGMA table_info({table})")]:
                 conn.execute(f"ALTER TABLE {table} ADD COLUMN password_secret TEXT")
-            conn.execute(f"UPDATE {table} SET password_secret = NULL WHERE password_secret IS NOT NULL")
         # deletion_history must also accept 'parent' (older databases only knew student/teacher/survey)
         sql = conn.execute("SELECT sql FROM sqlite_master WHERE name = 'deletion_history'").fetchone()[0]
         if "'parent'" not in sql:
