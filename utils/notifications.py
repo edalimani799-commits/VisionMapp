@@ -284,7 +284,7 @@ def recipients(kind, value=None):
 
 
 def send_messages(to, label, title, body, category="General Announcement", priority="Normal", actor="host",
-                  related=None, sender=None):
+                  related=None, sender=None, category_override=None):
     """Sends one message to every person in `to` (list of (role, id)). Returns how many were created.
     Never write a password into a message."""
     title, body = (title or "").strip(), (body or "").strip()
@@ -294,6 +294,7 @@ def send_messages(to, label, title, body, category="General Announcement", prior
         raise NotAllowed("The subject can have 120 and the message 2000 characters at most.")
     if category not in MESSAGE_CATEGORIES or priority not in PRIORITIES:
         raise NotAllowed("Please choose a category and a priority.")
+    category = category_override or category  # teachers use their own categories (checked by the caller)
     to = list(dict.fromkeys((r, int(i)) for r, i in to))  # no duplicates
     if not to:
         raise NotAllowed("There is nobody to send this message to.")
@@ -518,3 +519,41 @@ def latest_shared_insights():
         "(SELECT MAX(b.id) FROM ai_insights b WHERE b.survey_id = a.survey_id AND b.shared_at IS NOT NULL)").fetchall()
     conn.close()
     return {r["survey_id"]: dict(r) for r in rows}
+
+
+# ---- teachers write to the students of their own classes (7 Dec) ----
+TEACHER_MESSAGE_CATEGORIES = ["Teacher Message", "Academic Announcement", "Important Notice", "General Message"]
+
+
+def teacher_send_message(teacher_id, kind, value, title, body, category="Teacher Message"):
+    """kind='student' (value = student id) or 'class' (value = class name).
+    Checked on the server: the teacher must teach that class."""
+    if category not in TEACHER_MESSAGE_CATEGORIES:
+        raise NotAllowed("Please choose a category.")
+    conn = get_conn()
+    try:
+        t = conn.execute("SELECT id, first_name || ' ' || last_name AS name FROM teachers WHERE id = ? AND active = 1",
+                         (int(teacher_id),)).fetchone()
+        if t is None:
+            raise NotAllowed("Your account is not active.")
+        if kind == "student":
+            p = conn.execute("SELECT st.id, st.first_name || ' ' || st.last_name AS name FROM students st "
+                             "JOIN teacher_classes tc ON tc.class_id = st.class_id "
+                             "WHERE st.id = ? AND st.active = 1 AND tc.teacher_id = ?", (int(value), t["id"])).fetchone()
+            if p is None:
+                raise NotAllowed("You can only write to students of your own classes.")
+            people, label = [("student", p["id"])], p["name"]
+        elif kind == "class":
+            if not conn.execute("SELECT 1 FROM teacher_classes tc JOIN classes c ON c.id = tc.class_id "
+                                "WHERE tc.teacher_id = ? AND c.name = ?", (t["id"], value)).fetchone():
+                raise NotAllowed("You can only write to your own classes.")
+            people = [("student", r["id"]) for r in conn.execute(
+                "SELECT st.id FROM students st JOIN classes c ON c.id = st.class_id WHERE c.name = ? AND st.active = 1",
+                (value,))]
+            label = f"Class {value} (students)"
+        else:
+            raise NotAllowed("Unknown recipient.")
+    finally:
+        conn.close()
+    return send_messages(people, label, title, body, "General Announcement", "Normal", actor=f"teacher:{t['id']}",
+                         sender=(t["name"], "teacher", t["id"]), category_override=category)

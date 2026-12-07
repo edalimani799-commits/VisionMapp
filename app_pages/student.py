@@ -1,7 +1,7 @@
 """
 VisionMap AI – Student panel (redesign 7 Dec).
 
-Menu: Dashboard · My Surveys · Survey History · Notifications · Messages · Help Request · My Account
+Menu: Dashboard · My Surveys (open + completed) · Notifications · Messages · Help Request · My Account
 Privacy (unchanged): WHO answered (completions) and WHAT was answered (responses, no name) are saved
 separately. A student sees their own answers only with their private answer code.
 Every data function checks the logged-in student on the server (utils/student_data.py, utils/storage.py).
@@ -25,14 +25,12 @@ from utils.notifications import HELP_CATEGORIES, PRIORITIES, ask_for_help, mark_
     messages_for, request_password, student_cancel_help, student_edit_help, student_teachers
 from utils.storage import AlreadySubmitted, NotAllowed, SurveyNotAvailable, load_data, school_info, session_ok, \
     submit_survey, update_answers
-from utils.student_data import (
-    mark_notifications_read, student_help_requests, student_notifications, student_password_requests,
-    student_profile, student_surveys,
-)
+from utils.student_data import student_help_requests, student_password_requests, student_profile, student_surveys
+from utils.vault import make_key, read_code, save_code
 from utils.styles import BLUE, GREEN, NAVY, ORANGE, PURPLE, RED, _html, badge, menu_title, page_title, plural, \
     stat_cards, svg_icon, topbar
 
-PAGES = ["Dashboard", "My Surveys", "Survey History", "Notifications", "Messages", "Help Request", "My Account"]
+PAGES = ["Dashboard", "My Surveys", "Notifications", "Messages", "Help Request", "My Account"]
 ICONS = {"Dashboard": ":material/dashboard:", "My Surveys": ":material/assignment:",
          "Survey History": ":material/history:", "Notifications": ":material/notifications:",
          "Messages": ":material/mail:", "Help Request": ":material/support:", "My Account": ":material/account_circle:"}
@@ -163,6 +161,7 @@ def student_login():
             else:
                 st.session_state["student_user"] = me.iloc[0]["username"]
                 st.session_state["student_version"] = me.iloc[0]["session_version"]
+                st.session_state["student_vault_key"] = make_key(password, me.iloc[0]["_id"])  # only in this session
                 st.session_state["student_page"] = "Dashboard"
                 st.rerun()
         with st.expander(":material/key: Forgot your password?"):
@@ -443,7 +442,13 @@ def surveys_page(me, prof, surveys):
     if st.session_state.get("student_survey"):
         return survey_detail(me, prof, surveys)
     page_title("My Surveys", "clipboard")
-    st.caption(f"Surveys sent to class {prof['class']}. Only surveys of your own class are shown.")
+    if st.session_state.get("last_code"):
+        _code_card()
+    a, b = st.columns([3, 1.3], vertical_alignment="center")
+    a.caption(f"Surveys sent to class {prof['class']}. Only surveys of your own class are shown.")
+    if b.button(":material/edit: Update my answers", use_container_width=True, key="upd_open",
+                help="Change the answers of a survey that is still open, with your answer code"):
+        update_answers_dialog()
     open_rows = [s for s in surveys if s["state"] != "done"]
     done_rows = [s for s in surveys if s["state"] == "done"]
     tab = st.segmented_control("Surveys", ["Open Surveys", "Completed Surveys"], default="Open Surveys",
@@ -486,20 +491,13 @@ def surveys_page(me, prof, surveys):
                 c[i].markdown(_survey_cell(s, col), unsafe_allow_html=True)
             a = c[-1].columns(2 if is_open else 1)
             if a[0].button(":material/visibility:", key=f"sov_{s['survey_id']}", help="Overview"):
-                survey_overview_dialog(s)
+                if is_open:
+                    survey_overview_dialog(s)
+                else:
+                    completed_overview_dialog(s, me["_id"])
             if is_open and s["is_open"] and a[1].button(":material/edit_note:", key=f"sop_{s['survey_id']}",
                                                          help="Open survey", type="primary"):
                 _go("My Surveys", student_survey=s["survey_id"])
-
-
-@st.dialog("Submission confirmation")
-def confirmation_dialog(s):
-    st.success(f"✓ “{s['title']}” was submitted successfully.")
-    st.markdown(_kv([("Subject", s["subject"]), ("Created by", s["teacher"] or "School"),
-                     ("Submitted", str(s["submitted_at"])[:16]), ("Status", "Successfully done")]),
-                unsafe_allow_html=True)
-    st.caption("Your answers were saved anonymously: they are not stored with your name. To see or change them "
-               "while the survey is open, use your private answer code in Survey History → My answers.")
 
 
 def survey_detail(me, prof, surveys):
@@ -542,56 +540,63 @@ def survey_detail(me, prof, surveys):
         except SurveyNotAvailable as problem:
             st.error(str(problem))
             return
+        save_code(me["_id"], sid, code, st.session_state.get("student_vault_key", ""))
         st.session_state["last_code"] = (code, s["title"])
+        st.session_state["st_toast"] = "Your survey has been submitted successfully!"
         st.session_state.pop("student_survey", None)
-        _go("Survey History")
+        _go("My Surveys")
 
 
-def history_page(me, surveys):
-    page_title("Survey History", "clock")
-    if st.session_state.get("last_code"):
-        code, title = st.session_state["last_code"]
-        st.balloons()
-        st.success(f"Your survey has been submitted successfully! (“{title}”)")
-        st.markdown(f"<div class='vm-code'><div>Your private answer code</div><div class='c'>{html.escape(code)}</div>"
-                    "<div style='font-size:.85rem;opacity:.9'>Take a photo or write it down. Only with this code you can "
-                    "see or change your answers while the survey is open. It cannot be shown again, because the "
-                    "school does not know which answers are yours.</div></div>", unsafe_allow_html=True)
-        if st.button(":material/check_circle: I saved my code", type="primary", key="code_saved"):
-            st.session_state.pop("last_code", None)
-            st.rerun()
-    done = [s for s in surveys if s["state"] == "done"]
-    if not done:
-        st.info("You have not completed a survey yet.")
-    else:
-        st.caption(f"You completed {plural(len(done), 'survey')}.")
-        w = [2.4, 1.2, 1.4, 1.5, 1.2]
-        with st.container(key="vm_thead_sthist"):
-            for col, head in zip(st.columns(w), ["Survey", "Subject", "Submitted", "Status", ""]):
-                col.markdown(f"**{head.upper()}**")
-        for s in sorted(done, key=lambda x: x["submitted_at"], reverse=True):
-            with st.container(key=f"vm_row_sthist_{s['survey_id']}"):
-                c = st.columns(w, vertical_alignment="center")
-                c[0].markdown(f"<b>{html.escape(s['title'])}</b>", unsafe_allow_html=True)
-                c[1].markdown(badge(s["subject"].upper(), "blue"), unsafe_allow_html=True)
-                c[2].markdown(f"<span style='font-size:.85rem'>{str(s['submitted_at'])[:16]}</span>",
-                              unsafe_allow_html=True)
-                c[3].markdown(badge("✓ SUCCESSFULLY DONE", "green"), unsafe_allow_html=True)
-                if c[4].button(":material/task_alt:", key=f"hist_{s['survey_id']}", help="View submission confirmation"):
-                    confirmation_dialog(s)
+def _answers_for(code):
+    """The anonymous answers that belong to an answer code (or None)."""
+    responses = load_data(RESPONSES_FILE, RESPONSE_COLS)
+    found = responses[responses["code"] == code_hash(code)] if code else responses.iloc[0:0]
+    return None if found.empty else found.iloc[0]
 
-    st.markdown(_h("key", "My answers (private answer code)"), unsafe_allow_html=True)
-    st.caption("Enter the code you received after submitting. You can see your answers, and change them while the "
-               "survey is open.")
+
+def _show_answers(s, old):
+    q_keys = [k for k in str(s["questions"]).split(",") if k in QUESTION_BANK] or DEFAULT_QUESTIONS
+    for n, key in enumerate(q_keys, start=1):
+        q = QUESTION_BANK[key]
+        given = str(old.get(key, "") or "").strip()
+        shown = q.get("labels", {}).get(given, given) if given else "— (no answer)"
+        st.markdown(f"<div style='border:1px solid #E3E7EF;border-radius:12px;padding:10px 14px;margin-bottom:6px;"
+                    f"background:#FAFBFD'><div style='font-size:.72rem;color:{PURPLE};font-weight:800'>QUESTION {n}</div>"
+                    f"<b style='color:{NAVY}'>{html.escape(q['text'])}</b><div style='margin-top:4px;white-space:pre-wrap'>"
+                    f"✓ {html.escape(shown)}</div></div>", unsafe_allow_html=True)
+
+
+@st.dialog("My submitted survey", width="large")
+def completed_overview_dialog(s, me_id):
+    st.markdown(f"**{html.escape(s['title'])}** &nbsp;{badge(*STATE_BADGE['done'])}", unsafe_allow_html=True)
+    st.markdown(_kv([("Survey name", s["title"]), ("Survey title", s["topic"] or "—"), ("Subject", s["subject"]),
+                     ("Created by", s["teacher"] or "School"), ("Submitted", str(s["submitted_at"])[:16]),
+                     ("Class", s["class"])]), unsafe_allow_html=True)
+    st.caption("🔒 Read-only. Only you can see your answers here; the school sees them without your name.")
+    code = read_code(me_id, s["survey_id"], st.session_state.get("student_vault_key", ""))
+    if not code:
+        st.info("Your answers for this survey are protected by your private answer code (surveys sent before 7 Dec, "
+                "or after the Admin gave you a new password). Enter the code to see them.")
+        code = st.text_input("Answer code", placeholder="e.g. 4F9-A1C", key=f"ro_code_{s['survey_id']}")
+    old = _answers_for(code) if code else None
+    if code and (old is None or old["survey_id"] != s["survey_id"]):
+        st.error("No answers of this survey were found for this code.")
+        return
+    if old is not None:
+        _show_answers(s, old)
+
+
+@st.dialog("Update my answers", width="large")
+def update_answers_dialog():
+    st.caption("Enter the private answer code you received after submitting. You can change your answers while the "
+               "survey is still open.")
     typed = st.text_input("Answer code", placeholder="e.g. 4F9-A1C", key="answer_code")
     if not typed:
         return
-    responses = load_data(RESPONSES_FILE, RESPONSE_COLS)
-    found = responses[responses["code"] == code_hash(typed)]
-    if found.empty:
+    old = _answers_for(typed)
+    if old is None:
         st.error("No answers found for this code. Please check it and try again.")
         return
-    old = found.iloc[0]
     all_surveys = load_data(SURVEYS_FILE, SURVEY_COLS)
     srow = all_surveys[all_surveys["survey_id"] == old["survey_id"]]
     if srow.empty:
@@ -600,70 +605,88 @@ def history_page(me, surveys):
     s = srow.iloc[0]
     st.info(f"**{s['title']}** · {s['subject']} · answered on {old['timestamp']}")
     now_s = datetime.now().strftime("%Y-%m-%d %H:%M")
-    if s["status"] == "published" and (not s["deadline"] or now_s <= s["deadline"]):
-        st.caption(f"You can change your answers until {nice(s['deadline'])}.")
-        result = survey_form(s, "edit_answers", old)
-        if isinstance(result, tuple):
-            try:
-                update_answers(code_hash(typed), result[0])
-                st.success("✅ Your answers were updated. They are still anonymous.")
-            except SurveyNotAvailable as problem:
-                st.error(str(problem))
-        elif result == "cancel":
-            st.session_state.pop("answer_code", None)
-            st.rerun()
-    else:
-        st.warning("🔒 This survey is closed, so your answers can no longer be changed.")
-        q_keys = [k for k in str(s["questions"]).split(",") if k in QUESTION_BANK] or DEFAULT_QUESTIONS
-        for key in q_keys:
-            st.markdown(f"**{QUESTION_BANK[key]['text']}**  \n{old.get(key, '') or '–'}")
+    if not (s["status"] == "published" and (not s["deadline"] or now_s <= s["deadline"])):
+        st.warning("🔒 This survey is closed, so your answers can no longer be changed. You can still see them in "
+                   "Completed Surveys (👁).")
+        return
+    st.caption(f"You can change your answers until {nice(s['deadline'])}.")
+    result = survey_form(s, "edit_answers", old)
+    if result == "cancel":
+        st.session_state.pop("answer_code", None)
+        st.rerun()
+    if isinstance(result, tuple):
+        try:
+            update_answers(code_hash(typed), result[0])  # the SAME anonymous response is changed, no new one
+        except SurveyNotAvailable as problem:
+            st.error(str(problem))
+            return
+        st.session_state.pop("answer_code", None)
+        st.session_state["st_toast"] = "Your answers have been updated successfully. Thank you!"
+        st.session_state["student_page"] = "My Surveys"
+        st.rerun()  # closes the window and returns to My Surveys
 
 
-@st.dialog("Notification")
-def notification_dialog(n, me_id):
-    st.markdown(f"**{html.escape(n['title'])}**")
-    st.caption(f"{n['category']} · {n['when']}")
-    st.write(n["text"])
-    if n["key"].startswith("msg_"):
-        st.caption("Open Messages to read the full message.")
-    if not n["read"]:
-        _mark(n, me_id)
+def _code_card():
+    code, title = st.session_state["last_code"]
+    st.markdown(f"<div class='vm-code'><div>Your private answer code for “{html.escape(title)}”</div>"
+                f"<div class='c'>{html.escape(code)}</div><div style='font-size:.85rem;opacity:.9'>Take a photo or write "
+                "it down. With it you can change your answers while the survey is open (Update my answers). Your "
+                "answers are anonymous: the school does not know which answers are yours.</div></div>",
+                unsafe_allow_html=True)
+    if st.button(":material/check_circle: I saved my code", type="primary", key="code_saved"):
+        st.session_state.pop("last_code", None)
+        st.rerun()
 
 
-def _mark(n, me_id):
-    if n["key"].startswith("msg_"):
-        mark_message_read(int(n["key"][4:]), "student", me_id)
-    else:
-        mark_notifications_read(me_id, [n["key"]])
+DIRECT_CATEGORIES = ("Help Request Response", "Password Request Response", "AI Report")
+
+
+def is_announcement(m):
+    """School announcements from the Admin go to Notifications; everything personal goes to Messages."""
+    return (m.get("sender_role") or "admin") != "teacher" and not m.get("related_type") \
+        and m.get("category") not in DIRECT_CATEGORIES
+
+
+@st.dialog("School announcement", width="large")
+def announcement_dialog(m, me_id):
+    st.markdown(f"### {html.escape(m['title'])}")
+    st.caption(f"From School Administration · {m['created_at'][:16]} · {m.get('category') or 'Announcement'}"
+               + (" · ❗ High priority" if m.get("priority") == "High" else ""))
+    st.markdown(f"<div style='white-space:pre-wrap;background:#F7F8FB;border:1px solid #E3E7EF;border-radius:12px;"
+                f"padding:12px 14px'>{html.escape(m['body'])}</div>", unsafe_allow_html=True)
+    if not m["is_read"]:
+        mark_message_read(m["id"], "student", me_id)
+        st.caption("Marked as read.")
 
 
 def notifications_page(me, notes):
     page_title("Notifications", "bell")
-    unread = [n for n in notes if not n["read"]]
-    c1, c2 = st.columns([3, 1.2])
-    c1.caption(f"{plural(len(unread), 'unread notification')} · only your own notifications are shown.")
+    unread = [m for m in notes if not m["is_read"]]
+    c1, c2 = st.columns([3, 1.3], vertical_alignment="center")
+    c1.caption(f"Important announcements from the school administration · {plural(len(unread), 'unread notification')}.")
     if unread and c2.button(":material/done_all: Mark all as read", use_container_width=True, key="nt_all"):
-        mark_all_read("student", me["_id"])
-        mark_notifications_read(me["_id"], [n["key"] for n in notes if not n["key"].startswith("msg_")])
+        for m in unread:
+            mark_message_read(m["id"], "student", me["_id"])
+        st.session_state["st_toast"] = "All notifications are marked as read."
         st.rerun()
-    cat = st.segmented_control("Show", ["All", "Unread"], default="All", key="nt_show")
-    shown = unread if cat == "Unread" else notes
-    if not shown:
-        st.info("No notifications.")
-    for n in shown[:40]:
-        with st.container(border=True):
-            a, b = st.columns([5, 1.6], vertical_alignment="center")
-            a.markdown(f"<div class='vm-act {'' if n['read'] else 'unread'}' style='border:none;padding:0'>"
-                       f"<div class='ic'>{svg_icon(n['icon'], 18, PURPLE)}</div><div><b>{html.escape(n['title'])}</b>"
-                       f"<div class='t'>{html.escape(n['text'][:110])}</div><div class='w'>"
-                       f"{badge(n['category'].upper(), 'purple')} {n['when']} · {'Read' if n['read'] else 'Unread'}"
-                       "</div></div></div>", unsafe_allow_html=True)
-            x, y = b.columns(2)
-            if x.button(":material/visibility:", key=f"ntv_{n['key']}", help="View details"):
-                notification_dialog(n, me["_id"])
-            if not n["read"] and y.button(":material/check:", key=f"ntr_{n['key']}", help="Mark as read"):
-                _mark(n, me["_id"])
-                st.rerun()
+    show = st.segmented_control("Show", ["All", "Unread", "Read"], default="All", key="nt_show")
+    rows = [m for m in notes if show in (None, "All") or (show == "Unread") == (not m["is_read"])]
+    if not rows:
+        st.info("No new notifications." if show == "Unread" else "No notifications yet.")
+    for m in rows[:60]:
+        new = not m["is_read"]
+        a, b = st.columns([6, 1.5], vertical_alignment="center")
+        a.markdown(f"<div class='vm-msg {'unread' if new else ''}'><div class='top'><span><b>School Administration</b>"
+                   f" · {html.escape(m.get('category') or 'Announcement')}</span><span>{m['created_at'][:16]} · "
+                   f"{'● Unread' if new else 'Read'}</span></div><b>{html.escape(m['title'])}</b>"
+                   f"<div class='pv'>{html.escape(m['body'][:160])}{'…' if len(m['body']) > 160 else ''}</div></div>",
+                   unsafe_allow_html=True)
+        x, y = b.columns(2)
+        if x.button(":material/open_in_full:", key=f"nto_{m['id']}", help="Open"):
+            announcement_dialog(m, me["_id"])
+        if new and y.button(":material/check:", key=f"ntr_{m['id']}", help="Mark as read"):
+            mark_message_read(m["id"], "student", me["_id"])
+            st.rerun()
 
 
 def _sender(m):
@@ -678,7 +701,7 @@ def message_dialog(m, me_id, helps):
     related = next((h for h in helps if m.get("related_type") == "help" and h["id"] == m.get("related_id")), None)
     st.markdown(_kv([("Sender", name), ("Sender role", role), ("Date and time", m["created_at"][:16]),
                      ("Category", m.get("category") or "Message"),
-                     ("Related request", f"HR-{related['id']:04d} · {related['title']}" if related else "—"),
+                     ("Related help request", related["title"] if related else "—"),
                      ("Priority", m.get("priority") or "Normal")]), unsafe_allow_html=True)
     if m.get("category") == "AI Report":
         st.markdown(m["body"])
@@ -703,22 +726,23 @@ def message_overview_dialog(m):
 def messages_page(me, msgs):
     page_title("Messages", "message")
     unread = sum(1 for m in msgs if not m["is_read"])
-    st.caption(f"Messages sent to you by the school and your teachers · {plural(unread, 'unread message')}.")
+    st.caption(f"Messages from your teachers and answers to your help requests · {plural(unread, 'unread message')}. "
+               "School announcements are in Notifications.")
     with st.container(border=True):
         f = st.columns([2, 1.6])
         q = f[0].text_input("Search", placeholder="Sender or subject…", key="sm_q")
-        show = f[1].selectbox("Show", ["All Messages", "Unread", "Read", "Administrator Messages", "Teacher Messages"],
+        show = f[1].selectbox("Show", ["All Messages", "Unread", "Read", "Teacher Messages", "Help Request Responses"],
                               key="sm_show")
     rows = msgs
     if q:
         rows = [m for m in rows if q.lower() in f"{m['title']} {_sender(m)[0]}".lower()]
     rows = [m for m in rows if show == "All Messages" or (show == "Unread" and not m["is_read"]) or
             (show == "Read" and m["is_read"]) or
-            (show == "Administrator Messages" and m.get("sender_role") != "teacher") or
-            (show == "Teacher Messages" and m.get("sender_role") == "teacher")]
-    w = [0.8, 2.2, 1.4, 1.3, 1.5, 1.1, 0.8, 1.3]
+            (show == "Teacher Messages" and m.get("sender_role") == "teacher" and not m.get("related_type")) or
+            (show == "Help Request Responses" and m.get("related_type") == "help")]
+    w = [2.4, 1.5, 1.3, 1.6, 1.15, 0.85, 1.1]
     with st.container(key="vm_thead_stmsg"):
-        for col, head in zip(st.columns(w), ["ID", "Subject", "Created by", "Sender role", "Category", "Received",
+        for col, head in zip(st.columns(w), ["Subject", "Sender name", "Sender role", "Category", "Received",
                                              "Status", "Actions"]):
             col.markdown(f"**{head.upper()}**")
     if not rows:
@@ -728,18 +752,16 @@ def messages_page(me, msgs):
         name, role = _sender(m)
         with st.container(key=f"vm_row_stmsg_{m['id']}"):
             c = st.columns(w, vertical_alignment="center")
-            c[0].markdown(f"<span style='font-family:ui-monospace,Menlo,monospace;font-size:.8rem;color:#5B6478'>"
-                          f"MSG-{m['id']:04d}</span>", unsafe_allow_html=True)
-            c[1].markdown(("<b>● </b>" if not m["is_read"] else "") + f"<b>{html.escape(m['title'])}</b>",
+            c[0].markdown(("<b>● </b>" if not m["is_read"] else "") + f"<b>{html.escape(m['title'])}</b>",
                           unsafe_allow_html=True)
-            c[2].markdown(f"<span style='font-size:.85rem'>{html.escape(name)}</span>", unsafe_allow_html=True)
-            c[3].markdown(badge(role.upper(), "purple" if role == "Teacher" else "blue"), unsafe_allow_html=True)
-            c[4].markdown(f"<span style='font-size:.82rem'>{html.escape(m.get('category') or 'Message')}</span>",
+            c[1].markdown(f"<span style='font-size:.85rem'>{html.escape(name)}</span>", unsafe_allow_html=True)
+            c[2].markdown(badge(role.upper(), "purple" if role == "Teacher" else "blue"), unsafe_allow_html=True)
+            c[3].markdown(f"<span style='font-size:.82rem'>{html.escape(m.get('category') or 'Message')}</span>",
                           unsafe_allow_html=True)
-            c[5].markdown(f"<span style='font-size:.82rem'>{m['created_at'][:16]}</span>", unsafe_allow_html=True)
-            c[6].markdown(badge("UNREAD", "orange") if not m["is_read"] else badge("READ", "grey"),
+            c[4].markdown(f"<span style='font-size:.82rem'>{m['created_at'][:16]}</span>", unsafe_allow_html=True)
+            c[5].markdown(badge("UNREAD", "orange") if not m["is_read"] else badge("READ", "grey"),
                           unsafe_allow_html=True)
-            a = c[7].columns(2)
+            a = c[6].columns(2)
             if a[0].button(":material/visibility:", key=f"mov_{m['id']}", help="Overview"):
                 message_overview_dialog(m)
             if a[1].button(":material/open_in_full:", key=f"mop_{m['id']}", help="Open"):
@@ -796,7 +818,7 @@ def create_help_dialog(me):
 
 @st.dialog("Help request", width="large")
 def help_overview_dialog(h):
-    st.markdown(f"**HR-{h['id']:04d} · {html.escape(h['title'])}** &nbsp;{badge(*HELP_BADGE[h['status']])}",
+    st.markdown(f"**{html.escape(h['title'])}** &nbsp;{badge(*HELP_BADGE[h['status']])}",
                 unsafe_allow_html=True)
     st.markdown(_kv([("Sent to", h["sent_to"]), ("Category", h["category"]), ("Priority", h["priority"]),
                      ("Submitted", str(h["created_on"])[:16]), ("Last updated", (h["updated_at"] or "—")[:16]),
@@ -875,9 +897,9 @@ def help_page(me, prof):
     rows = sorted(rows, key={"Submission Date": lambda h: str(h["created_on"]), "Priority": lambda h: prio[h["priority"]],
                              "Status": lambda h: status_order[h["status"]], "Category": lambda h: h["category"]}[how],
                   reverse=how == "Submission Date")
-    w = [0.85, 2.0, 1.3, 0.85, 1.5, 1.05, 1.05, 1.35, 1.4]
+    w = [2.2, 1.3, 0.85, 1.5, 1.05, 1.05, 1.35, 1.4]
     with st.container(key="vm_thead_sthelp"):
-        for col, head in zip(st.columns(w), ["ID", "Subject", "Category", "Priority", "Sent to", "Submitted",
+        for col, head in zip(st.columns(w), ["Subject", "Category", "Priority", "Sent to", "Submitted",
                                              "Updated", "Status", "Actions"]):
             col.markdown(f"**{head.upper()}**")
     if not rows:
@@ -885,17 +907,15 @@ def help_page(me, prof):
     for h in rows:
         with st.container(key=f"vm_row_sthelp_{h['id']}"):
             c = st.columns(w, vertical_alignment="center")
-            c[0].markdown(f"<span style='font-family:ui-monospace,Menlo,monospace;font-size:.8rem;color:#5B6478'>"
-                          f"HR-{h['id']:04d}</span>", unsafe_allow_html=True)
-            c[1].markdown(f"<b>{html.escape(h['title'])}</b>" + (" <span style='color:#2F5BD3'>💬</span>"
+            c[0].markdown(f"<b>{html.escape(h['title'])}</b>" + (" <span style='color:#2F5BD3'>💬</span>"
                                                                  if h["responses"] else ""), unsafe_allow_html=True)
-            c[2].markdown(f"<span style='font-size:.84rem'>{html.escape(h['category'])}</span>", unsafe_allow_html=True)
-            c[3].markdown(badge(h["priority"].upper(), PRIO_COLOUR[h["priority"]]), unsafe_allow_html=True)
-            c[4].markdown(f"<span style='font-size:.84rem'>{html.escape(h['sent_to'])}</span>", unsafe_allow_html=True)
-            c[5].markdown(f"<span style='font-size:.82rem'>{str(h['created_on'])[:10]}</span>", unsafe_allow_html=True)
-            c[6].markdown(f"<span style='font-size:.82rem'>{(h['updated_at'] or '—')[:10]}</span>", unsafe_allow_html=True)
-            c[7].markdown(badge(*HELP_BADGE[h["status"]]), unsafe_allow_html=True)
-            a = c[8].columns(3)
+            c[1].markdown(f"<span style='font-size:.84rem'>{html.escape(h['category'])}</span>", unsafe_allow_html=True)
+            c[2].markdown(badge(h["priority"].upper(), PRIO_COLOUR[h["priority"]]), unsafe_allow_html=True)
+            c[3].markdown(f"<span style='font-size:.84rem'>{html.escape(h['sent_to'])}</span>", unsafe_allow_html=True)
+            c[4].markdown(f"<span style='font-size:.82rem'>{str(h['created_on'])[:10]}</span>", unsafe_allow_html=True)
+            c[5].markdown(f"<span style='font-size:.82rem'>{(h['updated_at'] or '—')[:10]}</span>", unsafe_allow_html=True)
+            c[6].markdown(badge(*HELP_BADGE[h["status"]]), unsafe_allow_html=True)
+            a = c[7].columns(3)
             if a[0].button(":material/visibility:", key=f"hov_{h['id']}", help="Overview"):
                 help_overview_dialog(h)
             if a[1].button(":material/edit:", key=f"hed_{h['id']}", help="Edit",
@@ -903,7 +923,7 @@ def help_page(me, prof):
                 edit_help_dialog(me, h)
             if a[2].button(":material/delete:", key=f"hdl_{h['id']}", help="Delete"):
                 cancel_help_dialog(me, h)
-    st.caption("💬 = the request has an answer. Open 👁 to read it.")
+    st.caption("💬 = the request has an answer. Open 👁 to read it; answers also arrive in Messages.")
 
 
 @st.dialog("Request a new password")
@@ -954,13 +974,14 @@ def account_page(me, prof):
 # =====================================================================
 #  STUDENT PAGE
 # =====================================================================
-def student_menu(unread):
+def student_menu(unread_notes, unread_msgs):
     current = st.session_state.get("student_page", "Dashboard")
     if current not in PAGES:
         current = "Dashboard"
     menu_title("STUDENT")
     for page in PAGES:
-        label = f"{ICONS[page]}  {page}" + (f"  ({unread})" if page == "Notifications" and unread else "")
+        n = unread_notes if page == "Notifications" else unread_msgs if page == "Messages" else 0
+        label = f"{ICONS[page]}  {page}" + (f"  ({n})" if n else "")
         if st.sidebar.button(label, key=f"smenu_{page}", use_container_width=True,
                              type="primary" if page == current else "secondary"):
             st.session_state["student_page"] = page
@@ -978,17 +999,20 @@ def student_page():
         st.error("Your account was not found. Please contact the school administration.")
         return
     st.markdown(CSS, unsafe_allow_html=True)
+    if st.session_state.get("st_toast"):
+        st.toast(st.session_state.pop("st_toast"), icon=":material/check_circle:")
     surveys = student_surveys(me["_id"])
-    msgs = messages_for("student", me["_id"])
-    notes = student_notifications(me["_id"], prof["username"], surveys, msgs)
-    page = student_menu(sum(1 for n in notes if not n["read"]))
+    everything = messages_for("student", me["_id"])
+    notes = [m for m in everything if is_announcement(m)]        # school announcements → Notifications
+    msgs = [m for m in everything if not is_announcement(m)]     # teachers + help request answers → Messages
+    page = student_menu(sum(1 for m in notes if not m["is_read"]), sum(1 for m in msgs if not m["is_read"]))
     topbar(page, f"{prof['first_name']} {prof['last_name']}")
     if page == "Dashboard":
-        dashboard_page(me, prof, surveys, notes, msgs)
+        cards = [{"when": m["created_at"][:16], "title": m["title"], "text": m["body"][:110],
+                  "category": "School announcement", "icon": "bell", "read": bool(m["is_read"])} for m in notes]
+        dashboard_page(me, prof, surveys, cards, msgs)
     elif page == "My Surveys":
         surveys_page(me, prof, surveys)
-    elif page == "Survey History":
-        history_page(me, surveys)
     elif page == "Notifications":
         notifications_page(me, notes)
     elif page == "Messages":

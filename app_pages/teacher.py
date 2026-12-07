@@ -5,14 +5,15 @@ import plotly.express as px
 import streamlit as st
 
 from app_pages.common import forgot_password_box, messages_box
-from utils.notifications import HELP_STATUSES, help_requests, latest_shared_insights, send_messages, \
-    update_help_request
+from utils.notifications import HELP_STATUSES, TEACHER_MESSAGE_CATEGORIES, help_requests, latest_shared_insights, \
+    send_messages, teacher_send_message, update_help_request
 from utils.styles import plural, topbar, welcome_banner
 
 from reports import ai_conclusion, class_breakdown, mind_map, smart_summary, teacher_pdf
 from utils.auth import check_password
 from utils.config import (
-    QUESTION_BANK, RESPONSE_COLS, RESPONSES_FILE, SURVEYS_FILE, SURVEY_COLS, TEACHERS_FILE, TEACHER_COLS,
+    QUESTION_BANK, RESPONSE_COLS, RESPONSES_FILE, STUDENTS_FILE, STUDENT_COLS, SURVEYS_FILE, SURVEY_COLS, TEACHERS_FILE,
+    TEACHER_COLS,
 )
 from utils.storage import (
     NotAllowed, action_plans, add_action_plan, class_sizes, completions_by_survey_class,
@@ -115,9 +116,9 @@ def teacher_page():
 
     my_help = help_requests("teacher", my_row["_id"])
     new_help = sum(1 for h in my_help if h["status"] == "new")
-    t_over, t_surveys, t_progress, t_plans, t_help = st.tabs(
+    t_over, t_surveys, t_progress, t_plans, t_help, t_msg = st.tabs(
         ["📊 Overview", "📝 My Surveys", "📈 Progress", "🎯 Action Plans",
-         f"🆘 Help Requests{f' ({new_help})' if new_help else ''}"])
+         f"🆘 Help Requests{f' ({new_help})' if new_help else ''}", "✉️ Message students"])
     with t_over:
         overview(me, my_row, class_choice, mine, my_surveys, saved_ai)
     with t_surveys:
@@ -128,6 +129,8 @@ def teacher_page():
         plan_history(my_row)
     with t_help:
         teacher_help(my_row, my_help)
+    with t_msg:
+        teacher_messages(my_row, my_classes)
 
 
 def notifications(my_surveys, participation, saved_ai, now_s, new_help=0):
@@ -374,3 +377,39 @@ def teacher_help(my_row, my_help):
                        f"*{HELP_LABEL[h['status']]}*")
             if b.button(":material/open_in_full: Open", key=f"tho_{h['id']}", use_container_width=True):
                 teacher_help_dialog(h, my_row)
+
+
+# ---------------- Messages from the teacher to students of their own classes (7 Dec) ----------------
+def teacher_messages(my_row, my_classes):
+    from utils.storage import load_data as _load
+    if st.session_state.get("tmsg_ok"):
+        st.success(st.session_state.pop("tmsg_ok"))
+    st.caption("Write to one student or to a whole class you teach. It appears in the students' Messages. "
+               "Never write survey answers or passwords in a message.")
+    students = _load(STUDENTS_FILE, STUDENT_COLS)
+    students = students[(students["class"].isin(my_classes)) & (students["active"] != "no")]
+    with st.form("teacher_msg", clear_on_submit=True):
+        c1, c2 = st.columns(2)
+        kind = c1.radio("Send to", ["A whole class", "One student"], horizontal=True)
+        cls = c2.selectbox("Class", my_classes)
+        names = students[students["class"] == cls]
+        labels = dict(zip(names["_id"], names["first_name"] + " " + names["last_name"]))
+        who = st.selectbox("Student (only for “One student”)", list(labels), format_func=labels.get, index=None,
+                           placeholder="Choose a student…")
+        c3, _ = st.columns(2)
+        category = c3.selectbox("Category", TEACHER_MESSAGE_CATEGORIES)
+        title = st.text_input("Subject *", max_chars=120)
+        body = st.text_area("Message *", max_chars=2000, height=130)
+        sent = st.form_submit_button(":material/send: Send message", type="primary")
+    if sent:
+        try:
+            if kind == "One student":
+                if who is None:
+                    raise NotAllowed("Please choose a student.")
+                n = teacher_send_message(my_row["_id"], "student", who, title, body, category)
+            else:
+                n = teacher_send_message(my_row["_id"], "class", cls, title, body, category)
+            st.session_state["tmsg_ok"] = f"Your message was sent to {plural(n, 'student')}."
+            st.rerun()
+        except NotAllowed as problem:
+            st.error(str(problem))

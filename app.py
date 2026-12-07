@@ -19,7 +19,7 @@ ROLES = {
     "Parent":  (svg_icon("users", 34, "#fff"), "Follow your child's survey participation and support plans."),
 }
 LOGIN_KEYS = ["parent_user", "parent_version", "host_ok", "teacher_user", "teacher_version", "student_user", "student_version",
-              "last_code", "student_page", "student_survey", "answer_code"]
+              "last_code", "student_page", "student_survey", "answer_code", "student_vault_key"]
 
 
 def logged_in_name(role):

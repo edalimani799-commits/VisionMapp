@@ -226,6 +226,15 @@ CREATE TABLE IF NOT EXISTS survey_autosave (
     updated_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime'))
 );
 
+-- a student's answer codes, ENCRYPTED with a key made from the student's own password (7 Dec).
+-- Only the logged-in student can read them; the database alone does not link students to answers.
+CREATE TABLE IF NOT EXISTS student_vault (
+    student_id INTEGER NOT NULL REFERENCES students(id) ON DELETE CASCADE,
+    survey_id  TEXT    NOT NULL REFERENCES surveys(id) ON DELETE CASCADE,
+    token      TEXT    NOT NULL,
+    PRIMARY KEY (student_id, survey_id)
+);
+
 CREATE TABLE IF NOT EXISTS settings (
     key   TEXT PRIMARY KEY,
     value TEXT
