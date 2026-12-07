@@ -15,7 +15,7 @@ from datetime import datetime
 import streamlit as st
 
 BRAND = "VisionMap AI"          # the product name, the same everywhere
-DEFAULT_SCHOOL = "Yahya Kemal College"  # the school's name is a separate setting (Admin > Settings)
+DEFAULT_SCHOOL = "Yahya Kemal College – Tetovo"  # the school's name is a separate setting (Admin > Settings)
 
 # ---- colour palette ----
 NAVY = "#0F2557"

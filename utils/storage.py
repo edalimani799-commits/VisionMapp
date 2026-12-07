@@ -9,7 +9,7 @@ import pandas as pd
 
 from utils.styles import plural
 
-from utils.auth import hash_password, new_password
+from utils.auth import check_password, hash_password, new_password
 from utils.config import (
     CLASSES, COMPLETION_COLS, COMPLETIONS_FILE, HELP_FILE, QUESTION_BANK, RESPONSES_FILE,
     STUDENTS_FILE, STUDENT_COLS, SURVEYS_FILE, TEACHERS_FILE, TEACHER_COLS,
@@ -1610,3 +1610,153 @@ def set_survey_owner(survey_id, subject, teacher_name, actor="host"):
         conn.execute("UPDATE surveys SET subject_id = ?, teacher_id = ? WHERE id = ?",
                      (_get_or_add(conn, "subjects", subject), teacher_id, survey_id))
     _run(action)
+
+
+# =====================================================================
+#  SETTINGS: school information, the Admin's own account, all user accounts
+# =====================================================================
+SCHOOL_OPTIONS = ["Yahya Kemal College – Tetovo", "Yahya Kemal College – Struga", "Yahya Kemal College – Skopje"]
+ACADEMIC_YEARS = ["2026/2027", "2027/2028", "2028/2029", "2029/2030", "2030/2031"]
+SCHOOL_DEFAULTS = {"school_name": SCHOOL_OPTIONS[0], "school_email": "info@yakem-edu.mk", "school_website": "",
+                   "academic_year": ACADEMIC_YEARS[0]}
+
+
+def school_info():
+    return {k: get_setting(k, v) or v for k, v in SCHOOL_DEFAULTS.items()}
+
+
+def save_school_info(name, email, website, year, actor="host"):
+    import re
+    email, website = (email or "").strip(), (website or "").strip()
+    if name not in SCHOOL_OPTIONS:
+        raise NotAllowed("Please choose the school.")
+    if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", email):
+        raise NotAllowed("Please enter a valid school email address.")
+    if website and not re.fullmatch(r"(https?://)?[\w.-]+\.[a-z]{2,}(/\S*)?", website, re.I):
+        raise NotAllowed("Please enter a valid website address, e.g. www.yakem-edu.mk")
+    if year not in ACADEMIC_YEARS:
+        raise NotAllowed("Please choose the academic year.")
+
+    def action(conn):
+        for key, value in (("school_name", name), ("school_email", email), ("school_website", website),
+                           ("academic_year", year)):
+            conn.execute("INSERT INTO settings (key, value) VALUES (?, ?) "
+                         "ON CONFLICT(key) DO UPDATE SET value = excluded.value", (key, value))
+        log_action(conn, actor, "setting", "setting", "school_info", name)
+    _run(action)
+
+
+# ---- the Admin's own account (one Admin; no second admin record is created) ----
+ADMIN_DEFAULTS = {"admin_first_name": "Admin", "admin_last_name": "User", "admin_full_name": "Admin User",
+                  "admin_email": "", "admin_gender": ""}
+
+
+def admin_profile():
+    return {k[6:]: get_setting(k, v) or v for k, v in ADMIN_DEFAULTS.items()}
+
+
+def save_admin_profile(full_name, first_name, last_name, email, gender, actor="host"):
+    import re
+    first_name, last_name = (first_name or "").strip(), (last_name or "").strip()
+    full_name = (full_name or "").strip() or f"{first_name} {last_name}".strip()
+    email = (email or "").strip().lower()
+    if not first_name or not last_name:
+        raise NotAllowed("Please fill in the first and last name.")
+    if email and not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", email):
+        raise NotAllowed("Please enter a valid email address.")
+
+    def action(conn):
+        for key, value in (("admin_full_name", full_name[:80]), ("admin_first_name", first_name[:40]),
+                           ("admin_last_name", last_name[:40]), ("admin_email", email[:120]),
+                           ("admin_gender", gender or "")):
+            conn.execute("INSERT INTO settings (key, value) VALUES (?, ?) "
+                         "ON CONFLICT(key) DO UPDATE SET value = excluded.value", (key, value))
+        log_action(conn, actor, "edit_admin_profile", "admin", "", "")
+    _run(action)
+
+
+def check_admin_password(password):
+    """The Admin password: a secure hash in the database once it was changed in the app,
+    otherwise the HOST_PASSWORD from secrets.toml (as before)."""
+    import hmac
+    stored = get_setting("admin_password_hash", "")
+    if stored:
+        return check_password(password or "", stored)
+    from utils.config import HOST_PASSWORD
+    return hmac.compare_digest(str(password or "").encode(), str(HOST_PASSWORD).encode())
+
+
+def change_admin_password(current, new, confirm, actor="host"):
+    if not check_admin_password(current):
+        raise NotAllowed("The current password is not correct.")
+    if len(new or "") < 8:
+        raise NotAllowed("The new password must have at least 8 characters.")
+    if new != confirm:
+        raise NotAllowed("The new password and the confirmation do not match.")
+    if new == current:
+        raise NotAllowed("The new password must be different from the current one.")
+
+    def action(conn):  # only the hash is stored, never the password itself
+        conn.execute("INSERT INTO settings (key, value) VALUES ('admin_password_hash', ?) "
+                     "ON CONFLICT(key) DO UPDATE SET value = excluded.value", (hash_password(new),))
+        log_action(conn, actor, "admin_password", "admin", "", "changed")
+    _run(action)
+
+
+# ---- accounts of students, teachers and parents ----
+def update_account(table, person_id, first_name, last_name, username, email, active, class_name=None,
+                   actor="host"):
+    """Admin edits an account (name, username, email, class, status). Usernames stay unique."""
+    import re
+    assert table in ("students", "teachers", "parents")
+    first_name, last_name = (first_name or "").strip(), (last_name or "").strip()
+    username, email = (username or "").strip().lower(), (email or "").strip().lower()
+    if not first_name or not last_name:
+        raise NotAllowed("Please fill in the first and last name.")
+    if username and not re.fullmatch(r"[a-z0-9._-]{3,30}", username):
+        raise NotAllowed("A username has 3-30 characters: small letters, numbers, dot, dash or underscore.")
+    if email and not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", email):
+        raise NotAllowed("Please enter a valid email address.")
+
+    def action(conn):
+        old = conn.execute(f"SELECT active FROM {table} WHERE id = ?", (int(person_id),)).fetchone()
+        if old is None:
+            raise NotAllowed("Account not found.")
+        if username and conn.execute(f"SELECT 1 FROM {table} WHERE username = ? AND id != ?",
+                                     (username, int(person_id))).fetchone():
+            raise NotAllowed(f"The username “{username}” is already used. Please choose another one.")
+        bump = 1 if (old["active"] and not active) else 0  # switched off: open logins end
+        conn.execute(f"UPDATE {table} SET first_name = ?, last_name = ?, username = ?, email = ?, active = ?, "
+                     "session_version = session_version + ? WHERE id = ?",
+                     (first_name, last_name, username or None, email or None, 1 if active else 0, bump,
+                      int(person_id)))
+        if table == "students" and class_name:
+            conn.execute("UPDATE students SET class_id = ? WHERE id = ?",
+                         (_get_or_add(conn, "classes", class_name), int(person_id)))
+        _tidy_identity(conn, table)
+        log_action(conn, actor, f"edit_{table[:-1]}", table[:-1], person_id, "account settings")
+    _run(action)
+
+
+def all_accounts():
+    """One list of every student, teacher and parent account (no passwords)."""
+    conn = get_conn()
+    rows = conn.execute("""
+        SELECT 'Student' AS role, st.id AS _id, st.first_name, st.last_name, COALESCE(st.username, '') AS username,
+               COALESCE(st.email, '') AS email, COALESCE(c.name, '') AS detail, st.active,
+               CASE WHEN st.password_hash IS NULL OR st.password_hash = '' THEN 0 ELSE 1 END AS has_password
+        FROM students st LEFT JOIN classes c ON c.id = st.class_id
+        UNION ALL
+        SELECT 'Teacher', t.id, t.first_name, t.last_name, COALESCE(t.username, ''), COALESCE(t.email, ''),
+               COALESCE(s.name, ''), t.active,
+               CASE WHEN t.password_hash IS NULL OR t.password_hash = '' THEN 0 ELSE 1 END
+        FROM teachers t LEFT JOIN subjects s ON s.id = t.subject_id
+        UNION ALL
+        SELECT 'Parent', p.id, p.first_name, p.last_name, COALESCE(p.username, ''), COALESCE(p.email, ''),
+               COALESCE(p.relation, ''), p.active,
+               CASE WHEN p.password_hash IS NULL OR p.password_hash = '' THEN 0 ELSE 1 END
+        FROM parents p""").fetchall()
+    conn.close()
+    return pd.DataFrame([dict(r) for r in rows],
+                        columns=["role", "_id", "first_name", "last_name", "username", "email", "detail", "active",
+                                 "has_password"])

@@ -29,10 +29,11 @@ from utils.storage import (
     answer_password_request, dismiss_password_request, open_password_requests, send_message, sent_messages,
     student_id_by_label, class_sizes, completions_by_survey_class, all_action_plans, set_plan_visible,
     saved_passwords, RELATIONS, children_of, delete_parent, load_parents, parent_logins, reset_parent_password, save_parent,
-    get_setting, set_setting, log_answers_view,
+    get_setting, set_setting, log_answers_view, check_admin_password, admin_profile,
 )
 from app_pages.analytics import analytics_section
 from app_pages.surveys_admin import ai_insights_section, surveys_section
+from app_pages.settings_admin import my_account_section, settings_section
 from utils.exports import export_buttons, paginate
 from utils.secret_box import available as secret_box_ready
 from utils.ai import AIUnavailable, ai_ready, ai_switched_on, confidence, generate_insight
@@ -256,7 +257,7 @@ def host_page():
             pwd = st.text_input("Admin password", type="password")
             ok = st.form_submit_button("Log in")
         if ok:
-            if pwd == HOST_PASSWORD:
+            if check_admin_password(pwd):
                 st.session_state["host_ok"] = True
                 st.rerun()
             else:
@@ -264,7 +265,7 @@ def host_page():
         return
 
     section = admin_menu()
-    topbar(section, "Admin User")
+    topbar(section, admin_profile()["full_name"])
     SECTIONS[section]()
 
 def dashboard_section():
@@ -646,23 +647,6 @@ def dashboard_section():
         st.caption("Participation = on a survey day, the share of the class that answered. "
                    "🟢 60% or more · 🟠 40–59% · 🔴 below 40%")
 
-    st.divider()
-    with st.expander("⚠️ Danger zone: reset demo data"):
-        st.warning("This replaces ALL teachers and students with demo data. "
-                   "All usernames and passwords will be deleted.")
-        sure = st.checkbox("I understand, all logins will be deleted", key="demo_sure")
-        if st.button("Load demo teachers & students", disabled=not sure):
-            load_demo_data()
-            st.success("Demo data loaded. Create new logins in the Teachers and Students tabs.")
-        st.divider()
-        st.markdown("**Use generic demo names** (Student 1 Demo, Teacher 1 Demo, Parent 1 Demo …)")
-        st.caption("Renames every student, teacher and parent, with usernames student1, teacher1, parent1 … and demo "
-                   "emails like student1@example.com. Passwords stay the same. Survey answers are not touched.")
-        sure2 = st.checkbox("I understand, all names and usernames change", key="names_sure")
-        if st.button("Rename to generic demo names", disabled=not sure2):
-            n = use_generic_demo_names()
-            st.success(f"{plural(n, 'account')} renamed. Usernames are now student1, teacher1, parent1 … "
-                       "(passwords are unchanged).")
 
 
 # =====================================================================
@@ -726,7 +710,7 @@ def edit_teacher_dialog(t):
 
 
 @st.dialog("👁️ Teacher overview", width="large")
-def view_teacher_dialog(t):
+def view_teacher_dialog(t, login=False):
     jobs = assignments_of(t["_id"])
     info = deletion_summary("teachers", t["_id"])
     status = badge("ACTIVE", "green") if t["active"] != "no" else badge("INACTIVE", "grey")
@@ -734,8 +718,8 @@ def view_teacher_dialog(t):
     c1.markdown(_field("Name", html.escape(t["first_name"] + " " + t["last_name"]))
                 + _field("Email", html.escape(t["email"] or "—"))
                 + _field("Specialization", badge((t["subject"] or "—").upper(), "blue")), unsafe_allow_html=True)
-    c2.markdown(_field("Username", html.escape(t["username"] or "No login yet")) + _field("Status", status)
-                + _field("Surveys", info["surveys"]) + _field("Action plans", info["plans"]), unsafe_allow_html=True)
+    c2.markdown((_field("Username", html.escape(t["username"] or "No login yet")) if login else "")
+                + _field("Status", status) + _field("Surveys", info["surveys"]) + _field("Action plans", info["plans"]), unsafe_allow_html=True)
     st.markdown("**Classes & subjects**")
     st.markdown(" ".join(badge(f"{j['class']} · {j['subject']}", "purple") for j in jobs) or "No classes yet.",
                 unsafe_allow_html=True)
@@ -843,9 +827,7 @@ def teachers_section():
         "Classes": [counts.get(str(i), (0, 0, 0))[0] for i in view["_id"]],
         "Subjects": [counts.get(str(i), (0, 0, 0))[1] for i in view["_id"]],
         "Status": view["active"].map(lambda a: "Inactive" if a == "no" else "Active"),
-        "Username": view["username"],
     })
-    export = password_bar("teachers", export, view["_id"])
     export_buttons(export, "Teachers", "teachers")
     page = paginate(view, "teachers")
 
@@ -860,8 +842,7 @@ def teachers_section():
         n_cls, n_subj, _n = counts.get(str(t["_id"]), (0, 0, 0))
         with st.container(key=f"vm_row_t{t['_id']}"):
             c = st.columns(widths, vertical_alignment="center")
-            user = f"<br><span style='color:#6B7488;font-size:0.78rem;margin-left:38px'>@{html.escape(t['username'])}</span>" \
-                if t["username"] else ""
+            user = ""  # usernames are shown only in Settings
             c[0].markdown(f'<span class="vm-avatar-sm">{_initials(t)}</span> '
                           f'<b>{html.escape(t["first_name"] + " " + t["last_name"])}</b>{user}', unsafe_allow_html=True)
             c[1].markdown(f"<span style='font-size:0.85rem;word-break:break-all'>{html.escape(t['email']) or '—'}</span>",
@@ -881,9 +862,7 @@ def teachers_section():
             if a4.button(":material/delete:", key=f"tdel_{t['_id']}", help="Delete"):
                 delete_teacher_dialog(t)
 
-    st.divider()
-    with st.expander(":material/key: Teacher logins"):
-        login_tools(teachers, TEACHERS_FILE, TEACHER_COLS, "teachers", "teachers")
+    st.caption("Usernames, passwords and logins are managed in Settings → Teachers.")
 
 
 # =====================================================================
@@ -903,7 +882,7 @@ def unlock_passwords_dialog():
                f"{UNLOCK_MINUTES} minutes. 🔍 This access is logged.")
     pwd = st.text_input("Admin password", type="password", key="unlock_pwd")
     if st.button("Unlock", type="primary", key="unlock_btn"):
-        if hmac.compare_digest(pwd.encode(), str(HOST_PASSWORD).encode()):
+        if check_admin_password(pwd):
             st.session_state["pw_unlocked_until"] = time.time() + UNLOCK_MINUTES * 60
             st.session_state.pop("pw_logged", None)
             st.rerun()
@@ -957,14 +936,14 @@ def _field(label, value):
 
 
 @st.dialog("👁️ Student overview", width="large")
-def student_view_dialog(s):
+def student_view_dialog(s, login=False):
     info = deletion_summary("students", s["_id"])
     parents = parents_of(s["_id"])
     status = badge("ACTIVE", "green") if s["active"] != "no" else badge("INACTIVE", "grey")
     left = (_field("Name", html.escape(_name(s))) + _field("Email", html.escape(s["email"] or "—"))
             + _field("Gender", html.escape(s["gender"] or "—"))
             + _field("Class", html.escape(s["class"])) + _field("Status", status))
-    right = (_field("Username", html.escape(s["username"] or "No login yet"))
+    right = ((_field("Username", html.escape(s["username"] or "No login yet")) if login else "")
              + _field("Surveys submitted", info["submitted"]) + _field("Help requests", info["help"])
              + _field("Linked parents", html.escape(", ".join(
                  f"{p['first_name']} {p['last_name']} ({p['relation'] or 'Parent'})" for p in parents) or "None")))
@@ -1121,9 +1100,7 @@ def students_section():
         "Student": view["first_name"] + " " + view["last_name"], "Gender": view["gender"], "Email": view["email"],
         "Class": view["class"], "Status": view["active"].map(lambda a: "Inactive" if a == "no" else "Active"),
         "Parents linked": [links.get(str(i), 0) for i in view["_id"]],
-        "Username": view["username"],
     })
-    export = password_bar("students", export, view["_id"])
     export_buttons(export, "Students", "students")
     page = paginate(view, "students")
 
@@ -1158,9 +1135,7 @@ def students_section():
             if a4.button(":material/delete:", key=f"delst_{s['_id']}", help="Delete"):
                 student_delete_dialog(s)
 
-    st.divider()
-    with st.expander(":material/key: Student logins"):
-        login_tools(students, STUDENTS_FILE, STUDENT_COLS, "students", "students")
+    st.caption("Usernames, passwords and logins are managed in Settings → Students.")
 
 
 # =====================================================================
@@ -1231,15 +1206,15 @@ def edit_parent_dialog(p):
 
 
 @st.dialog("👁️ Parent overview", width="large")
-def view_parent_dialog(p):
+def view_parent_dialog(p, login=False):
     kids = children_of(p["_id"])
     status = badge("ACTIVE", "green") if p["active"] != "no" else badge("INACTIVE", "grey")
     c1, c2 = st.columns(2)
     c1.markdown(_field("Name", html.escape(f"{p['first_name']} {p['last_name']}"))
                 + _field("Relation", badge((p["relation"] or "Parent").upper(), "blue"))
                 + _field("Email", html.escape(p["email"] or "—")), unsafe_allow_html=True)
-    c2.markdown(_field("Username", html.escape(p["username"] or "No login yet")) + _field("Status", status)
-                + _field("Children", html.escape(", ".join(f"{k['first_name']} {k['last_name']} ({k['class']})"
+    c2.markdown((_field("Username", html.escape(p["username"] or "No login yet")) if login else "")
+                + _field("Status", status) + _field("Children", html.escape(", ".join(f"{k['first_name']} {k['last_name']} ({k['class']})"
                                                            for k in kids) or "None linked")),
                 unsafe_allow_html=True)
     st.caption("🔒 Parents never see survey answers. They only see participation and grouped class results.")
@@ -1342,9 +1317,7 @@ def parents_section():
         "Relation": view["relation"] if len(view) else [], "Email": view["email"] if len(view) else [],
         "Children": view["children"] if len(view) else [],
         "Status": view["active"].map(lambda a: "Inactive" if a == "no" else "Active") if len(view) else [],
-        "Username": view["username"] if len(view) else [],
     })
-    export = password_bar("parents", export, view["_id"] if len(view) else [])
     export_buttons(export, "Parents", "parents")
     page = paginate(view, "parents")
 
@@ -1375,33 +1348,7 @@ def parents_section():
             if a4.button(":material/delete:", key=f"pdel_{p['_id']}", help="Delete"):
                 delete_parent_dialog(p)
 
-    st.divider()
-    with st.expander(":material/key: Parent logins"):
-        missing = int((parents["username"] == "").sum()) if len(parents) else 0
-        c1, c2 = st.columns(2)
-        with c1:
-            if missing == 0:
-                st.success("All parents have a login.")
-            else:
-                st.info(f"{missing} parent(s) do not have a login yet.")
-                if st.button("Create missing logins", key="create_parent_logins"):
-                    st.session_state["logins_parents"] = parent_logins()
-                    st.rerun()
-        with c2:
-            sure = st.checkbox("I understand: all old parent passwords will stop working", key="sure_parents")
-            if st.button(":material/refresh: Reset all parent logins", disabled=not sure, key="reset_parent_logins"):
-                st.session_state["logins_parents"] = parent_logins(reset=True)
-                st.rerun()
-        new = st.session_state.get("logins_parents")
-        if new is not None and len(new):
-            st.warning(f"🔑 {len(new)} new logins. Download the list now. Passwords cannot be shown again.")
-            st.download_button(":material/download: Download login list (CSV)", new.to_csv(index=False).encode("utf-8-sig"),
-                               file_name="visionmapp_parent_logins.csv", mime="text/csv", key="dl_parents")
-            st.dataframe(new, hide_index=True)
-            if st.button(":material/check_circle: I saved the list", key="saved_parents"):
-                st.session_state.pop("logins_parents", None)
-                st.rerun()
-
+    st.caption("Usernames, passwords and logins are managed in Settings → Parents.")
     with st.expander(":material/flag: Support plans visible to parents"):
         st.caption("Teachers write action plans after reading the feedback. Only the plans you switch on are "
                    "shown to the parents of that class. Teacher-only notes and AI analysis are never shown.")
@@ -1417,6 +1364,36 @@ def parents_section():
             if vis != bool(p["visible_to_parents"]):
                 set_plan_visible(p["id"], vis)
                 st.rerun()
+
+
+
+
+def parent_login_tools(parents):
+    """Create missing parent logins or reset all of them (used in Settings)."""
+    missing = int((parents["username"] == "").sum()) if len(parents) else 0
+    c1, c2 = st.columns(2)
+    with c1:
+        if missing == 0:
+            st.success("All parents have a login.")
+        else:
+            st.info(f"{missing} parent(s) do not have a login yet.")
+            if st.button("Create missing logins", key="create_parent_logins"):
+                st.session_state["logins_parents"] = parent_logins()
+                st.rerun()
+    with c2:
+        sure = st.checkbox("I understand: all old parent passwords will stop working", key="sure_parents")
+        if st.button(":material/refresh: Reset all parent logins", disabled=not sure, key="reset_parent_logins"):
+            st.session_state["logins_parents"] = parent_logins(reset=True)
+            st.rerun()
+    new = st.session_state.get("logins_parents")
+    if new is not None and len(new):
+        st.warning(f"🔑 {len(new)} new logins. Download the list now. Passwords cannot be shown again.")
+        st.download_button(":material/download: Download login list (CSV)", new.to_csv(index=False).encode("utf-8-sig"),
+                           file_name="visionmapp_parent_logins.csv", mime="text/csv", key="dl_parents")
+        st.dataframe(new, hide_index=True)
+        if st.button(":material/check_circle: I saved the list", key="saved_parents"):
+            st.session_state.pop("logins_parents", None)
+            st.rerun()
 
 
 # =====================================================================
@@ -1781,61 +1758,24 @@ def access_logs_section():
         st.info("No log entries match these filters.")
 
 
-# ---------------- Settings ----------------
-def settings_section():
-    page_title("Settings", "⚙️")
-    if st.session_state.get("settings_msg"):
-        st.success(st.session_state.pop("settings_msg"), icon=":material/check_circle:")
-    a, b = st.columns(2, gap="large")
-    with a.container(border=True):
-        st.markdown("#### :material/apartment: School")
-        with st.form("school_form"):
-            name = st.text_input("School name", value=school_name(), max_chars=80,
-                                 help="Shown at the top of every page. The product name stays VisionMap AI.")
-            st.text_input("Academic year", value=ACADEMIC_YEAR, disabled=True,
-                          help="Set per class on the Classes page.")
-            if st.form_submit_button(":material/save: Save", type="primary"):
-                if name.strip():
-                    set_setting("school_name", name.strip())
-                    st.session_state["settings_msg"] = "School name saved."
-                    st.rerun()
-                else:
-                    st.error("Please write the school name.")
-    with b.container(border=True):
-        st.markdown("#### :material/auto_awesome: AI assistant")
-        on = st.toggle("AI is on" if ai_switched_on() else "AI is off", value=ai_switched_on(), key="set_ai")
-        if on != ai_switched_on():
-            set_setting("ai_enabled", "1" if on else "0")
-            st.rerun()
-        st.caption("The AI only explains numbers the app calculated. When it is off, everything else keeps working.")
-    c, d = st.columns(2, gap="large")
-    with c.container(border=True):
-        st.markdown("#### :material/shield: Privacy rules")
-        st.markdown("- Answers are stored **without names**.\n- Results are hidden below **5 responses**.\n"
-                    "- Teachers and parents never see single answers.\n- Opening single answers is **logged**.")
-    with d.container(border=True):
-        st.markdown("#### :material/info: About")
-        st.markdown(f"**Product:** {BRAND}  \n**School:** {html.escape(school_name())}  \n"
-                    "**Data:** sample data for the competition prototype  \n"
-                    "**Admin password:** changed only in `.streamlit/secrets.toml`")
-
-
 # ---------------- Admin menu (left sidebar) ----------------
 MENU = {
     "OVERVIEW": ["Dashboard", "Analytics", "AI Insights", "Reports"],
     "RECORDS": ["Students", "Parents", "Teachers", "Classes", "Surveys"],
-    "SYSTEM": ["Notifications", "Archive", "Access Logs", "Settings"],
+    "SYSTEM": ["Notifications", "Archive", "Access Logs"],
+    "ACCOUNT": ["My Account", "Settings"],
 }
 ICONS = {"Dashboard": ":material/dashboard:", "Analytics": ":material/insights:", "AI Insights": ":material/auto_awesome:",
          "Reports": ":material/description:", "Students": ":material/school:", "Parents": ":material/family_restroom:",
          "Teachers": ":material/person:", "Classes": ":material/meeting_room:", "Surveys": ":material/assignment:",
          "Notifications": ":material/notifications:", "Archive": ":material/inventory_2:",
-         "Access Logs": ":material/shield:", "Settings": ":material/settings:"}
+         "Access Logs": ":material/shield:", "My Account": ":material/account_circle:",
+         "Settings": ":material/settings:"}
 SECTIONS = {
     "Dashboard": dashboard_section, "Analytics": analytics_section, "AI Insights": ai_insights_section, "Reports": reports_section, "Students": students_section,
     "Parents": parents_section, "Classes": classes_section, "Notifications": notifications_section,
     "Teachers": teachers_section, "Surveys": surveys_section, "Archive": history_section,
-    "Access Logs": access_logs_section, "Settings": settings_section,
+    "Access Logs": access_logs_section, "My Account": my_account_section, "Settings": settings_section,
 }
 
 

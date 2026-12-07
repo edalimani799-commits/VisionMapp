@@ -24,7 +24,8 @@ LOGIN_KEYS = ["parent_user", "parent_version", "host_ok", "teacher_user", "teach
 def logged_in_name(role):
     """Returns the name of the logged-in user for this role, or None if nobody is logged in."""
     if role == "Admin" and st.session_state.get("host_ok"):
-        return "Admin User"
+        from utils.storage import admin_profile
+        return admin_profile()["full_name"]
     for r, key, path, cols in [("Teacher", "teacher_user", TEACHERS_FILE, TEACHER_COLS),
                                ("Student", "student_user", STUDENTS_FILE, STUDENT_COLS)]:
         if role == r and st.session_state.get(key):
