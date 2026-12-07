@@ -3,7 +3,7 @@ import secrets
 
 import streamlit as st
 
-from app_pages.common import forgot_password_box, messages_box
+from app_pages.common import ask_for_help_box, forgot_password_box, messages_box
 from utils.styles import topbar, welcome_banner
 import pandas as pd
 from datetime import datetime, timedelta
@@ -11,7 +11,7 @@ from datetime import datetime, timedelta
 from utils.auth import check_password
 from utils.config import (
     COMPLETION_COLS, COMPLETIONS_FILE, DEFAULT_QUESTIONS, HELP_COLS, HELP_FILE,
-    MAX_ANSWER_CHARS, QUESTION_BANK, RESPONSE_COLS, RESPONSES_FILE,
+    MAX_ANSWER_CHARS, QUESTION_BANK, RESPONSE_COLS, RESPONSES_FILE, SUBJECTS,
     STUDENTS_FILE, STUDENT_COLS, SURVEY_COLS, SURVEYS_FILE,
     TEACHERS_FILE, TEACHER_COLS,
 )
@@ -151,6 +151,7 @@ def student_page():
     st.info("🔒 Your answers are anonymous. Your teacher and the school only see grouped results. "
             "Your name is only shared if you ask for help.")
     messages_box("student", me["_id"])
+    ask_for_help_box(me["_id"], SUBJECTS)
 
     # ---- Show the answer code right after submitting ----
     if st.session_state.get("last_code"):

@@ -156,7 +156,7 @@ def main():
         for n, (stid, cid, sbid, sid, day) in enumerate(recent[:4]):
             conn.execute(
                 "INSERT INTO help_requests (student_id, class_id, subject_id, survey_id, created_on, status) "
-                "VALUES (?, ?, ?, ?, ?, ?)", (stid, cid, sbid, sid, day, "handled" if n == 3 else "open"))
+                "VALUES (?, ?, ?, ?, ?, ?)", (stid, cid, sbid, sid, day, "resolved" if n == 3 else "new"))
 
         conn.execute("INSERT INTO audit_log (actor, action, details) VALUES ('system', 'make_demo', ?)",
                      (f"{n_responses} demo responses",))

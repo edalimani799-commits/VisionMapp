@@ -26,11 +26,11 @@ from utils.storage import (
     all_parents, link_parent, parent_link_counts, parents_of, unlink_parent, use_generic_demo_names,
     add_assignment, assignment_counts, assignments_of, remove_assignment,
     academic_year_text, delete_class, load_classes, save_class,
-    answer_password_request, dismiss_password_request, open_password_requests, send_message, sent_messages,
     student_id_by_label, class_sizes, completions_by_survey_class, all_action_plans, set_plan_visible,
     saved_passwords, RELATIONS, children_of, delete_parent, load_parents, parent_logins, reset_parent_password, save_parent,
     get_setting, set_setting, log_answers_view, check_admin_password, admin_profile,
 )
+from app_pages.notifications_admin import notification_count, notifications_section
 from app_pages.analytics import analytics_section
 from app_pages.surveys_admin import ai_insights_section, surveys_section
 from app_pages.settings_admin import my_account_section, settings_section
@@ -365,7 +365,7 @@ def dashboard_section():
     published = surveys[(surveys["status"] == "published")
                         & ((surveys["deadline"] == "") | (surveys["deadline"] >= now_str))]
     drafts = surveys[surveys["status"] == "draft"]
-    open_helps = helps[helps["status"] == "open"]
+    open_helps = helps[helps["status"] == "new"]
     new_helps = len(this_period(helps, "date"))
 
     # ---- Colourful number cards (all numbers come from the database) ----
@@ -506,8 +506,8 @@ def dashboard_section():
                     st.markdown(card(h["subject"], h["date"], h["student"],
                                      "Asked for extra help. The school may contact this student."),
                                 unsafe_allow_html=True)
-                    if st.button(":material/check_circle: Mark as handled", key=f"help_{i}"):
-                        helps.at[i, "status"] = "handled"
+                    if st.button(":material/check_circle: Mark as resolved", key=f"help_{i}"):
+                        helps.at[i, "status"] = "resolved"
                         save_data(helps, HELP_FILE)
                         st.rerun()
 
@@ -1550,122 +1550,7 @@ def classes_section():
                "set it to Inactive instead.")
 
 
-# =====================================================================
-#  NOTIFICATIONS (Admin): password requests, help requests, survey activity
-# =====================================================================
-@st.dialog("✉️ Send a message", width="large")
-def message_dialog(role, person_id, name, title=""):
-    st.markdown(f"To: **{html.escape(name)}** ({role})")
-    t = st.text_input("Title *", value=title, key="msg_title")
-    body = st.text_area("Message *", max_chars=1000, key="msg_body",
-                        placeholder="e.g. Your teacher will help you with fractions on Monday in the library.")
-    st.caption("The message appears in their Notifications. It never contains survey answers.")
-    if st.button("Send", type="primary", key="msg_send"):
-        try:
-            send_message(role, person_id, t, body)
-            st.session_state["notif_msg"] = f"Message sent to {name}."
-            st.rerun()
-        except NotAllowed as problem:
-            st.error(str(problem))
-
-
-def notification_count():
-    helps = load_data(HELP_FILE, HELP_COLS)
-    return len(open_password_requests()) + int((helps["status"] == "open").sum())
-
-
-def notifications_section():
-    page_title("Notifications", "🔔")
-    if st.session_state.get("notif_msg"):
-        st.success(st.session_state.pop("notif_msg"))
-    pw_requests = open_password_requests()
-    helps = load_data(HELP_FILE, HELP_COLS)
-    open_helps = helps[helps["status"] == "open"]
-    surveys = load_data(SURVEYS_FILE, SURVEY_COLS)
-    now_s = datetime.now().strftime("%Y-%m-%d %H:%M")
-    soon_s = (datetime.now() + timedelta(hours=24)).strftime("%Y-%m-%d %H:%M")
-    live = surveys[(surveys["status"] == "published") & ((surveys["deadline"] == "") | (surveys["deadline"] >= now_s))]
-    closing = live[(live["deadline"] != "") & (live["deadline"] <= soon_s)]
-    drafts = surveys[surveys["status"] == "draft"]
-    stat_cards([
-        (len(pw_requests), "Password requests", "orange", "🔑"),
-        (len(open_helps), "Help requests", "red", "🆘"),
-        (len(live), "Active surveys", "blue", "📝"),
-        (len(closing), "Closing in 24 h", "purple", "⏰"),
-    ])
-
-    # ---- 1. Forgot password ----
-    st.markdown("#### 🔑 Password requests")
-    if not pw_requests:
-        st.success("No password requests.")
-    for r in pw_requests:
-        with st.container(key=f"vm_row_pw{r['id']}"):
-            c = st.columns([3, 1.4, 2, 2.6], vertical_alignment="center")
-            c[0].markdown(f"**{html.escape(r['name'])}** · @{html.escape(r['username'])}")
-            c[1].markdown(badge(r["role"].upper(), "blue"), unsafe_allow_html=True)
-            c[2].caption(f"Asked {r['created_at'][:16]}")
-            b1, b2 = c[3].columns(2)
-            if b1.button(":material/key: New password", key=f"pwnew_{r['id']}"):
-                st.session_state["answered_pw"] = answer_password_request(r["id"])
-                st.rerun()
-            if b2.button("Dismiss", key=f"pwdis_{r['id']}"):
-                dismiss_password_request(r["id"])
-                st.rerun()
-    if st.session_state.get("answered_pw"):
-        name, user, pw = st.session_state["answered_pw"]
-        st.warning(f"New login for **{html.escape(name)}** · Username: `{user}` · Password: `{pw}`")
-        st.caption("Give it to the person. It is also kept in the password safe (🔑 Show usernames & passwords).")
-        if st.button(":material/check_circle: Done", key="answered_pw_done"):
-            st.session_state.pop("answered_pw", None)
-            st.rerun()
-
-    # ---- 2. Help requests ----
-    st.markdown("#### 🆘 Help requests")
-    st.caption("These students asked for extra help. Their survey answers are never shown.")
-    if open_helps.empty:
-        st.success("No open help requests.")
-    for i, h in open_helps.iterrows():
-        with st.container(key=f"vm_row_help{h['_id']}"):
-            c = st.columns([3, 1.6, 1.6, 2.6], vertical_alignment="center")
-            c[0].markdown(f"**{html.escape(h['student'])}**")
-            c[1].markdown(badge(h["subject"] or "—", "purple"), unsafe_allow_html=True)
-            c[2].caption(f"Asked {h['date']}")
-            b1, b2 = c[3].columns(2)
-            sid = student_id_by_label(h["student"])
-            if b1.button(":material/mail: Message", key=f"hmsg_{h['_id']}", disabled=sid is None):
-                message_dialog("student", sid, h["student"], f"About your help request ({h['subject']})")
-            if b2.button(":material/check_circle: Handled", key=f"hdone_{h['_id']}"):
-                helps.at[i, "status"] = "handled"
-                save_data(helps, HELP_FILE)
-                st.rerun()
-
-    # ---- 3. Survey activity ----
-    st.markdown("#### 📝 Survey activity")
-    if live.empty and drafts.empty:
-        st.info("No active or draft surveys.")
-    done = completions_by_survey_class()
-    sizes = class_sizes()
-    for _, s in live.iterrows():
-        cls = [c for c in str(s["classes"]).split(",") if c]
-        expected = sum(sizes.get(c, 0) for c in cls)
-        answered = sum(done.get((s["survey_id"], c), 0) for c in cls)
-        pct = round(answered / expected * 100) if expected else 0
-        warn = " ⏰ **closes within 24 hours**" if s["deadline"] and s["deadline"] <= soon_s else ""
-        st.markdown(f"**{html.escape(s['title'])}** · {html.escape(s['subject'])} · "
-                    f"{answered}/{expected} {'student' if expected == 1 else 'students'} answered ({pct}%){warn}")
-        st.progress(min(pct, 100) / 100)
-    if len(drafts):
-        st.caption(f"📝 {len(drafts)} draft survey(s) are not published yet (Surveys page).")
-
-    # ---- 4. Sent messages ----
-    with st.expander(":material/send: Sent messages"):
-        sent = sent_messages()
-        if not sent:
-            st.info("No messages sent yet.")
-        for m in sent:
-            seen = "✅ read" if m["is_read"] else "🔵 not read yet"
-            st.markdown(f"**{html.escape(m['title'])}** → {html.escape(m['to_name'])} · "
-                        f"{m['created_at'][:16]} · {seen}")
+# Notifications (Admin) are in app_pages/notifications_admin.py (Notification Center, 7 Dec)
 
 
 def reports_section():

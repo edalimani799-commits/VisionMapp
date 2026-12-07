@@ -122,7 +122,11 @@ CREATE TABLE IF NOT EXISTS help_requests (
     subject_id INTEGER REFERENCES subjects(id),
     survey_id  TEXT REFERENCES surveys(id) ON DELETE SET NULL,
     created_on TEXT NOT NULL,
-    status     TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'handled'))
+    status     TEXT NOT NULL DEFAULT 'new' CHECK (status IN ('new', 'in_progress', 'resolved', 'closed')),
+    category   TEXT NOT NULL DEFAULT 'Academic Support',
+    description TEXT NOT NULL DEFAULT '',
+    priority   TEXT NOT NULL DEFAULT 'Normal' CHECK (priority IN ('Low', 'Normal', 'High')),
+    updated_at TEXT
 );
 
 CREATE TABLE IF NOT EXISTS action_plans (
@@ -182,7 +186,8 @@ CREATE TABLE IF NOT EXISTS password_requests (
     role       TEXT NOT NULL CHECK (role IN ('student', 'teacher', 'parent')),
     username   TEXT NOT NULL,
     created_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
-    status     TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'handled', 'dismissed'))
+    status     TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'approved', 'rejected', 'completed')),
+    updated_at TEXT
 );
 
 -- messages from the Admin to a student, teacher or parent (shown in their Notifications)
@@ -228,7 +233,13 @@ CREATE TABLE IF NOT EXISTS messages (
     title      TEXT NOT NULL,
     body       TEXT NOT NULL,
     created_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
-    is_read    INTEGER NOT NULL DEFAULT 0
+    is_read    INTEGER NOT NULL DEFAULT 0,
+    category   TEXT NOT NULL DEFAULT 'General Announcement',
+    priority   TEXT NOT NULL DEFAULT 'Normal',
+    sender     TEXT NOT NULL DEFAULT 'School Admin',
+    batch_id   TEXT,                 -- one id for a message sent to a group (class, all students ...)
+    batch_label TEXT,                -- e.g. "Class 1A (students)"
+    read_at    TEXT
 );
 
 -- limited record of deleted accounts (name can be removed -> "Deleted Student")
@@ -344,6 +355,31 @@ def init_db(path=DB_PATH):
                 conn.execute(f"INSERT INTO {table} ({cols}) SELECT {cols} FROM {table}_old")
                 conn.execute(f"DROP TABLE {table}_old")
                 conn.execute("PRAGMA foreign_keys = ON")
+        # Notification Center (7 Dec): new statuses for requests, categories for help and messages
+        mcols = [r["name"] for r in conn.execute("PRAGMA table_info(messages)")]
+        for col, kind in (("category", "TEXT NOT NULL DEFAULT 'General Announcement'"),
+                          ("priority", "TEXT NOT NULL DEFAULT 'Normal'"),
+                          ("sender", "TEXT NOT NULL DEFAULT 'School Admin'"), ("batch_id", "TEXT"),
+                          ("batch_label", "TEXT"), ("read_at", "TEXT")):
+            if col not in mcols:
+                conn.execute(f"ALTER TABLE messages ADD COLUMN {col} {kind}")
+        for table, marker, mapping in (
+                ("password_requests", "'pending'", {"open": "pending", "handled": "completed", "dismissed": "rejected"}),
+                ("help_requests", "'in_progress'", {"open": "new", "handled": "resolved"})):
+            sql = conn.execute("SELECT sql FROM sqlite_master WHERE name = ?", (table,)).fetchone()[0]
+            if marker not in sql:
+                old_cols = [r["name"] for r in conn.execute(f"PRAGMA table_info({table})")]
+                conn.execute("PRAGMA foreign_keys = OFF")
+                conn.execute(f"ALTER TABLE {table} RENAME TO {table}_old")
+                conn.executescript(SCHEMA)
+                cols = ", ".join(c for c in old_cols if c != "status")
+                case = "CASE status " + " ".join(f"WHEN '{a}' THEN '{b}'" for a, b in mapping.items()) + \
+                       f" ELSE '{list(mapping.values())[0]}' END"
+                conn.execute(f"INSERT INTO {table} ({cols}, status) SELECT {cols}, {case} FROM {table}_old")
+                conn.execute(f"DROP TABLE {table}_old")
+                conn.execute("PRAGMA foreign_keys = ON")
+        conn.execute("UPDATE help_requests SET description = 'Asked for extra help after a survey.' "
+                     "WHERE description = '' AND survey_id IS NOT NULL")
         if not conn.execute("SELECT 1 FROM question_bank").fetchone():
             for category, text, kind, options in SEED_QUESTIONS:
                 conn.execute("INSERT INTO question_bank (category, text, type, options) VALUES (?, ?, ?, ?)",

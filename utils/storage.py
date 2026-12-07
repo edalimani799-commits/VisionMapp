@@ -311,7 +311,7 @@ def _save_responses(conn, df):
 def _save_help(conn, df):
     students = _student_ids(conn)
     for r in _rows(df):
-        status = r.get("status") if r.get("status") in ("open", "handled") else "open"
+        status = r.get("status") if r.get("status") in ("new", "in_progress", "resolved", "closed") else "new"
         if r["_id"]:
             conn.execute("UPDATE help_requests SET status = ? WHERE id = ?", (status, int(r["_id"])))
         elif students.get(r.get("student", "")):
@@ -1186,91 +1186,7 @@ def delete_class(class_id, actor="host"):
 ROLE_TABLES = {"student": "students", "teacher": "teachers", "parent": "parents"}
 
 
-def request_password(role, username):
-    """'Forgot your password?' A request is only stored when the account exists,
-    but the person always sees the same answer (so nobody can test usernames)."""
-    username = username.strip().lower()
-    table = ROLE_TABLES.get(role)
-    if not table or not username:
-        return
-
-    def action(conn):
-        if conn.execute(f"SELECT 1 FROM {table} WHERE username = ?", (username,)).fetchone() and not \
-           conn.execute("SELECT 1 FROM password_requests WHERE role = ? AND username = ? AND status = 'open'",
-                        (role, username)).fetchone():
-            conn.execute("INSERT INTO password_requests (role, username) VALUES (?, ?)", (role, username))
-    _run(action)
-
-
-def open_password_requests():
-    conn = get_conn()
-    out = []
-    for r in conn.execute("SELECT * FROM password_requests WHERE status = 'open' ORDER BY id DESC").fetchall():
-        p = conn.execute(f"SELECT id, first_name, last_name FROM {ROLE_TABLES[r['role']]} WHERE username = ?",
-                         (r["username"],)).fetchone()
-        if p:
-            out.append({**dict(r), "person_id": p["id"], "name": f"{p['first_name']} {p['last_name']}"})
-    conn.close()
-    return out
-
-
-def answer_password_request(request_id, actor="host"):
-    """Makes a new password for the person who asked. Returns (name, username, password)."""
-    req = next((r for r in open_password_requests() if r["id"] == int(request_id)), None)
-    if req is None:
-        raise NotAllowed("This request was already handled.")
-    if req["role"] == "parent":
-        username, password = reset_parent_password(req["person_id"])
-    else:
-        password = reset_password(ROLE_TABLES[req["role"]], req["person_id"])
-        username = req["username"]
-
-    def action(conn):
-        conn.execute("UPDATE password_requests SET status = 'handled' WHERE id = ?", (int(request_id),))
-    _run(action)
-    return req["name"], username, password
-
-
-def dismiss_password_request(request_id):
-    def action(conn):
-        conn.execute("UPDATE password_requests SET status = 'dismissed' WHERE id = ?", (int(request_id),))
-    _run(action)
-
-
-def send_message(to_role, to_id, title, body, actor="host"):
-    if not title.strip() or not body.strip():
-        raise NotAllowed("Please write a title and a message.")
-
-    def action(conn):
-        conn.execute("INSERT INTO messages (to_role, to_id, title, body) VALUES (?, ?, ?, ?)",
-                     (to_role, int(to_id), title.strip(), body.strip()))
-        log_action(conn, actor, "send_message", to_role, to_id)  # the text itself is not logged
-    _run(action)
-
-
-def messages_for(role, person_id):
-    conn = get_conn()
-    rows = conn.execute("SELECT * FROM messages WHERE to_role = ? AND to_id = ? ORDER BY id DESC",
-                        (role, int(person_id))).fetchall()
-    conn.close()
-    return [dict(r) for r in rows]
-
-
-def mark_message_read(message_id):
-    def action(conn):
-        conn.execute("UPDATE messages SET is_read = 1 WHERE id = ?", (int(message_id),))
-    _run(action)
-
-
-def sent_messages(limit=30):
-    conn = get_conn()
-    out = []
-    for m in conn.execute("SELECT * FROM messages ORDER BY id DESC LIMIT ?", (limit,)).fetchall():
-        p = conn.execute(f"SELECT first_name, last_name FROM {ROLE_TABLES[m['to_role']]} WHERE id = ?",
-                         (m["to_id"],)).fetchone()
-        out.append({**dict(m), "to_name": f"{p['first_name']} {p['last_name']}" if p else "Deleted account"})
-    conn.close()
-    return out
+# Password requests, help requests and messages are in utils/notifications.py (Notification Center, 7 Dec).
 
 
 def student_id_by_label(label):
