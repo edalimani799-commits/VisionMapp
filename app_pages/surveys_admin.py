@@ -1293,6 +1293,7 @@ def _ai_panel(r, answered, insight, button=True):
         _insight_cards(insight["text"])
         st.caption(f"Created {insight['created_at']} · {insight['model']} · The numbers come from the app; "
                    "the AI only explains them and can make mistakes.")
+        st.caption(":material/send: Teachers only see an analysis after you send it: Notifications → Teacher Reports.")
     else:
         st.caption("No AI insight for this survey yet.")
     if button and st.button(":material/refresh: Create a new AI insight" if insight else

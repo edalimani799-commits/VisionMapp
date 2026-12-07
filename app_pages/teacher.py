@@ -5,6 +5,7 @@ import plotly.express as px
 import streamlit as st
 
 from app_pages.common import forgot_password_box, messages_box
+from utils.notifications import latest_shared_insights
 from utils.styles import plural, topbar, welcome_banner
 
 from reports import ai_conclusion, class_breakdown, mind_map, smart_summary, teacher_pdf
@@ -13,7 +14,7 @@ from utils.config import (
     QUESTION_BANK, RESPONSE_COLS, RESPONSES_FILE, SURVEYS_FILE, SURVEY_COLS, TEACHERS_FILE, TEACHER_COLS,
 )
 from utils.storage import (
-    NotAllowed, action_plans, add_action_plan, class_sizes, completions_by_survey_class, latest_insights,
+    NotAllowed, action_plans, add_action_plan, class_sizes, completions_by_survey_class,
     load_data, session_ok, survey_state, teacher_classes,
 )
 
@@ -94,7 +95,7 @@ def teacher_page():
     my_surveys["state"] = [survey_state(r, now_s) for _, r in my_surveys.iterrows()]
     my_surveys = my_surveys[my_surveys["classes"].apply(
         lambda c: any(x in my_classes for x in str(c).split(",")))]
-    saved_ai = latest_insights()
+    saved_ai = latest_shared_insights()  # only AI reports the Admin reviewed and sent
     done = completions_by_survey_class()
     sizes = class_sizes()
 
@@ -136,8 +137,8 @@ def notifications(my_surveys, participation, saved_ai, now_s):
                 notes.append(f"📉 Low participation in **{s['title']}**: {answered} of {plural(expected, 'student')} "
                              "answered. A short reminder in class may help.")
         info = saved_ai.get(s["survey_id"])
-        if info and info["created_at"][:10] >= week_ago:
-            notes.append(f"🤖 New AI insight for **{s['title']}** (see My Surveys).")
+        if info and (info.get("shared_at") or info["created_at"])[:10] >= week_ago:
+            notes.append(f"🤖 New AI report for **{s['title']}** (see My Surveys).")
     with st.expander(f":material/notifications: Notifications ({len(notes)})", expanded=bool(notes)):
         if not notes:
             st.caption("Nothing new right now.")
@@ -243,7 +244,7 @@ def survey_list(my_row, my_surveys, mine, participation, saved_ai, class_choice,
                 st.caption(f"Created {info['created_at']} · Numbers are calculated by the app; "
                            "the AI only explains them and can make mistakes.")
             else:
-                st.caption("No AI analysis yet. The school creates one when the survey has enough responses.")
+                st.caption("No AI report yet. The school sends one after the survey has enough responses.")
 
             # ---- action plan for this survey (T2) ----
             st.markdown("**🎯 My action plan**")

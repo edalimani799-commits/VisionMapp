@@ -37,6 +37,7 @@ HELP_CATEGORIES = ["Academic Support", "Technical Problem", "Account Problem", "
 PRIORITIES = ["Low", "Normal", "High"]
 MESSAGE_CATEGORIES = ["General Announcement", "Password Request Response", "Help Request Response",
                       "Academic Announcement", "Survey Reminder", "Important Notice"]
+AI_REPORT = "AI Report"  # only made by send_teacher_report (not chosen by hand)
 
 
 def _now():
@@ -339,3 +340,97 @@ def pending_students(survey_id, class_name):
     return [("student", r["id"]) for r in rows]
 
 
+
+
+# =====================================================================
+#  TEACHER REPORTS: AI analysis -> Admin reviews -> sent to that survey's teacher only
+# =====================================================================
+MIN_REPORT = 5  # same privacy rule as everywhere: fewer than 5 responses -> no report
+
+
+def teacher_report_rows():
+    """One row per survey (not drafts) with responses, the newest AI analysis and its sharing state."""
+    conn = get_conn()
+    rows = conn.execute(
+        "SELECT s.id AS survey_id, s.title, COALESCE(s.topic, '') AS topic, COALESCE(sb.name, '') AS subject, "
+        "s.status, s.created_at, s.teacher_id, COALESCE(t.first_name || ' ' || t.last_name, '') AS teacher, "
+        "COALESCE(t.active, 0) AS teacher_active, "
+        "(SELECT GROUP_CONCAT(c.name, ', ') FROM survey_classes sc JOIN classes c ON c.id = sc.class_id "
+        " WHERE sc.survey_id = s.id) AS classes, "
+        "(SELECT COUNT(*) FROM responses r WHERE r.survey_id = s.id) AS responses, "
+        "a.id AS insight_id, a.created_at AS analysed_at, a.shared_at, a.shared_batch, "
+        "(SELECT MAX(b.shared_at) FROM ai_insights b WHERE b.survey_id = s.id) AS last_shared, "
+        "(SELECT MIN(m.is_read) FROM messages m WHERE m.batch_id = "
+        " (SELECT b.shared_batch FROM ai_insights b WHERE b.survey_id = s.id AND b.shared_at IS NOT NULL "
+        "  ORDER BY b.id DESC LIMIT 1)) AS read "
+        "FROM surveys s LEFT JOIN subjects sb ON sb.id = s.subject_id LEFT JOIN teachers t ON t.id = s.teacher_id "
+        "LEFT JOIN ai_insights a ON a.id = (SELECT MAX(id) FROM ai_insights b WHERE b.survey_id = s.id) "
+        "WHERE s.status != 'draft' ORDER BY s.created_at DESC").fetchall()
+    conn.close()
+    out = []
+    for r in rows:
+        r = dict(r)
+        if r["responses"] < MIN_REPORT:
+            r["state"] = "too_few"
+        elif not r["insight_id"]:
+            r["state"] = "not_analysed"
+        elif not r["shared_at"]:
+            r["state"] = "ready"           # new (or newer) analysis, not sent yet
+        elif r["read"]:
+            r["state"] = "read"
+        else:
+            r["state"] = "sent"
+        out.append(r)
+    return out
+
+
+def send_teacher_report(survey_id, actor="host"):
+    """Sends the newest AI analysis of one survey to the teacher of that survey only (as a notification)."""
+    conn = get_conn()
+    try:
+        r = conn.execute(
+            "SELECT s.id, s.title, COALESCE(s.topic, '') AS topic, COALESCE(sb.name, '') AS subject, s.teacher_id, "
+            "t.active, (SELECT COUNT(*) FROM responses x WHERE x.survey_id = s.id) AS n, "
+            "(SELECT GROUP_CONCAT(c.name, ', ') FROM survey_classes sc JOIN classes c ON c.id = sc.class_id "
+            " WHERE sc.survey_id = s.id) AS classes "
+            "FROM surveys s LEFT JOIN subjects sb ON sb.id = s.subject_id LEFT JOIN teachers t ON t.id = s.teacher_id "
+            "WHERE s.id = ?", (survey_id,)).fetchone()
+        a = conn.execute("SELECT id, text FROM ai_insights WHERE survey_id = ? ORDER BY id DESC LIMIT 1",
+                         (survey_id,)).fetchone()
+    finally:
+        conn.close()
+    if r is None:
+        raise NotAllowed("This survey does not exist any more.")
+    if not r["teacher_id"] or not r["active"]:
+        raise NotAllowed("This survey has no active teacher. Assign a teacher first.")
+    if r["n"] < MIN_REPORT:
+        raise NotAllowed(f"At least {MIN_REPORT} responses are needed for a report (student privacy).")
+    if a is None:
+        raise NotAllowed("There is no AI analysis for this survey yet. Create it first.")
+    batch = secrets.token_hex(6)
+    title = f"AI report: {r['title']}"
+    body = (f"Subject: {r['subject']} · Topic: {r['topic'] or '—'} · Classes: {r['classes'] or '—'} · "
+            f"Based on {plural(r['n'], 'anonymous response')}.\n\n{a['text']}\n\n"
+            "Charts and your action plan: open “My Surveys” and choose this survey. "
+            "The numbers are calculated by the app; the AI only explains them and can make mistakes.")
+
+    def action(conn):
+        teacher = conn.execute("SELECT first_name || ' ' || last_name AS n FROM teachers WHERE id = ?",
+                               (r["teacher_id"],)).fetchone()["n"]
+        conn.execute("INSERT INTO messages (to_role, to_id, title, body, category, priority, batch_id, batch_label) "
+                     "VALUES ('teacher', ?, ?, ?, ?, 'Normal', ?, ?)",
+                     (r["teacher_id"], title, body, AI_REPORT, batch, teacher))
+        conn.execute("UPDATE ai_insights SET shared_at = ?, shared_batch = ? WHERE id = ?", (_now(), batch, a["id"]))
+        log_action(conn, actor, "send_ai_report", "survey", survey_id, "AI report to teacher")
+    _run(action)
+    return r["title"]
+
+
+def latest_shared_insights():
+    """{survey_id: newest AI analysis the Admin has SENT to the teacher}. Teachers only see these."""
+    conn = get_conn()
+    rows = conn.execute(
+        "SELECT a.survey_id, a.text, a.model, a.created_at, a.shared_at FROM ai_insights a WHERE a.id = "
+        "(SELECT MAX(b.id) FROM ai_insights b WHERE b.survey_id = a.survey_id AND b.shared_at IS NOT NULL)").fetchall()
+    conn.close()
+    return {r["survey_id"]: dict(r) for r in rows}

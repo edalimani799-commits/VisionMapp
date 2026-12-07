@@ -38,6 +38,7 @@ def messages_box(role, person_id):
         for m in msgs[:30]:
             bg, fg = PRIORITY_COLOURS.get(m.get("priority") or "Normal", PRIORITY_COLOURS["Normal"])
             new = not m["is_read"]
+            report = m.get("category") == "AI Report"
             border = "4px solid #6C3FD1" if new else "1px solid #E3E7EF"
             dot = "<span style='color:#6C3FD1;font-size:.7rem;font-weight:800'>● NEW</span> " if new else ""
             st.markdown(
@@ -50,8 +51,13 @@ def messages_box(role, person_id):
                 f" · {html.escape(m.get('category') or 'General Announcement')} · "
                 f"<span style='background:{bg};color:{fg};border-radius:8px;padding:1px 7px;font-weight:700'>"
                 f"{html.escape(m.get('priority') or 'Normal')}</span></div>"
-                f"<div style='white-space:pre-wrap;font-size:.92rem;color:#172033'>{html.escape(m['body'])}</div></div>",
+                + ("<div style='font-size:.88rem;color:#3B4457'>📊 An AI analysis of your survey, reviewed by the "
+                   "school. Open it below.</div></div>" if report else
+                   f"<div style='white-space:pre-wrap;font-size:.92rem;color:#172033'>{html.escape(m['body'])}</div></div>"),
                 unsafe_allow_html=True)
+            if report and st.toggle(":material/auto_awesome: Open report", value=new, key=f"rep_{m['id']}"):
+                with st.container(border=True):  # (no expander here: expanders cannot be nested)
+                    st.markdown(m["body"])
             if new and st.button("Mark as read", key=f"read_{m['id']}"):
                 mark_message_read(m["id"], role, person_id)
                 st.rerun()

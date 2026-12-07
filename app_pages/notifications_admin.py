@@ -18,7 +18,8 @@ import streamlit as st
 from utils.config import CLASSES
 from utils.exports import export_buttons, paginate
 from utils.notifications import (
-    HELP_CATEGORIES, HELP_STATUSES, MESSAGE_CATEGORIES, PRIORITIES, approve_password_request, batch_recipients,
+    AI_REPORT, HELP_CATEGORIES, HELP_STATUSES, MESSAGE_CATEGORIES, send_teacher_report,
+    teacher_report_rows, PRIORITIES, approve_password_request, batch_recipients,
     help_requests, message_history, password_requests, pending_students, recipients, send_messages,
     set_password_request_status, survey_activity, update_help_request,
 )
@@ -33,7 +34,9 @@ HELP_LABEL = {"new": "New", "in_progress": "In Progress", "resolved": "Resolved"
 PRIO_BADGE = {"High": "red", "Normal": "blue", "Low": "grey"}
 ROLE_BADGE = {"student": "blue", "teacher": "purple", "parent": "pink"}
 SURVEY_BADGE = {"published": ("ACTIVE", "green"), "closed": ("CLOSED", "grey"), "archived": ("ARCHIVED", "dark")}
-TABS = ["pw", "help", "activity", "send"]
+TABS = ["pw", "help", "activity", "reports", "send"]
+REPORT_BADGE = {"too_few": ("UNDER 5 RESPONSES", "grey"), "not_analysed": ("NOT ANALYSED", "orange"),
+                "ready": ("READY TO REVIEW", "purple"), "sent": ("SENT", "blue"), "read": ("READ BY TEACHER", "green")}
 
 CSS = _html(f"""
 <style>
@@ -629,6 +632,144 @@ def _activity_panel():
 
 
 # =====================================================================
+#  4. TEACHER REPORTS: AI analysis -> the Admin reviews it -> sent to that survey's teacher only
+# =====================================================================
+def _survey_row(r):
+    return {"survey_id": r["survey_id"], "title": r["title"], "subject": r["subject"], "topic": r["topic"]}
+
+
+@st.dialog("AI report preview", width="large")
+def report_preview_dialog(r):
+    _guard()
+    from app_pages.surveys_admin import CSS as SURVEY_CSS, _insight_cards
+    from reports import teacher_pdf
+    from utils.storage import latest_insights, survey_responses
+    st.markdown(f"**{html.escape(r['title'])}** &nbsp;{badge(*REPORT_BADGE[r['state']])}", unsafe_allow_html=True)
+    st.markdown(_kv([("Teacher", r["teacher"]), ("Subject", r["subject"]), ("Topic", r["topic"]),
+                     ("Classes", r["classes"]), ("Responses", r["responses"]),
+                     ("AI analysis", (r["analysed_at"] or "")[:16])]), unsafe_allow_html=True)
+    info = latest_insights().get(r["survey_id"])
+    if not info:
+        st.info("No AI analysis yet.")
+        return
+    st.markdown(SURVEY_CSS, unsafe_allow_html=True)  # the coloured insight cards
+    _insight_cards(info["text"])
+    st.caption("🔒 Built only from anonymous, grouped answers. The numbers are calculated by the app; the AI only "
+               "explains them. Read it before you send it.")
+    data = survey_responses(r["survey_id"]).copy()
+    if "clarity" in data:
+        data["clarity"] = pd.to_numeric(data["clarity"], errors="coerce")
+    if "student" in data:
+        data = data.drop(columns=["student"])
+    try:
+        pdf = teacher_pdf(r["teacher"], r["subject"], r["classes"] or "All classes", data, [(r["title"], info)])
+        st.download_button(":material/picture_as_pdf: Download PDF report", pdf, mime="application/pdf",
+                           file_name=f"VisionMapAI_{r['title'][:30]}.pdf".replace(" ", "_"), key=f"rp_pdf_{r['survey_id']}")
+    except Exception:
+        st.caption("The PDF could not be created for this survey. The report itself can still be sent.")
+
+
+@st.dialog("Send AI report")
+def report_send_dialog(r):
+    _guard()
+    again = r["state"] in ("sent", "read")
+    st.markdown(f"**Send the AI report of “{html.escape(r['title'])}” to {html.escape(r['teacher'])}?**")
+    st.caption(("This teacher already received a report for this survey. " if again else "") +
+               "The report appears in the teacher's Notifications. Only this teacher receives it.")
+    c1, c2 = st.columns(2)
+    if c1.button("Cancel", use_container_width=True, key=f"rs_c_{r['survey_id']}"):
+        st.rerun()
+    if c2.button(":material/send: Send report", type="primary", use_container_width=True, key=f"rs_ok_{r['survey_id']}"):
+        try:
+            send_teacher_report(r["survey_id"])
+            st.session_state["nc_msg"] = ("ok", f"The AI report of “{r['title']}” was sent to {r['teacher']}.")
+            st.rerun()
+        except NotAllowed as problem:
+            st.error(str(problem))
+
+
+def _reports_panel():
+    from app_pages.surveys_admin import run_ai
+    from utils.ai import ai_ready
+    rows = pd.DataFrame(teacher_report_rows())
+    if rows.empty:
+        st.info("No published surveys yet. Reports appear here after students answer a survey.")
+        return
+    for col in ("analysed_at", "classes", "teacher", "topic", "subject", "shared_at"):
+        rows[col] = rows[col].fillna("").astype(str)
+    rows["insight_id"] = rows["insight_id"].fillna(0).astype(int)
+    n = rows["state"].value_counts().to_dict()
+    stat_cards([(n.get("ready", 0), "Ready to review", "purple", "sparkles", "AI analysis not sent yet"),
+                (n.get("not_analysed", 0), "Not analysed", "orange", "clock", "5+ responses, no AI yet"),
+                (n.get("sent", 0), "Sent", "blue", "send", "waiting to be read"),
+                (n.get("read", 0), "Read by teacher", "green", "check")])
+    st.caption("How it works: students answer → the AI analyses the anonymous results → you review the report → "
+               "you send it → the teacher reads it and writes an action plan. Each report goes only to the teacher "
+               "of that survey.")
+    with st.container(border=True):
+        f = st.columns([2, 1.4, 1.3, 1.6])
+        q = f[0].text_input("Search survey", placeholder="Title or topic…", key="tr_q")
+        teacher = f[1].selectbox("Teacher", ["All"] + sorted(t for t in rows["teacher"].unique() if t), key="tr_t")
+        subj = f[2].selectbox("Subject", ["All"] + sorted(rows["subject"].unique()), key="tr_s")
+        states = {"All": None, "Ready to review": "ready", "Not analysed": "not_analysed", "Sent": "sent",
+                  "Read by teacher": "read", "Under 5 responses": "too_few"}
+        state = f[3].selectbox("Report status", list(states), key="tr_state")
+    view = rows.copy()
+    if q:
+        view = view[(view["title"] + " " + view["topic"]).str.contains(q, case=False, regex=False)]
+    if teacher != "All":
+        view = view[view["teacher"] == teacher]
+    if subj != "All":
+        view = view[view["subject"] == subj]
+    if states[state]:
+        view = view[view["state"] == states[state]]
+    order = {"ready": 0, "not_analysed": 1, "sent": 2, "read": 3, "too_few": 4}
+    view = view.assign(o=view["state"].map(order)).sort_values(["o", "created_at"], ascending=[True, False])
+    export_buttons(pd.DataFrame({
+        "Survey": view["title"], "Teacher": view["teacher"], "Subject": view["subject"], "Classes": view["classes"],
+        "Responses": view["responses"], "AI analysis": view["analysed_at"].fillna("").str[:16],
+        "Report status": view["state"].map(lambda s: REPORT_BADGE[s][0].title())}), "Teacher reports", "nc_tr")
+    page = paginate(view, "nc_tr")
+    w = [2.2, 1.45, 1.05, 1.1, 0.95, 1.15, 1.5, 1.6]
+    _head("nc_tr", w, ["Survey", "Teacher", "Subject", "Classes", "Responses", "AI analysis", "Report status", "Actions"])
+    if page.empty:
+        st.info("No surveys match these filters.")
+    for _, r in page.iterrows():
+        r = r.to_dict()
+        sid = r["survey_id"]
+        with st.container(key=f"vm_row_nctr_{sid}"):
+            c = st.columns(w, vertical_alignment="center")
+            c[0].markdown(f"<b>{html.escape(r['title'])}</b><span class='vm-small'>{html.escape(r['topic'] or '—')}"
+                          "</span>", unsafe_allow_html=True)
+            c[1].markdown(f"<span style='font-size:.86rem'>{html.escape(r['teacher'] or '—')}</span>",
+                          unsafe_allow_html=True)
+            c[2].markdown(f"<span style='font-size:.84rem'>{html.escape(r['subject'])}</span>", unsafe_allow_html=True)
+            c[3].markdown(f"<span style='font-size:.84rem'>{html.escape(r['classes'] or '—')}</span>",
+                          unsafe_allow_html=True)
+            c[4].markdown(f"**{r['responses']}**")
+            c[5].markdown(f"<span style='font-size:.82rem'>{(r['analysed_at'] or '—')[:16]}</span>",
+                          unsafe_allow_html=True)
+            c[6].markdown(badge(*REPORT_BADGE[r["state"]]), unsafe_allow_html=True)
+            a = c[7].columns(3)
+            if a[0].button(":material/visibility:", key=f"trv_{sid}", help="Preview the report",
+                           disabled=not r["insight_id"]):
+                report_preview_dialog(r)
+            if a[1].button(":material/auto_awesome:", key=f"tra_{sid}",
+                           help="Create a new AI analysis" if r["insight_id"]
+                           else "Create the AI analysis",
+                           disabled=r["state"] == "too_few" or not ai_ready()):
+                ok, text = run_ai(_survey_row(r))
+                st.session_state["nc_msg"] = ("ok" if ok else "error", text)
+                st.rerun()
+            if a[2].button(":material/send:", key=f"trs_{sid}", help="Send to the teacher",
+                           disabled=r["state"] in ("too_few", "not_analysed") or not r["teacher"]):
+                report_send_dialog(r)
+    if not ai_ready():
+        st.caption("⚠️ The AI is switched off or not set up, so new analyses cannot be created. "
+                   "Existing analyses can still be sent.")
+
+
+# =====================================================================
 #  4. SEND MESSAGES
 # =====================================================================
 RECIPIENT_TYPES = {"One student": "student", "One teacher": "teacher", "One parent": "parent",
@@ -716,7 +857,7 @@ def _send_panel():
         return
     h1, h2 = st.columns([2.4, 1.6])
     q = h1.text_input("Search messages", placeholder="Subject or recipient…", key="mh_q")
-    hc = h2.selectbox("Category", ["All"] + MESSAGE_CATEGORIES, key="mh_cat")
+    hc = h2.selectbox("Category", ["All"] + MESSAGE_CATEGORIES + [AI_REPORT], key="mh_cat")
     if q:
         hist = hist[(hist["title"] + " " + hist["batch_label"]).str.contains(q, case=False, regex=False)]
     if hc != "All":
@@ -760,12 +901,15 @@ def notifications_section():
     _flash()
     pw_pending = sum(1 for r in password_requests() if r["status"] == "pending")
     help_new = sum(1 for h in help_requests() if h["status"] == "new")
+    ready = sum(1 for r in teacher_report_rows() if r["state"] == "ready")
     names = {"pw": f":material/key: Password Requests{f' ({pw_pending})' if pw_pending else ''}",
              "help": f":material/support: Help Requests{f' ({help_new})' if help_new else ''}",
-             "activity": ":material/monitoring: Surveys Activity", "send": ":material/send: Send Messages"}
+             "activity": ":material/monitoring: Surveys Activity",
+             "reports": f":material/auto_awesome: Teacher Reports{f' ({ready})' if ready else ''}",
+             "send": ":material/send: Send Messages"}
     with st.container(key="nc_tab"):
         tab = st.segmented_control("Notification Center", TABS, format_func=names.get, default="pw",
                                    key="nc_tab_pick", label_visibility="collapsed")
     st.write("")
-    {"pw": _password_panel, "help": _help_panel, "activity": _activity_panel,
+    {"pw": _password_panel, "help": _help_panel, "activity": _activity_panel, "reports": _reports_panel,
      "send": _send_panel}[tab or "pw"]()

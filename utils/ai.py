@@ -173,7 +173,7 @@ Rules you must follow:
 - Never rank or judge teachers. Compare classes, subjects and surveys only.
 - There are no student names in the data; never ask for or mention individual students.
 - If the data does not answer the question, you may point to one of these app pages only: Dashboard, Analytics,
-  AI Insights, Reports, Surveys, Notifications, Access Logs.
+  AI Insights, Surveys, Notifications (Teacher Reports, Surveys Activity), Access Logs, Settings.
 - Write in English. Only if the question itself is written in another language, answer in that language.
 - Be short and clear: at most 8 lines, bullet points are welcome."""
 

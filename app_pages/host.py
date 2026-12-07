@@ -147,6 +147,13 @@ def manage_students(students):
 
 
 ACTION_NAMES = {
+    "password_request": "Password request", "help_request": "Help request updated", "send_ai_report": "AI report sent to teacher",
+    "edit_teacher": "Edited teacher account", "admin_password": "Admin password changed",
+    "edit_admin_profile": "Edited Admin profile", "remove_deleted_name": "Removed a deleted name",
+    "add_class": "Added class", "edit_class": "Edited class", "delete_class": "Deleted class",
+    "assign_classes": "Assigned classes", "link_parent": "Linked parent", "unlink_parent": "Unlinked parent",
+    "bank_active": "Question shown/hidden", "bank_add": "Question added", "bank_edit": "Question edited",
+    "bank_new_version": "Question new version",
     "publish_survey": "Published survey", "close_survey": "Closed survey", "reopen_survey": "Reopened survey",
     "archive_survey": "Archived survey", "restore_survey": "Restored survey", "edit_survey": "Edited survey",
     "delete_survey": "Deleted survey", "ai_insight": "AI insight created", "delete_student": "Deleted student",
@@ -1573,11 +1580,17 @@ LOG_GROUPS = {
     "Surveys": {"publish_survey", "close_survey", "reopen_survey", "archive_survey", "restore_survey", "edit_survey",
                 "delete_survey", "duplicate_survey", "ai_insight", "add_question"},
     "Accounts and passwords": {"reset_password", "parent_logins", "demo_names", "add_parent", "edit_parent",
-                               "delete_parent", "delete_student", "delete_teacher", "edit_student"},
+                               "delete_parent", "delete_student", "delete_teacher", "edit_student", "edit_teacher",
+                               "admin_password", "edit_admin_profile", "remove_deleted_name"},
+    "Requests and messages": {"password_request", "help_request", "send_message", "send_report", "send_ai_report"},
+    "Classes and teaching": {"add_class", "edit_class", "delete_class", "assign_classes", "plan_visibility",
+                             "link_parent", "unlink_parent"},
+    "Question bank": {"bank_active", "bank_add", "bank_edit", "bank_new_version"},
     "Settings": {"setting"},
 }
 LOG_COLOURS = {"Individual responses opened": "red", "Password safe opened": "orange", "Surveys": "purple",
-               "Accounts and passwords": "blue", "Settings": "green"}
+               "Accounts and passwords": "blue", "Requests and messages": "pink",
+               "Classes and teaching": "navy", "Question bank": "grey", "Settings": "green"}
 
 
 def _log_group(action):
@@ -1645,7 +1658,7 @@ def access_logs_section():
 
 # ---------------- Admin menu (left sidebar) ----------------
 MENU = {
-    "OVERVIEW": ["Dashboard", "Analytics", "AI Insights", "Reports"],
+    "OVERVIEW": ["Dashboard", "Analytics", "AI Insights"],  # Reports hidden (7 Dec): Notifications > Teacher Reports
     "RECORDS": ["Students", "Parents", "Teachers", "Classes", "Surveys"],
     "SYSTEM": ["Notifications", "Access Logs"],  # Archive page hidden (7 Dec), code kept in history_section
     "ACCOUNT": ["My Account", "Settings"],

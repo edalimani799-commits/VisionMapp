@@ -363,6 +363,11 @@ def init_db(path=DB_PATH):
                           ("batch_label", "TEXT"), ("read_at", "TEXT")):
             if col not in mcols:
                 conn.execute(f"ALTER TABLE messages ADD COLUMN {col} {kind}")
+        # Teacher Reports: the Admin reviews an AI analysis and sends it to the teacher
+        icols = [r["name"] for r in conn.execute("PRAGMA table_info(ai_insights)")]
+        for col in ("shared_at", "shared_batch"):
+            if col not in icols:
+                conn.execute(f"ALTER TABLE ai_insights ADD COLUMN {col} TEXT")
         for table, marker, mapping in (
                 ("password_requests", "'pending'", {"open": "pending", "handled": "completed", "dismissed": "rejected"}),
                 ("help_requests", "'in_progress'", {"open": "new", "handled": "resolved"})):
