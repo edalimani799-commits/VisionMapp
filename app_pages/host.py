@@ -1647,7 +1647,7 @@ def access_logs_section():
 MENU = {
     "OVERVIEW": ["Dashboard", "Analytics", "AI Insights", "Reports"],
     "RECORDS": ["Students", "Parents", "Teachers", "Classes", "Surveys"],
-    "SYSTEM": ["Notifications", "Archive", "Access Logs"],
+    "SYSTEM": ["Notifications", "Access Logs"],  # Archive page hidden (7 Dec), code kept in history_section
     "ACCOUNT": ["My Account", "Settings"],
 }
 ICONS = {"Dashboard": ":material/dashboard:", "Analytics": ":material/insights:", "AI Insights": ":material/auto_awesome:",
