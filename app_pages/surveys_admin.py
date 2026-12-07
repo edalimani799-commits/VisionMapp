@@ -1216,6 +1216,10 @@ def detail_view(sid):
 # =====================================================================
 #  QUESTION BANK window
 # =====================================================================
+BANK_TYPE = {"choice": "Multiple choice", "multiple": "Checkboxes", "text": "Short answer", "paragraph": "Paragraph",
+             "scale": "Rating", "yesno": "Yes / No"}  # the rating range is shown under Options
+
+
 @st.dialog("Question bank", width="large")
 def bank_dialog():
     _guard()
@@ -1226,11 +1230,27 @@ def bank_dialog():
     f1, f2 = st.columns([2, 1])
     find = f1.text_input("Search", key="bk_find", placeholder="Search questions…")
     cat = f2.selectbox("Category", ["All"] + cats, key="bk_cat")
-    rows = [b for b in all_q if (cat == "All" or b["category"] == cat) and find.lower() in b["text"].lower()]
-    st.dataframe(pd.DataFrame([{"Category": b["category"], "Question": b["text"], "Type": TYPE_NAMES[b["type"]],
-                                "Options": " / ".join(b["options"]), "Version": b["version"],
-                                "Active": "Yes" if b["active"] else "No"} for b in rows]),
-                 hide_index=True, use_container_width=True, height=260)
+    rows = [b for b in all_q if b["active"] and (cat == "All" or b["category"] == cat)
+            and find.lower() in b["text"].lower()]
+    w = [1.3, 3.2, 1.2, 2.2, 0.6]
+    with st.container(key="vm_thead_bank"):  # same table style as Students / Teachers / Parents
+        for col, head in zip(st.columns(w), ["Category", "Question", "Type", "Options", ""]):
+            col.markdown(f"**{head.upper()}**")
+    with st.container(height=300, border=False):
+        if not rows:
+            st.info("No questions match these filters.")
+        for b in rows:
+            with st.container(key=f"vm_row_bank_{b['id']}"):
+                c = st.columns(w, vertical_alignment="center")
+                c[0].markdown(badge(b["category"].upper(), "purple"), unsafe_allow_html=True)
+                c[1].markdown(f"<span style='font-size:.88rem'>{_e(b['text'])}</span>", unsafe_allow_html=True)
+                c[2].markdown(badge(BANK_TYPE.get(b["type"], b["type"]).upper(), "blue"), unsafe_allow_html=True)
+                opts = (" / ".join(b["options"]) if b["options"] else
+                        {"scale": "1 – 5", "yesno": "Yes / No"}.get(b["type"], "Written answer"))
+                c[3].markdown(f"<span class='vm-small'>{_e(opts)}</span>", unsafe_allow_html=True)
+                if c[4].button(":material/edit:", key=f"bk_edit_{b['id']}", help="Edit this question"):
+                    st.session_state["bk_pick"] = b["id"]
+                    st.rerun(scope="fragment")
 
     st.markdown("**:material/edit: Add or change a question**")
     choices = {None: "+ New question"} | {b["id"]: f"{b['category']} · {b['text']}" for b in all_q if b["active"]}
@@ -1248,8 +1268,8 @@ def bank_dialog():
         save = s1.form_submit_button(":material/save: Save", type="primary", use_container_width=True)
         hide = cur is not None and s2.form_submit_button(":material/block: Hide from the bank", use_container_width=True)
     if cur is not None and bank_question_used(cur["id"]):
-        st.caption("ℹ️ This question already has answers in a survey. Saving creates version "
-                   f"{cur['version'] + 1}; the old version stays with the old surveys.")
+        st.caption("ℹ️ This question already has answers in a survey. Saving keeps the old question with the old "
+                   "surveys and adds the new text for new surveys.")
     if save:
         try:
             result = save_bank_question(category, text, TYPES[kind], opts.splitlines(), pick)
