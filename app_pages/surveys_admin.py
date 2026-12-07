@@ -1521,6 +1521,7 @@ def _research_charts(r, data, picked):
 def _clear_research_filters():
     for k in ("rs_name", "rs_topic", "rs_class"):
         st.session_state.pop(k, None)
+    st.session_state["ai_pick"] = None
 
 
 def _research(usable, insights):
@@ -1554,10 +1555,19 @@ def _research(usable, insights):
                                   + (f" in {cls}" if cls != "All classes" else "")
                                   + (" · AI insight ready" if r["survey_id"] in insights else "")
                   for _, r in pool.iterrows()}
+        labels = dict(sorted(labels.items(), key=lambda kv: kv[1].lower()))  # A-Z, always the same order
+        if st.session_state.get("ai_pick") not in labels:  # the filters changed: nothing is chosen
+            st.session_state["ai_pick"] = None
         c1, c2, c3 = st.columns([3.2, 1, 0.8], vertical_alignment="bottom")
-        sid = c1.selectbox("Choose a survey", list(labels), format_func=labels.get, key="ai_pick")
-        go = c2.button(":material/search: Research", type="primary", use_container_width=True, key="rs_go")
+        sid = c1.selectbox("Choose a survey", list(labels), format_func=labels.get, key="ai_pick",
+                           placeholder="None selected – choose a survey…")
+        go = c2.button(":material/search: Research", type="primary", use_container_width=True, key="rs_go",
+                       disabled=sid is None)
         c3.button(":material/close: Clear", use_container_width=True, key="rs_clear", on_click=_clear_research_filters)
+    if sid is None:
+        st.info("Choose a survey above. The filters (survey name, lesson topic, class) make the list shorter.",
+                icon=":material/info:")
+        return
 
     r = usable[usable["survey_id"] == sid].iloc[0]
     data = survey_responses(sid)
