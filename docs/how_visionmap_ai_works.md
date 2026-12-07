@@ -1,0 +1,87 @@
+# How VisionMap AI works
+
+*Understand Better. Teach Smarter. Improve Together.*
+
+VisionMap AI collects short anonymous surveys from students after a lesson. The app counts the answers and turns them into percentages and charts. An AI then explains those numbers in plain English for the school and the teacher. The goal is to help teachers improve, not to rank or punish them.
+
+## 1. Roles and permissions
+
+| Role | Can do | Cannot do |
+|---|---|---|
+| **Admin (School Administration)** | Manage students, parents, teachers and classes. Create, publish, close, reopen, archive, restore and delete surveys. Review the AI analyses and send each one to the right teacher. Send messages, read the Messages inbox, handle help and password requests, and change settings. | See which student gave which answer. Answers are stored without names. |
+| **Teacher** | See grouped results and AI reports for their **own** surveys and classes. Write action plans, answer help requests sent to them, and message their own classes. | See individual answers or student identities. See other teachers' surveys or classes. Results of groups smaller than 5 are hidden. |
+| **Student** | Answer the surveys of their class once. Send and cancel help requests. Read their messages. Write to the School Administration. | See other students' data. Submit the same survey twice. |
+| **Parent** | See their linked child's survey participation (completed or pending) and the school's messages. | See any other child, or any answers. |
+
+**How permissions are enforced.** Every rule is checked by the application's Python functions on the server, not only by hiding buttons. For example:
+
+- A teacher can only add a plan to their own survey.
+- A parent is refused if they change the child id.
+- Only the Admin session can send, edit or delete school messages.
+
+Passwords are stored as salted **PBKDF2** hashes.
+
+## 2. Survey life cycle
+
+1. **Draft.** The Admin builds the survey in 3 steps: details, questions, review.
+   - There are 5 ready-made templates, and questions can come from the question bank.
+   - A survey has at most 10 questions.
+   - The standard question *"Did you understand today's lesson?"* is always question 1.
+2. **Active (published).** Students in the chosen classes answer until the deadline.
+   - After the **first response**, the questions are locked so results never mix.
+3. **Closed.** No new answers are accepted. The final AI analysis is made automatically.
+4. **Reopen.** This needs a new deadline in the future. Students who already answered cannot answer again.
+5. **Archived → Restore** (back to Draft) **or Permanent delete.**
+   - Delete asks for confirmation and shows how many questions, responses, analyses and sent reports will be removed.
+
+## 3. Privacy and anonymity
+
+- **Who answered** and **what was answered** are stored in two separate tables. They have no link to each other.
+- An answer row has no name and no student id. It only has the class, subject, day and a hashed private answer code.
+- Results for groups of **fewer than 5** responses are hidden.
+- Teachers only see grouped numbers and AI summaries.
+- Any time the Admin opens anonymous single answers, this is written to the **access log**: who, survey, class, how many answers and when.
+- Help requests and messages never contain survey answers. Students are reminded not to write passwords or personal data.
+
+## 4. Automatic AI analysis
+
+- **The app computes every number. The AI never invents data;** it only explains numbers it is given.
+- A survey is analysed automatically when **all** of these are true:
+  - it has at least 5 responses,
+  - its answers changed since the last analysis (a fingerprint of the answers works as a cache, so the same data is never analysed twice),
+  - about **2 minutes** have passed since the last answer, so a class answering together gives one analysis.
+- When a survey closes, a final analysis is made the same way.
+- The survey page shows **"Last updated"** and a status: up to date, waiting, analysing or error.
+- The Admin reviews each analysis and sends it to **only that survey's teacher**. The teacher reads it inside the app.
+- **If the AI is off or fails,** surveys, statistics, charts and the rest of the app keep working, and a message explains what happened.
+- The AI model is accessed through the Groq API. The key is kept in a secrets file that is never uploaded to GitHub.
+
+## 5. Logging
+
+The audit log records important actions without storing message text or answers. Examples:
+
+- publish, close and delete of surveys,
+- sending an AI report,
+- editing or deleting a message,
+- password resets,
+- viewing anonymous answers.
+
+The Admin can filter these entries in **Access Logs**.
+
+## 6. Demo mode
+
+- For the competition, the Admin can press **Build competition demo** in Settings → School.
+  - It creates clearly labelled **sample** students, teachers, parents, surveys and answers.
+  - It first makes one backup of the database.
+- A banner tells everyone that the data is demo data and not real student feedback.
+- Demo emails use `example.com`.
+
+## 7. Known limits (honest answers for the jury)
+
+- **Prototype scale.** It runs on one computer with SQLite. A school-wide version would move to a hosted database (for example Supabase) with real login sessions.
+- **Small classes.** The 5-response privacy rule means a small class may not get detailed results.
+- **AI quality.** The AI can make mistakes in wording. Because the numbers come from the app, a wrong AI sentence cannot change the statistics.
+- **No email.** Reports and messages are delivered inside the app, not by email.
+- **No PDF.** Teacher reports are read in the app; there is no PDF export.
+- **No integrations.** Integration with My Educare or e-Dnevnik is a future idea and needs official API access.
+- **Anonymity depends on the student.** If a student writes personal information in a free-text answer, the app cannot fully prevent it. Students are warned not to.
