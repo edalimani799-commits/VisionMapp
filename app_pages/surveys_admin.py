@@ -92,6 +92,9 @@ CSS = _html(f"""
 .vm-hero-ai .slogan {{ font-weight:800; font-size:1.05rem; letter-spacing:-.2px; text-align:right; }}
 [class*="st-key-vm_research"] {{ background:#fff; border-radius:18px; padding:16px 18px 10px 18px;
   box-shadow:0 2px 14px rgba(15,37,87,.08); border-top:5px solid {BLUE}; margin-bottom:12px; }}
+[class*="st-key-vm_live_"] {{ background:#F3F0FD; border:1px solid #E5DCFB; border-radius:14px; padding:9px 12px;
+  margin-right:6%; font-size:.88rem; color:#2B3447; }}
+[class*="st-key-vm_live_"] p {{ margin:0 0 6px 0; font-size:.88rem; }}
 [class*="st-key-aq_"] button {{ height:auto !important; min-height:58px; padding:8px 12px !important;
   background:#F7F4FE !important; border:1px solid #E5DCFB !important; border-radius:14px !important;
   justify-content:flex-start !important; text-align:left; color:#3B2A7A !important; }}
@@ -535,7 +538,7 @@ def list_view():
     export_buttons(export, "Surveys", "surveys")
     page = paginate(view, "surveys")
 
-    widths = [2.7, 1.35, 1.25, 1.3, 1.0, 1.35, 1.2, 1.55]
+    widths = [2.6, 1.35, 1.05, 1.5, 1.0, 1.35, 1.15, 1.55]
     with st.container(key="vm_thead_sv"):
         for col, head in zip(st.columns(widths), ["Survey", "Course", "Classes", "Teacher", "Status",
                                                    "Deadline", "Responses", "Actions"]):
@@ -558,9 +561,12 @@ def list_view():
             c[3].markdown(f"<span class='vm-sv-txt'>{_e(r['teacher'] or '—')}</span>", unsafe_allow_html=True)
             text, colour = STATE_PILL[r["state"]]
             c[4].markdown(badge(text, colour), unsafe_allow_html=True)
-            c[5].markdown(f"<span class='vm-sv-txt' style='white-space:nowrap'>{_short(r['deadline'])}</span><br>"
-                          f"<span class='vm-small'>{_time_left(r['deadline'], r['state'])}</span>",
-                          unsafe_allow_html=True)
+            if r["deadline"]:
+                c[5].markdown(f"<span class='vm-sv-txt'>{_short(r['deadline'])}</span>"
+                              f"<span class='vm-small'>{_time_left(r['deadline'], r['state'])}</span>",
+                              unsafe_allow_html=True)
+            else:
+                c[5].markdown("<span class='vm-small'>No deadline</span>", unsafe_allow_html=True)
             c[6].markdown(_progress(r["answered"], r["expected"]), unsafe_allow_html=True)
             a1, a2, a3 = c[7].columns(3)
             if a1.button(":material/visibility:", key=f"sv_open_{sid}", help="Overview and results"):
@@ -1413,14 +1419,14 @@ def _assistant():
         if question:
             _guard()
             box.markdown(f"<div class='vm-bubble me'>{_e(question)}</div>", unsafe_allow_html=True)
-            with box:
+            with box.container(key=f"vm_live_{len(chat)}"):
                 try:  # the answer appears word by word, like in a chat app
                     answer = st.write_stream(ask_assistant_stream(question, _school_facts(), chat))
                     answer = answer if isinstance(answer, str) else "".join(map(str, answer))
                 except AIUnavailable as problem:
                     answer = f"_{problem}_"
+                    st.markdown(answer)
             chat += [("user", question), ("assistant", answer or "_No answer. Please try again._")]
-            st.rerun()
         st.caption("Answers can contain mistakes. Numbers come from the app; no student names are shared.")
 
 
