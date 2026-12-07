@@ -260,6 +260,28 @@ def status_tabs(steps):
     st.markdown(f'<div class="vm-steps">{"".join(parts)}</div>', unsafe_allow_html=True)
 
 
+# ---------------- Dark mode for the Admin panel (8 Dec) ----------------
+# The whole content area is inverted (light → dark, the colours keep their hue). Blocks that are already dark or
+# strongly coloured (number cards, banners, table headers, avatars, pictures) are inverted a second time, so they
+# look exactly as in light mode. The same rule covers pop-up windows, drop-down lists and charts, so no page can
+# keep dark text on a dark background. The sidebar is already dark and stays as it is.
+_DARK_CSS = """
+<style>
+[data-testid="stMain"], [data-testid="stHeader"], div[role="dialog"], [data-baseweb="popover"], [data-testid="stToast"] {
+  filter: invert(1) hue-rotate(180deg); }
+[data-testid="stMain"] { background:#FFFFFF; }
+:is([data-testid="stMain"], div[role="dialog"]) :is(.vm-stat, .vm-welcome, .vm-step, .vm-code, .vm-ab-hero, .vm-hero,
+  .vm-pt-icon, .vm-avatar-sm, .vm-sv-av, .vm-uo-av, .vm-st-av, .vm-ins-i, .vm-as-h span, .vm-set-h span, .vm-ab-h span,
+  .vm-st-h span, .vm-profile-card .av, [class*="st-key-vm_thead"], .vm-gridt th, .vm-logt th, .vm-table th, img, video) {
+  filter: invert(1) hue-rotate(180deg); }
+</style>
+"""
+
+
+def apply_dark_mode():
+    st.markdown(_DARK_CSS, unsafe_allow_html=True)
+
+
 def filter_tabs(key, steps, default=None):
     """The Admin's coloured arrow tabs (see status_tabs), but clickable: filters a table.
     steps = list of (label, count, colour name). Returns the chosen label (kept in st.session_state[key])."""

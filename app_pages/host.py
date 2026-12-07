@@ -6,7 +6,7 @@ import plotly.graph_objects as go
 import hmac
 import time
 from utils.database import ACADEMIC_YEAR, get_conn
-from utils.styles import BRAND, school_name, plural, badge, menu_title, page_title, stat_cards, status_tabs, topbar, welcome_banner
+from utils.styles import BRAND, apply_dark_mode, school_name, plural, badge, menu_title, page_title, stat_cards, status_tabs, topbar, welcome_banner
 
 from reports import DEMO_MODE, show_reports, teacher_pdf
 from utils.mailer import MailUnavailable, mail_ready, send_report, valid_email
@@ -273,6 +273,12 @@ def host_page():
         return
 
     section = admin_menu()
+    dark = get_setting("admin_theme", "light") == "dark"   # the Admin's choice is saved in the database
+    st.sidebar.toggle("🌙 Dark mode", value=dark, key="admin_dark_toggle",
+                      on_change=lambda: set_setting("admin_theme", "dark" if st.session_state["admin_dark_toggle"]
+                                                    else "light"))
+    if dark:
+        apply_dark_mode()
     topbar(section, admin_profile()["full_name"])
     SECTIONS[section]()
 
