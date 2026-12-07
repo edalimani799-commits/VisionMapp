@@ -1265,7 +1265,7 @@ def _insight_cards(text, layout=None):
     st.markdown("<div class='vm-ins-grid'>" + "".join(cards) + "</div>", unsafe_allow_html=True)
 
 
-def _ai_panel(r, answered, insight):
+def _ai_panel(r, answered, insight, button=True):
     sid = r["survey_id"]
     if not ai_switched_on():
         st.info(":material/pause_circle: **AI is turned off.** All other tabs keep working. The Admin can switch it on in AI Insights.")
@@ -1281,8 +1281,8 @@ def _ai_panel(r, answered, insight):
                    "the AI only explains them and can make mistakes.")
     else:
         st.caption("No AI insight for this survey yet.")
-    if st.button(":material/refresh: Create a new AI insight" if insight else ":material/auto_awesome: Generate AI insight", type="primary",
-                 key=f"ai_go_{sid}"):
+    if button and st.button(":material/refresh: Create a new AI insight" if insight else
+                            ":material/auto_awesome: Generate AI insight", type="primary", key=f"ai_go_{sid}"):
         _guard()
         ok, text = run_ai(r)
         _msg("ok" if ok else "error", text)
@@ -1406,6 +1406,93 @@ def _assistant():
         st.caption("Answers can contain mistakes. Numbers come from the app; no student names are shared.")
 
 
+CHART_COLOURS = [PURPLE, BLUE, GREEN, ORANGE, PINK, "#16A3A3", NAVY]
+UNDERSTOOD_COLOURS = {"Fully understood": GREEN, "Partially understood": ORANGE, "Did not understand": RED}
+
+
+def _chart_layout(fig, height):
+    fig.update_layout(height=height, margin=dict(l=10, r=20, t=10, b=10), paper_bgcolor="rgba(0,0,0,0)",
+                      plot_bgcolor="rgba(0,0,0,0)", legend=dict(orientation="h", y=-0.25, title=None),
+                      font=dict(family="Inter, sans-serif", size=12), bargap=0.35)
+    fig.update_xaxes(showgrid=True, gridcolor="#EEF1F7", zeroline=False)
+    fig.update_yaxes(showgrid=False)
+    return fig
+
+
+def _research_charts(r, data, picked):
+    """The charts of a research, in the same style as the Analytics page."""
+    st.markdown(f"#### :material/bar_chart: Charts for this selection")
+    st.caption(f"Calculated by the app from {plural(len(data), 'response')} ({picked}). Every chart shows how many "
+               "answers it is based on. No combined teacher score is made.")
+
+    # 1) understanding: one 100% bar per class (or one bar for the selected class)
+    ok = data[data["understood"].astype(str) != ""] if "understood" in data else data.iloc[0:0]
+    if len(ok) >= MIN_GROUP:
+        with st.container(border=True):
+            st.markdown("**:material/school: How well did students understand the lesson?**")
+            counts = ok["class"].value_counts()
+            shown = sorted(c for c, n in counts.items() if n >= MIN_GROUP)
+            part = ok[ok["class"].isin(shown)]
+            if shown:
+                table = (part.groupby(["class", "understood"]).size() / part.groupby("class").size() * 100).round(0)
+                table = table.reset_index(name="percent")
+                table["answer"] = table["understood"].map(lambda v: answer_label(STANDARD, v))
+                table["label"] = table["class"] + "  (n=" + table["class"].map(counts).astype(str) + ")"
+                fig = px.bar(table, x="percent", y="label", color="answer", orientation="h", text="percent",
+                             color_discrete_map=UNDERSTOOD_COLOURS, category_orders={"answer": list(UNDERSTOOD_COLOURS)},
+                             labels={"percent": "% of answers", "label": "", "answer": ""})
+                fig.update_traces(texttemplate="%{text:.0f}%", textposition="inside", insidetextanchor="middle")
+                fig.update_xaxes(range=[0, 100])
+                fig.update_yaxes(categoryorder="category descending")
+                st.plotly_chart(_chart_layout(fig, 110 + 46 * len(shown)), use_container_width=True,
+                                config={"displayModeBar": False}, key=f"rc_u_{r['survey_id']}")
+            hidden = sorted(c for c, n in counts.items() if n < MIN_GROUP)
+            if hidden:
+                st.caption(f":material/lock: Not shown (fewer than {MIN_GROUP} answers): {', '.join(hidden)}.")
+
+    # 2) every other question: its own coloured chart, two per row
+    keys = [k for k in _keys(r) if k != STANDARD and QUESTION_BANK[k]["type"] not in WRITTEN]
+    cols = st.columns(2)
+    for i, key in enumerate(keys):
+        q = QUESTION_BANK[key]
+        col = data[key].astype(str) if key in data else pd.Series(dtype=str)
+        answers = col[col.str.strip() != ""]
+        people = len(answers)
+        if q["type"] == "multiple":
+            answers = answers.str.split("; ").explode()
+        if q["type"] == "scale":
+            answers = pd.to_numeric(answers, errors="coerce").dropna().astype(int).astype(str)
+            order = ["1", "2", "3", "4", "5"]
+        else:
+            order = q.get("options", []) if q["type"] in ("choice", "multiple") else ["Yes", "No"]
+        with cols[i % 2].container(border=True):
+            st.markdown(f"**{_e(q['text'])}** &nbsp;{badge(plural(people, 'answer'), 'blue')}", unsafe_allow_html=True)
+            if people < MIN_GROUP:
+                st.caption(f":material/lock: Fewer than {MIN_GROUP} answers: hidden for privacy.")
+                continue
+            counts = answers.value_counts().reindex(order, fill_value=0).rename_axis("answer").reset_index(name="n")
+            counts["pct"] = (counts["n"] / people * 100).round(0)
+            counts["text"] = counts["pct"].astype(int).astype(str) + "%  (" + counts["n"].astype(str) + ")"
+            colour = CHART_COLOURS[i % len(CHART_COLOURS)]
+            fig = px.bar(counts, x="pct", y="answer", orientation="h", text="text",
+                         color_discrete_sequence=[colour], labels={"pct": "% of answers", "answer": ""})
+            fig.update_traces(textposition="outside", cliponaxis=False, marker_line_width=0)
+            fig.update_xaxes(range=[0, 115], showticklabels=False)
+            fig.update_yaxes(categoryorder="array", categoryarray=list(counts["answer"])[::-1])
+            st.plotly_chart(_chart_layout(fig, 70 + 38 * len(counts)), use_container_width=True,
+                            config={"displayModeBar": False}, key=f"rc_{r['survey_id']}_{key}")
+            if q["type"] == "scale":
+                nums = pd.to_numeric(answers, errors="coerce").dropna()
+                st.caption(f"Average for this question: {nums.mean():.1f} / 5")
+            if q["type"] == "multiple":
+                st.caption("Students could tick more than one option.")
+    written = [k for k in _keys(r) if QUESTION_BANK[k]["type"] in WRITTEN]
+    if written:
+        st.caption(f":material/edit_note: {plural(len(written), 'written question')} "
+                   f"{'is' if len(written) == 1 else 'are'} summarised in the AI analysis above "
+                   "(single answers are never shown here).")
+
+
 def _clear_research_filters():
     for k in ("rs_name", "rs_topic", "rs_class"):
         st.session_state.pop(k, None)
@@ -1482,7 +1569,7 @@ def _research(usable, insights):
         saved = insights.get(sid)
         if saved:
             with st.expander("Saved insight for the whole survey (all classes)"):
-                _ai_panel(r, int(r["answered"]), saved)
+                _ai_panel(r, int(r["answered"]), saved, button=False)
         return
 
     st.markdown(f"#### :material/analytics: Analyze this · {_e(r['title'])} · {_e(picked)}")
@@ -1507,8 +1594,7 @@ def _research(usable, insights):
         st.caption(f"{entry.get('model', '')} · The numbers come from the app; the AI only explains them and can "
                    "make mistakes.")
     if len(data) >= MIN_GROUP:
-        with st.expander(":material/bar_chart: Charts for this selection", expanded=True):
-            _results(r, data)
+        _research_charts(r, data, picked)
 
 
 def ai_insights_section():
