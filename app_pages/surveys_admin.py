@@ -1520,24 +1520,86 @@ def _research_charts(r, data, picked):
 
 
 def _clear_research_filters():
-    for k in ("rs_name", "rs_topic", "rs_class"):
+    for k in ("rs_topic", "rs_class", "rs_gen"):
         st.session_state.pop(k, None)
     st.session_state["ai_pick"] = None
 
 
+GENERATIONS = {"1st Generation": "1", "2nd Generation": "2", "3rd Generation": "3", "4th Generation": "4"}
+CAUTION = 10  # fewer responses than this: "interpret with caution"
+
+
+def _generation_compare(r):
+    """Compares the classes of ONE generation (1A, 1B …) in the chosen survey: same questions, same options.
+    Numbers come from the app, grouped per class. Classes under 5 responses stay hidden. No teacher score."""
+    with st.container(border=True):
+        st.markdown(f"#### :material/compare_arrows: Compare classes of one generation")
+        gen = st.segmented_control("Generation", list(GENERATIONS), key="rs_gen", label_visibility="collapsed")
+        if not gen:
+            st.caption("Choose a generation to compare its classes in this survey (only the same questions and the "
+                       "same answer options are compared).")
+            return
+        level = GENERATIONS[gen]
+        sent = [c for c in str(r["classes"]).split(",") if c and c.startswith(level)]
+        data = survey_responses(r["survey_id"])
+        counts = {c: int((data["class"] == c).sum()) for c in sent}
+        shown = [c for c in sent if counts[c] >= MIN_GROUP]
+        hidden = [c for c in sent if counts[c] < MIN_GROUP]
+        st.markdown(" ".join(badge(f"{c}: n = {counts[c]}", "green" if counts[c] >= CAUTION else
+                                   "orange" if counts[c] >= MIN_GROUP else "grey") for c in sent) or
+                    "<span class='vm-small'>—</span>", unsafe_allow_html=True)
+        if hidden:
+            st.caption(f"🔒 Not shown (fewer than {MIN_GROUP} responses): {', '.join(hidden)}.")
+        if len(shown) < 2:
+            st.info(f"Not enough classes to compare: this survey was answered by "
+                    f"{plural(len(shown), 'class')} of the {gen.lower()} with at least {MIN_GROUP} responses.")
+            return
+        if any(counts[c] < CAUTION for c in shown):
+            st.warning(f"⚠️ Interpret with caution: some classes have fewer than {CAUTION} responses.")
+        part = data[data["class"].isin(shown)]
+        for key in _keys(r):
+            q = QUESTION_BANK[key]
+            if q["type"] in WRITTEN or key not in part:
+                continue
+            if q["type"] == "scale":
+                ans = pd.to_numeric(part[key], errors="coerce").dropna().astype(int).astype(str)
+                order = ["1", "2", "3", "4", "5"]
+            elif q["type"] == "multiple":
+                ans = part[key].fillna("").astype(str).str.split("; ").explode()
+                order = q.get("options", [])
+            else:
+                ans = part[key].fillna("").astype(str)
+                order = q.get("options", ["Yes", "No"] if q["type"] == "yesno" else [])
+            frame = pd.DataFrame({"class": part.loc[ans.index, "class"].values, "answer": ans.values})
+            frame = frame[frame["answer"].isin(order)]
+            if frame.empty:
+                continue
+            n = part.groupby("class").size()  # % of the class's responses (checkboxes can add up to more than 100)
+            pct = frame.groupby(["class", "answer"]).size().div(n, level="class").mul(100).round().reset_index(name="pct")
+            pct["answer"] = pct["answer"].map(lambda a: q.get("labels", {}).get(a, a))
+            labels = [q.get("labels", {}).get(o, o) for o in order]
+            fig = px.bar(pct, x="answer", y="pct", color="class", barmode="group", text=pct["pct"].astype(int).astype(str) + "%",
+                         category_orders={"answer": labels, "class": shown},
+                         color_discrete_sequence=[PURPLE, BLUE, GREEN, ORANGE])
+            fig.update_layout(xaxis_title=None, yaxis_title="% of the class", yaxis=dict(range=[0, 110]))
+            st.markdown(f"**{_e(q['text'])}**")
+            st.plotly_chart(_chart_layout(fig, 260), use_container_width=True, config={"displayModeBar": False},
+                            key=f"gen_{r['survey_id']}_{level}_{key}")
+        st.caption("Each bar is the share of that class's responses. Written answers are not compared. Classes are "
+                   "compared, never teachers.")
+
+
 def _research(usable, insights):
-    """Survey selection with filters (name, title, class) and the Research button."""
+    """Survey selection with filters (lesson topic, class), the Research button and the class comparison."""
     with st.container(key="vm_research"):
         st.markdown(f"<div class='vm-as-h'><span>{svg_icon('search', 20, '#fff')}</span>Survey research</div>"
-                    "<div class='vm-small' style='margin:4px 0 10px 0'>Pick a survey, its lesson topic and a class, "
-                    "then press <b>Research</b>. The analysis uses only the answers of that selection.</div>",
-                    unsafe_allow_html=True)
-        f1, f2, f3 = st.columns([1.3, 1.3, 1])
-        names = sorted(usable["title"].unique(), key=str.lower)
-        name = f1.selectbox("Survey name", ["All surveys"] + names, key="rs_name")
-        pool = usable if name == "All surveys" else usable[usable["title"] == name]
+                    "<div class='vm-small' style='margin:4px 0 10px 0'>Choose a survey (the lesson topic and class "
+                    "make the list shorter), then press <b>Research</b>. The analysis uses only the answers of that "
+                    "selection.</div>", unsafe_allow_html=True)
+        f2, f3 = st.columns([1.3, 1])
+        pool = usable
         topics = sorted(t for t in pool["topic"].unique() if t)
-        topic = f2.selectbox("Survey title (lesson topic)", ["All topics"] + topics, key="rs_topic")
+        topic = f2.selectbox("Lesson topic", ["All topics"] + topics, key="rs_topic")
         pool = pool if topic == "All topics" else pool[pool["topic"] == topic]
         classes = sorted({c for cl in pool["classes"] for c in str(cl).split(",") if c})
         cls = f3.selectbox("Class", ["All classes"] + classes, key="rs_class")
@@ -1566,7 +1628,7 @@ def _research(usable, insights):
                        disabled=sid is None)
         c3.button(":material/close: Clear", use_container_width=True, key="rs_clear", on_click=_clear_research_filters)
     if sid is None:
-        st.info("Choose a survey above. The filters (survey name, lesson topic, class) make the list shorter.",
+        st.info("Choose a survey above. The filters (lesson topic, class) make the list shorter.",
                 icon=":material/info:")
         return
 
@@ -1579,6 +1641,7 @@ def _research(usable, insights):
                 f"<div class='vm-small' style='margin-top:4px'>{badge(r['subject'].upper(), 'blue')} &nbsp;"
                 f"{_e(r['topic'])} · {badge(picked.upper(), 'purple')} · "
                 f"{plural(len(data), 'response')}</div></div></div>", unsafe_allow_html=True)
+    _generation_compare(r)
 
     results = st.session_state.setdefault("research", {})
     key = (sid, cls)
