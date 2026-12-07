@@ -297,7 +297,7 @@ def _school_tab():
                 c1, c2 = st.columns(2)
                 email = c1.text_input("School email *", value=info["school_email"], max_chars=120)
                 website = c2.text_input("School website", value=info["school_website"], max_chars=200,
-                                        placeholder="www.yakem-edu.mk")
+                                        placeholder="www.ykc.edu.mk")
                 year = st.selectbox("Academic year *", ACADEMIC_YEARS,
                                     index=ACADEMIC_YEARS.index(info["academic_year"])
                                     if info["academic_year"] in ACADEMIC_YEARS else 0,

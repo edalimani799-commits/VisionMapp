@@ -1617,7 +1617,7 @@ def set_survey_owner(survey_id, subject, teacher_name, actor="host"):
 # =====================================================================
 SCHOOL_OPTIONS = ["Yahya Kemal College – Tetovo", "Yahya Kemal College – Struga", "Yahya Kemal College – Skopje"]
 ACADEMIC_YEARS = ["2026/2027", "2027/2028", "2028/2029", "2029/2030", "2030/2031"]
-SCHOOL_DEFAULTS = {"school_name": SCHOOL_OPTIONS[0], "school_email": "info@yakem-edu.mk", "school_website": "",
+SCHOOL_DEFAULTS = {"school_name": SCHOOL_OPTIONS[0], "school_email": "info@ykc.edu.mk", "school_website": "www.ykc.edu.mk",
                    "academic_year": ACADEMIC_YEARS[0]}
 
 
@@ -1633,7 +1633,7 @@ def save_school_info(name, email, website, year, actor="host"):
     if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", email):
         raise NotAllowed("Please enter a valid school email address.")
     if website and not re.fullmatch(r"(https?://)?[\w.-]+\.[a-z]{2,}(/\S*)?", website, re.I):
-        raise NotAllowed("Please enter a valid website address, e.g. www.yakem-edu.mk")
+        raise NotAllowed("Please enter a valid website address, e.g. www.ykc.edu.mk")
     if year not in ACADEMIC_YEARS:
         raise NotAllowed("Please choose the academic year.")
 
