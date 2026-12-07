@@ -34,6 +34,7 @@ from app_pages.notifications_admin import notification_count, notifications_sect
 from app_pages.analytics import analytics_section
 from app_pages.surveys_admin import ai_insights_section, surveys_section
 from app_pages.settings_admin import my_account_section, settings_section
+from app_pages.about_admin import about_section
 from utils.exports import export_buttons, paginate
 from utils.secret_box import available as secret_box_ready
 from utils.ai import AIUnavailable, ai_ready, ai_switched_on, confidence, generate_insight
@@ -147,6 +148,7 @@ def manage_students(students):
 
 
 ACTION_NAMES = {
+    "view_answers": "Opened anonymous answers", "view_passwords": "Opened the password safe",
     "password_request": "Password request", "help_request": "Help request updated", "send_ai_report": "AI report sent to teacher",
     "edit_teacher": "Edited teacher account", "admin_password": "Admin password changed",
     "edit_admin_profile": "Edited Admin profile", "remove_deleted_name": "Removed a deleted name",
@@ -372,7 +374,7 @@ def dashboard_section():
     published = surveys[(surveys["status"] == "published")
                         & ((surveys["deadline"] == "") | (surveys["deadline"] >= now_str))]
     drafts = surveys[surveys["status"] == "draft"]
-    open_helps = helps[helps["status"] == "new"]
+    open_helps = helps[helps["status"].isin(["new", "in_progress"])]
     new_helps = len(this_period(helps, "date"))
 
     # ---- Colourful number cards (all numbers come from the database) ----
@@ -467,7 +469,7 @@ def dashboard_section():
             if a[0] == "red":
                 todo.append(("Alert", now.strftime("%d %b"), f"{a[1]} · {a[2]} needs attention",
                              "Understanding is well below the school average. "
-                             "Consider sharing the report with the teacher."))
+                             "Send the AI report to the teacher (Notifications → Teacher Reports)."))
         if lowest is not None and class_avg[lowest] < 40:
             todo.append(("Participation", now.strftime("%d %b"), f"Low participation in {lowest}",
                          f"Only {class_avg[lowest]}% of {lowest} answers on a survey day. "
@@ -506,7 +508,8 @@ def dashboard_section():
         if open_helps.empty:
             st.success("No open help requests.")
         else:
-            st.caption("These students asked for extra help. Their survey answers are not shown.")
+            st.caption("These students asked for extra help. Their survey answers are not shown. "
+                       "Read and answer them in Notifications → Help Requests.")
             cols = st.columns(2)
             for n, (i, h) in enumerate(open_helps.iterrows()):
                 with cols[n % 2]:
@@ -1597,6 +1600,28 @@ def _log_group(action):
     return next((g for g, acts in LOG_GROUPS.items() if action in acts), "Other")
 
 
+def _log_names():
+    """Readable names for log targets (survey titles, people). The log itself is never changed."""
+    conn = get_conn()
+    try:
+        out = {("survey", r["id"]): f"“{r['title']}”" for r in conn.execute("SELECT id, title FROM surveys")}
+        for kind, table in (("student", "students"), ("teacher", "teachers"), ("parent", "parents")):
+            for r in conn.execute(f"SELECT id, first_name, last_name FROM {table}"):
+                out[(kind, str(r["id"]))] = f"{r['first_name']} {r['last_name']}"
+        return out
+    finally:
+        conn.close()
+
+
+def _log_target(kind, target_id, names):
+    kind = "" if pd.isna(kind) else str(kind).strip()
+    target_id = "" if pd.isna(target_id) else str(target_id).strip()
+    if not kind and not target_id:
+        return ""
+    name = names.get((kind, target_id))
+    return f"{kind} {name}" if name else f"{kind} {target_id}".strip()
+
+
 def access_logs_section():
     page_title("Access Logs", "🛡️")
     st.caption("Every sensitive action is written here automatically: who did it, what, and when. "
@@ -1624,6 +1649,7 @@ def access_logs_section():
             for k in ("lg_search", "lg_group", "lg_dates"):
                 st.session_state.pop(k, None)
             st.rerun()
+    names = _log_names()
     view = logs
     if group != "All":
         view = view[view["group"] == group]
@@ -1635,7 +1661,7 @@ def access_logs_section():
         view = view[(day >= str(dates[0])) & (day <= str(dates[1]))]
     export = pd.DataFrame({"When": view["created_at"].str[:16], "Who": view["actor"].replace({"host": "Admin"}),
                            "Type": view["group"], "Action": view["action"].map(lambda a: ACTION_NAMES.get(a, a)),
-                           "Target": view["target_type"].fillna("") + " " + view["target_id"].fillna(""),
+                           "Target": [_log_target(t, i, names) for t, i in zip(view["target_type"], view["target_id"])],
                            "Details": view["details"].fillna("")})
     export_buttons(export, "Access logs", "logs")
     page = paginate(export, "logs")
@@ -1661,19 +1687,20 @@ MENU = {
     "OVERVIEW": ["Dashboard", "Analytics", "AI Insights"],  # Reports hidden (7 Dec): Notifications > Teacher Reports
     "RECORDS": ["Students", "Parents", "Teachers", "Classes", "Surveys"],
     "SYSTEM": ["Notifications", "Access Logs"],  # Archive page hidden (7 Dec), code kept in history_section
-    "ACCOUNT": ["My Account", "Settings"],
+    "ACCOUNT": ["My Account", "Settings", "About"],
 }
 ICONS = {"Dashboard": ":material/dashboard:", "Analytics": ":material/insights:", "AI Insights": ":material/auto_awesome:",
          "Reports": ":material/description:", "Students": ":material/school:", "Parents": ":material/family_restroom:",
          "Teachers": ":material/person:", "Classes": ":material/meeting_room:", "Surveys": ":material/assignment:",
          "Notifications": ":material/notifications:", "Archive": ":material/inventory_2:",
-         "Access Logs": ":material/shield:", "My Account": ":material/account_circle:",
+         "Access Logs": ":material/shield:", "My Account": ":material/account_circle:", "About": ":material/info:",
          "Settings": ":material/settings:"}
 SECTIONS = {
     "Dashboard": dashboard_section, "Analytics": analytics_section, "AI Insights": ai_insights_section, "Reports": reports_section, "Students": students_section,
     "Parents": parents_section, "Classes": classes_section, "Notifications": notifications_section,
     "Teachers": teachers_section, "Surveys": surveys_section, "Archive": history_section,
     "Access Logs": access_logs_section, "My Account": my_account_section, "Settings": settings_section,
+    "About": about_section,
 }
 
 

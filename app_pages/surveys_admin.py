@@ -1158,6 +1158,7 @@ def detail_view(sid):
     with tabs[4]:
         st.markdown("Download a PDF with the anonymous results of this survey. It contains **no student names** "
                     "and no single written answers.")
+        st.caption(":material/send: To send the AI report to this survey's teacher, use Notifications → Teacher Reports.")
         if st.button(":material/description: Prepare PDF", key=f"pdf_make_{sid}"):
             try:
                 st.session_state[f"pdf_{sid}"] = survey_pdf(r, data, expected)

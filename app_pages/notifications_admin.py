@@ -225,7 +225,7 @@ def _password_panel():
         q = f[0].text_input("Search", placeholder="Name or username…", key="pw_q")
         role = f[1].selectbox("Role", ["All", "Student", "Teacher", "Parent"], key="pw_role")
         status = f[2].selectbox("Status", ["All", "Pending", "Approved", "Rejected", "Completed"], key="pw_status")
-        days = f[3].date_input("Request date", value=(), key="pw_days", format="DD.MM.YYYY")
+        days = f[3].date_input("Request date", value=(), key="pw_days")
     view = reqs.copy()
     if q and len(view):
         view = view[(view["name"] + " " + view["username"]).str.contains(q, case=False, regex=False)]
@@ -511,6 +511,10 @@ def _activity_panel():
     by_class = view.groupby("class", as_index=False)[["assigned", "completed"]].sum()
     by_class["pct"] = (by_class["completed"] / by_class["assigned"].where(by_class["assigned"] > 0) * 100) \
         .fillna(0).round().astype(int)
+
+    st.caption("Assigned = active students of each class the survey was sent to. Archived surveys (by default) and "
+               "students who are no longer active are not counted, so totals can differ a little from Analytics, "
+               "which counts every saved answer in a date period.")
 
     # ---- alerts + AI ----
     left, right = st.columns([1.15, 1], gap="large")
