@@ -151,6 +151,13 @@ CSS = _html(f"""
 [class*="st-key-vm_q_"] {{ background:#fff; border-radius:14px; border-left:6px solid {BLUE};
   padding:14px 18px 6px 18px; box-shadow:0 2px 10px rgba(15,37,87,.06); margin-bottom:6px; }}
 [class*="st-key-vm_q_std"] {{ border-left-color:{GREEN}; }}
+.st-key-sv_tabs [data-testid="stButtonGroup"] {{ display:flex; flex-wrap:nowrap; overflow-x:auto; gap:0;
+  border-bottom:2px solid #E3E7EF; width:100%; }}
+.st-key-sv_tabs [data-testid="stButtonGroup"] button {{ border:none !important; background:transparent !important;
+  border-radius:0 !important; padding:10px 18px !important; white-space:nowrap; color:#5B6478 !important; font-weight:700;
+  box-shadow:none !important; border-bottom:3px solid transparent !important; margin-bottom:-2px; }}
+.st-key-sv_tabs [data-testid="stButtonGroup"] button[aria-checked="true"] {{ color:{PURPLE} !important;
+  border-bottom:3px solid {PURPLE} !important; }}
 [class*="st-key-vm_preview"] {{ background:#fff; border-radius:16px; padding:18px 22px; max-width:640px;
   margin:auto; box-shadow:0 2px 14px rgba(15,37,87,.10); }}
 @media (max-width: 700px) {{ [class*="st-key-vm_thead_sv"] {{ display:none; }}
@@ -359,7 +366,7 @@ def delete_dialog(r):
         st.rerun()
     if c2.button("Delete permanently", type="primary", use_container_width=True, disabled=not ok, key=f"delyes_{sid}"):
         def both():
-            if r["state"] != "archived":
+            if r["state"] not in ("archived", "draft"):
                 archive_survey(sid)
             delete_survey(sid)
         if st.session_state.get("sv_id") == sid:
@@ -438,6 +445,52 @@ def _menu(r, prefix):
 # =====================================================================
 #  LIST
 # =====================================================================
+def _row_actions(r, cell):
+    """The icon buttons of a survey row (same style as Students / Teachers / Parents), with tooltips.
+    A button that does not fit the survey's state is greyed out and says why."""
+    sid, state, n = r["survey_id"], r["state"], int(r["answered"])
+    a = cell.columns(7)
+    if a[0].button(":material/visibility:", key=f"sv_ov_{sid}", help="Overview" if state != "draft" else "Preview"):
+        if state == "draft":
+            preview_dialog(r)
+        else:
+            _go("detail", sid)
+            st.session_state["sv_tab"] = "Overview"
+            st.rerun()
+    if a[1].button(":material/bar_chart:", key=f"sv_res_{sid}", help="Results" if n else "Results (no responses yet)",
+                   disabled=state == "draft"):
+        _go("detail", sid)
+        st.session_state["sv_tab"] = "Results"
+        st.rerun()
+    if state == "closed":
+        if a[2].button(":material/lock_open:", key=f"sv_cl_{sid}", help="Reopen"):
+            reopen_dialog(r)
+    elif state == "draft":
+        if a[2].button(":material/rocket_launch:", key=f"sv_cl_{sid}", help="Publish"):
+            publish_dialog(r)
+    elif a[2].button(":material/lock:", key=f"sv_cl_{sid}", help="Close" if state == "open" else "Only Active surveys can be closed",
+                     disabled=state != "open"):
+        close_dialog(r)
+    if state == "archived":
+        if a[3].button(":material/restore:", key=f"sv_ar_{sid}", help="Restore as Draft"):
+            _do(lambda: restore_survey(sid), f"“{r['title']}” is a Draft again. Set a new deadline before publishing.")
+    elif a[3].button(":material/inventory_2:", key=f"sv_ar_{sid}",
+                     help="Archive" if state in ("open", "closed") else "Only Active or Closed surveys can be archived",
+                     disabled=state not in ("open", "closed")):
+        _do(lambda: archive_survey(sid), f"“{r['title']}” was archived. Its answers are kept.")
+    can_edit = state in ("draft", "open") and n == 0
+    why = "Edit" if can_edit else ("Locked after first response" if n else "Only Draft and Active surveys can be edited")
+    if a[4].button(":material/edit:", key=f"sv_ed_{sid}", help=why, disabled=not can_edit):
+        _open_builder(r)
+        st.rerun()
+    if a[5].button(":material/content_copy:", key=f"sv_du_{sid}",
+                   help="Duplicate" if state != "archived" else "Restore the survey first to duplicate it",
+                   disabled=state == "archived"):
+        _do(lambda: duplicate_survey(sid), f"A copy of “{r['title']}” was created as a Draft.")
+    if a[6].button(":material/delete:", key=f"sv_de_{sid}", help="Delete permanently"):
+        delete_dialog(r)
+
+
 def _clear_filters():
     for k in ("svf_search", "svf_status", "svf_grade", "svf_class", "svf_course", "svf_teacher", "svf_dates",
               "svf_sort"):
@@ -494,7 +547,7 @@ def list_view():
         tab = f[1].selectbox("Status", ["All", "Draft", "Active", "Closed", "Archived"], key="svf_status")
         grade = f[2].selectbox("Grade", ["All"] + sorted({c[0] for c in CLASSES}), key="svf_grade")
         cls = f[3].selectbox("Class", ["All"] + CLASSES, key="svf_class")
-        course = f[4].selectbox("Course", ["All"] + sorted(s for s in surveys["subject"].unique() if s),
+        course = f[4].selectbox("Subject", ["All"] + sorted(s for s in surveys["subject"].unique() if s),
                                 key="svf_course")
         teacher = f[5].selectbox("Teacher", ["All"] + sorted(t for t in surveys["teacher"].unique() if t),
                                  key="svf_teacher")
@@ -532,15 +585,15 @@ def list_view():
                                              axis=1)).sort_values("_k").drop(columns="_k")
 
     export = pd.DataFrame({
-        "Survey": view["title"], "Course": view["subject"], "Classes": view["classes"].str.replace(",", ", "),
+        "Survey": view["title"], "Subject": view["subject"], "Classes": view["classes"].str.replace(",", ", "),
         "Teacher": view["teacher"], "Status": view["state"].map(STATE_NAME), "Created": view["created"].str[:10],
         "Deadline": view["deadline"].str[:10], "Responses": view["answered"], "Expected": view["expected"]})
     export_buttons(export, "Surveys", "surveys")
     page = paginate(view, "surveys")
 
-    widths = [2.6, 1.35, 1.05, 1.5, 1.0, 1.35, 1.15, 1.55]
+    widths = [2.3, 1.15, 0.95, 1.3, 0.95, 1.2, 1.05, 3.2]
     with st.container(key="vm_thead_sv"):
-        for col, head in zip(st.columns(widths), ["Survey", "Course", "Classes", "Teacher", "Status",
+        for col, head in zip(st.columns(widths), ["Survey", "Subject", "Classes", "Teacher", "Status",
                                                    "Deadline", "Responses", "Actions"]):
             col.markdown(f"**{head.upper()}**")
     if page.empty:
@@ -568,18 +621,7 @@ def list_view():
             else:
                 c[5].markdown("<span class='vm-small'>No deadline</span>", unsafe_allow_html=True)
             c[6].markdown(_progress(r["answered"], r["expected"]), unsafe_allow_html=True)
-            a1, a2, a3 = c[7].columns(3)
-            if a1.button(":material/visibility:", key=f"sv_open_{sid}", help="Overview and results"):
-                _go("detail", sid)
-                st.rerun()
-            can_edit = r["state"] in ("draft", "open") and r["answered"] == 0
-            why = None if can_edit else ("Locked after first response" if r["answered"]
-                                         else "Only Draft and Active surveys can be edited")
-            if a2.button(":material/edit:", key=f"sv_edit_{sid}", help=why or "Edit", disabled=not can_edit):
-                _open_builder(r)
-                st.rerun()
-            with a3.popover("⋮", help="More actions"):
-                _menu(r, "ls")
+            _row_actions(r, c[7])
 
 
 # =====================================================================
@@ -643,7 +685,7 @@ def _check_details(w):
     if not w["classes"]:
         e["classes"] = "Please choose at least one class."
     if not w["subject"]:
-        e["subject"] = "Please choose a course that is taught in the chosen classes."
+        e["subject"] = "Please choose a subject that is taught in the chosen classes."
     if not w["teacher"]:
         e["teacher"] = "Please choose a teacher."
     if not w["day"] or w["day"] < str(date.today()):
@@ -705,8 +747,8 @@ def _step_details(w):
             if w["classes"] else []
         courses = taught + [s for s in SUBJECTS if s not in taught]
         c1, c2 = st.columns(2)
-        w["subject"] = c1.selectbox("Course *", courses, key=_bind("w_subject", w["subject"], courses),
-                                    placeholder="Choose a course",
+        w["subject"] = c1.selectbox("Subject *", courses, key=_bind("w_subject", w["subject"], courses),
+                                    placeholder="Choose a subject",
                                     format_func=lambda s: s if s in taught or not w["classes"] else f"{s}  ·  no teacher in these classes yet")
         # teachers: assigned to this course in these classes, otherwise teachers of this subject, otherwise all
         staff = load_data(TEACHERS_FILE, TEACHER_COLS)
@@ -855,7 +897,7 @@ def _step_review(w):
     with a:
         st.markdown("<div class='vm-review-grid'>"
                     + "".join(f"<div><span>{k}</span><b>{_e(v)}</b></div>" for k, v in [
-                        ("Course", w["subject"]), ("Teacher", w["teacher"]), ("Classes", ", ".join(w["classes"])),
+                        ("Subject", w["subject"]), ("Teacher", w["teacher"]), ("Classes", ", ".join(w["classes"])),
                         ("Deadline", f"{_short(w['day'])}, 23:59"), ("Topic", w["topic"]),
                         ("Reach", plural(reach, "student"))])
                     + "</div>", unsafe_allow_html=True)
@@ -981,7 +1023,7 @@ def _results(r, data):
             st.markdown(f"**{n}. {_e(q['text'])}** &nbsp; {badge(plural(len(answers), 'answer'), 'blue')}",
                         unsafe_allow_html=True)
             if q["type"] in WRITTEN:
-                st.caption("Written answers are not charted. Read them (anonymously) in the Responses tab.")
+                st.caption("Written answers are not charted. They are summarised (anonymously) in the AI analysis.")
                 continue
             if len(answers) == 0:
                 st.caption("No answers to this question.")
@@ -1101,18 +1143,20 @@ def detail_view(sid):
     r = match.iloc[0]
     _show_msg()
     text, colour = STATE_PILL[r["state"]]
-    h1, h2 = st.columns([5, 1], vertical_alignment="center")
-    h1.markdown(f"<div class='vm-head-card'>{_avatar(r['subject'])}<div><h2>{_e(r['title'])} &nbsp;"
+    st.markdown(f"<div class='vm-head-card'>{_avatar(r['subject'])}<div><h2>{_e(r['title'])} &nbsp;"
                 f"{badge(text, colour)}</h2><div class='vm-small' style='margin-top:4px'>{badge(r['subject'].upper(), 'blue')}"
                 f" &nbsp;{svg_icon('teacher', 14)} {_e(r['teacher'])} &nbsp;·&nbsp; {svg_icon('school', 14)} {_e(r['classes'].replace(',', ', '))} &nbsp;·&nbsp; "
                 f"{svg_icon('clock', 14)} {_time_left(r['deadline'], r['state'])}</div></div></div>", unsafe_allow_html=True)
-    with h2.popover("⋮ Actions", use_container_width=True):
-        _menu(r, "dt")
-
     data = survey_responses(sid)
     expected, answered = int(r["expected"]), int(r["answered"])
-    tabs = st.tabs(["Overview", "Results", "AI Insights", "Responses", "Report"])
-    with tabs[0]:
+    # Responses and Report tabs removed (8 Dec). Opening anonymous single answers stays possible only through
+    # AI Insights → Survey research, and every opening is still logged (log_answers_view).
+    if st.session_state.get("sv_tab") not in ("Overview", "Results", "AI Insights"):
+        st.session_state["sv_tab"] = "Overview"
+    with st.container(key="sv_tabs"):
+        tab = st.segmented_control("View", ["Overview", "Results", "AI Insights"], key="sv_tab",
+                                   label_visibility="collapsed") or "Overview"
+    if tab == "Overview":
         rate = round(answered / expected * 100) if expected else 0
         stat_cards([(f"{answered}/{expected}", "RESPONSES", "navy", "💬", "students who answered"),
                     (f"{rate}%", "PARTICIPATION", "green" if rate >= 70 else "orange" if rate >= 50 else "red", "👥",
@@ -1121,7 +1165,7 @@ def detail_view(sid):
                     (_short(r["deadline"]), "DEADLINE", "blue", "📅", _time_left(r["deadline"], r["state"]))])
         a, b = st.columns(2)
         with a.container(border=True):
-            st.markdown(f"**:material/flag: Status:** {STATE_NAME[r['state']]}  \n**:material/menu_book: Course:** {_e(r['subject'])}  \n"
+            st.markdown(f"**:material/flag: Status:** {STATE_NAME[r['state']]}  \n**:material/menu_book: Subject:** {_e(r['subject'])}  \n"
                         f"**:material/person: Teacher:** {_e(r['teacher'])}  \n**:material/lightbulb: Topic:** {_e(r['topic'])}")
         with b.container(border=True):
             st.markdown(f"**:material/apartment: Classes:** {_e(r['classes'].replace(',', ', '))}  \n"
@@ -1132,41 +1176,41 @@ def detail_view(sid):
         rows = [{"Class": c, "Students": sizes.get(c, 0), "Answered": per.get((sid, c), 0),
                  "Not answered": max(0, sizes.get(c, 0) - per.get((sid, c), 0))}
                 for c in r["classes"].split(",") if c]
-        if rows:
-            st.markdown("**:material/group: Participation per class** (numbers only)")
-            table = pd.DataFrame(rows)
-            table["Participation"] = [round(a / s * 100) if s else 0 for a, s in zip(table["Answered"], table["Students"])]
-            st.dataframe(table, hide_index=True, use_container_width=True, column_config={
-                "Participation": st.column_config.ProgressColumn("Participation", min_value=0, max_value=100,
-                                                                 format="%d%%")})
+        if rows:  # same table style as Students / Teachers / Parents
+            st.markdown("**:material/group: Participation per class** (numbers only, no names)")
+            w = [1.0, 1.0, 1.0, 1.1, 2.6]
+            with st.container(key=f"vm_thead_svpart_{sid}"):
+                for col, head in zip(st.columns(w), ["Class", "Students", "Answered", "Not answered", "Participation"]):
+                    col.markdown(f"**{head.upper()}**")
+            for row in rows:
+                pct = round(row["Answered"] / row["Students"] * 100) if row["Students"] else 0
+                with st.container(key=f"vm_row_svpart_{sid}_{row['Class']}"):
+                    c = st.columns(w, vertical_alignment="center")
+                    c[0].markdown(badge(row["Class"], "purple"), unsafe_allow_html=True)
+                    c[1].markdown(f"**{row['Students']}**")
+                    c[2].markdown(f"<b style='color:{GREEN}'>{row['Answered']}</b>", unsafe_allow_html=True)
+                    c[3].markdown(f"<b style='color:{ORANGE if row['Not answered'] else '#6B7489'}'>{row['Not answered']}</b>",
+                                  unsafe_allow_html=True)
+                    c[4].markdown(_progress(row["Answered"], row["Students"]), unsafe_allow_html=True)
         if answered:
             st.caption(":material/lock: Questions and settings are locked because students have answered.")
-        with st.expander("Questions"):
-            for n, key in enumerate(_keys(r), start=1):
-                q = QUESTION_BANK[key]
-                extra = f" — {' / '.join(_label(q, o) for o in q['options'])}" if q.get("options") else ""
-                st.markdown(f"{n}. {_e(q['text'])} · *{TYPE_NAMES.get(q['type'], q['type'])}{_e(extra)}*")
-    with tabs[1]:
+        st.markdown("**:material/help: Questions**")
+        cards = []
+        for n, key in enumerate(_keys(r), start=1):  # same card frame as the AI analysis
+            q = QUESTION_BANK[key]
+            colour = [PURPLE, BLUE, GREEN, ORANGE][(n - 1) % 4]
+            opts = (" / ".join(_label(q, o) for o in q["options"]) if q.get("options") else
+                    {"scale": "1 – 5", "yesno": "Yes / No"}.get(q["type"], "Written answer"))
+            cards.append(f"<div class='vm-ins' style='--c:{colour}'><div class='vm-ins-h'><span class='vm-ins-i' "
+                         f"style='font-size:.9rem;color:#fff'>{n}</span>{_e(TYPE_NAMES.get(q['type'], q['type']))}"
+                         + (" " + badge("ALWAYS FIRST", "green") if key == STANDARD else "")
+                         + f"</div><div style='font-weight:700;margin:6px 0 4px 0'>{_e(q['text'])}</div>"
+                         f"<div class='vm-small'>{_e(opts)}</div></div>")
+        st.markdown("<div class='vm-ins-grid'>" + "".join(cards) + "</div>", unsafe_allow_html=True)
+    elif tab == "Results":
         _results(r, data)
-    with tabs[2]:
+    else:
         _ai_panel(r, answered, latest_insights().get(sid))
-    with tabs[3]:
-        if answered == 0:
-            st.info("No responses yet.")
-        else:
-            _responses(r, data)
-    with tabs[4]:
-        st.markdown("Download a PDF with the anonymous results of this survey. It contains **no student names** "
-                    "and no single written answers.")
-        st.caption(":material/send: To send the AI report to this survey's teacher, use Notifications → Teacher Reports.")
-        if st.button(":material/description: Prepare PDF", key=f"pdf_make_{sid}"):
-            try:
-                st.session_state[f"pdf_{sid}"] = survey_pdf(r, data, expected)
-            except Exception as problem:
-                st.error(f"The PDF could not be made ({problem}).")
-        if st.session_state.get(f"pdf_{sid}"):
-            st.download_button(":material/download: Download PDF", st.session_state[f"pdf_{sid}"], type="primary",
-                               file_name=f"visionmapp_survey_{sid}.pdf", mime="application/pdf", key=f"pdf_dl_{sid}")
 
 
 # =====================================================================

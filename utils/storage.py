@@ -1457,6 +1457,8 @@ def survey_delete_summary(survey_id):
            "responses": count("SELECT COUNT(*) FROM responses WHERE survey_id = ?"),
            "submissions": count("SELECT COUNT(*) FROM completions WHERE survey_id = ?"),
            "AI analyses": count("SELECT COUNT(*) FROM ai_insights WHERE survey_id = ?"),
+           "reports sent to the teacher": count("SELECT COUNT(*) FROM ai_insights WHERE survey_id = ? AND shared_at "
+                                                "IS NOT NULL"),
            "action plans": count("SELECT COUNT(*) FROM action_plans WHERE survey_id = ?"),
            "help requests": count("SELECT COUNT(*) FROM help_requests WHERE survey_id = ?")}
     conn.close()
