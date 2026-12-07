@@ -119,11 +119,12 @@ def dismiss_password_request(request_id):
 def help_requests(to_role=None, teacher_id=None):
     """Help requests with the student's name, username, class and recipient (newest first).
     to_role='teacher' + teacher_id: only the requests sent to that teacher (Teacher panel)."""
-    where, args = "", []
+    # a request the student deleted (cancelled = 1) is never returned to the Admin or a teacher (8 Dec)
+    where, args = "WHERE h.cancelled = 0", []
     if to_role == "teacher":
         where, args = "WHERE h.to_role = 'teacher' AND h.to_teacher_id = ? AND h.cancelled = 0", [int(teacher_id)]
     elif to_role == "admin":
-        where = "WHERE h.to_role = 'admin'"
+        where = "WHERE h.to_role = 'admin' AND h.cancelled = 0"
     conn = get_conn()
     rows = conn.execute(
         "SELECT h.*, st.first_name || ' ' || st.last_name AS student, COALESCE(st.username, '') AS username, "

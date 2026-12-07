@@ -9,7 +9,7 @@ from utils.notifications import HELP_STATUSES, TEACHER_MESSAGE_CATEGORIES, help_
     send_messages, teacher_send_message, update_help_request
 from utils.styles import plural, topbar, welcome_banner
 
-from reports import ai_conclusion, class_breakdown, mind_map, smart_summary, teacher_pdf
+from reports import ai_conclusion, class_breakdown, mind_map, smart_summary
 from utils.auth import check_password
 from utils.config import (
     QUESTION_BANK, RESPONSE_COLS, RESPONSES_FILE, STUDENTS_FILE, STUDENT_COLS, SURVEYS_FILE, SURVEY_COLS, TEACHERS_FILE,
@@ -168,12 +168,7 @@ def overview(me, my_row, class_choice, mine, my_surveys, saved_ai):
     m3.metric("Did not understand", count_text(mine["understood"], "No"))
     st.caption(f"Based on {len(mine)} anonymous responses. Unanswered questions are not counted.")
 
-    my_insights = [(s["title"], saved_ai[s["survey_id"]]) for _, s in my_surveys.iloc[::-1].iterrows()
-                   if s["survey_id"] in saved_ai]
-    pdf = teacher_pdf(me, my_row["subject"], class_choice, mine, my_insights)
-    st.download_button(":material/description: Download PDF report", pdf,
-                       file_name=f"VisionMapAI_{my_row['last_name']}_{class_choice}.pdf".replace(" ", "_"),
-                       mime="application/pdf")
+    # 8 Dec: no PDF any more; the AI reports are read inside the app (My Surveys → AI insight)
 
     c1, c2 = st.columns(2)
     with c1:
@@ -252,7 +247,12 @@ def survey_list(my_row, my_surveys, mine, participation, saved_ai, class_choice,
             info = saved_ai.get(s["survey_id"])
             st.markdown("**🤖 AI insight**")
             if info:
-                st.markdown(info["text"])
+                try:  # the same readable coloured cards as in the Admin panel (only grouped results)
+                    from app_pages.surveys_admin import CSS as SURVEY_CSS, _insight_cards
+                    st.markdown(SURVEY_CSS, unsafe_allow_html=True)
+                    _insight_cards(info["text"])
+                except Exception:
+                    st.markdown(info["text"])
                 st.caption(f"Created {info['created_at']} · Numbers are calculated by the app; "
                            "the AI only explains them and can make mistakes.")
             else:

@@ -11,8 +11,6 @@ import html
 from datetime import date, datetime, timedelta
 
 import pandas as pd
-import plotly.express as px
-import plotly.graph_objects as go
 import streamlit as st
 
 from utils.config import CLASSES
@@ -28,17 +26,16 @@ from utils.styles import BLUE, GREEN, NAVY, ORANGE, PURPLE, RED, _html, badge, p
 
 PW_BADGE = {"pending": ("PENDING", "orange"), "approved": ("APPROVED", "blue"), "rejected": ("REJECTED", "red"),
             "completed": ("COMPLETED", "green")}
-HELP_BADGE = {"new": ("NEW", "purple"), "in_progress": ("IN PROGRESS", "orange"), "waiting": ("WAITING FOR RESPONSE", "blue"),
-              "resolved": ("RESOLVED", "green"),
-              "closed": ("CLOSED", "grey")}
+HELP_BADGE = {"new": ("NEW", "blue"), "in_progress": ("IN PROGRESS", "blue"), "waiting": ("WAITING FOR RESPONSE", "blue"),
+              "resolved": ("RESOLVED", "grey"), "closed": ("CLOSED", "grey")}  # same blue/grey as the people tables
 HELP_LABEL = {"new": "New", "in_progress": "In Progress", "waiting": "Waiting for Response", "resolved": "Resolved",
               "closed": "Closed"}
 PRIO_BADGE = {"High": "red", "Normal": "blue", "Low": "grey"}
 ROLE_BADGE = {"student": "blue", "teacher": "purple", "parent": "pink"}
 SURVEY_BADGE = {"published": ("ACTIVE", "green"), "closed": ("CLOSED", "grey"), "archived": ("ARCHIVED", "dark")}
-TABS = ["pw", "help", "activity", "reports", "send"]
-REPORT_BADGE = {"too_few": ("UNDER 5 RESPONSES", "grey"), "not_analysed": ("NOT ANALYSED", "orange"),
-                "ready": ("READY TO REVIEW", "purple"), "sent": ("SENT", "blue"), "read": ("READ BY TEACHER", "green")}
+REPORT_BADGE = {"too_few": ("UNDER 5 RESPONSES", "grey"), "not_analysed": ("ANALYSIS PENDING", "grey"),
+                "ready": ("READY TO REVIEW", "blue"), "sent": ("SENT", "blue"), "read": ("READ BY TEACHER", "grey")}
+TABS = ["activity", "reports", "help", "pw"]  # 8 Dec order; messages moved to the Messages section
 
 CSS = _html(f"""
 <style>
@@ -296,10 +293,12 @@ def help_dialog(h):
     text, colour = HELP_BADGE[h["status"]]
     st.markdown(f"**{html.escape(h['student'])}** &nbsp;{badge(text, colour)} "
                 f"{badge(h['priority'].upper() + ' PRIORITY', PRIO_BADGE[h['priority']])}", unsafe_allow_html=True)
-    st.markdown(_kv([("Class", h["class"]), ("Username", h["username"]),
+    st.markdown(_kv([("Class", h["class"]), ("Sent to", h.get("sent_to", "")),
                      ("Category", h["category"]), ("Subject", h["subject"]), ("Submitted", h["created_on"]),
                      ("Priority", h["priority"])]),
                 unsafe_allow_html=True)
+    if h.get("title"):
+        st.markdown(f"**{html.escape(h['title'])}**")
     st.markdown("**Full request**")
     st.markdown(f"<div class='vm-nc-full'>{html.escape(h['description'] or 'No description.')}</div>",
                 unsafe_allow_html=True)
@@ -341,7 +340,7 @@ def _help_panel():
                 (n.get("resolved", 0), "Resolved", "green", "check", f"{n.get('closed', 0)} closed")])
     with st.container(border=True):
         f = st.columns([2, 0.9, 1.5, 1.4, 1.6])
-        q = f[0].text_input("Search", placeholder="Student, username or text…", key="hr_q")
+        q = f[0].text_input("Search", placeholder="Student or text…", key="hr_q")
         to = f[4].selectbox("Sent to", ["School Administrator", "Teachers", "Everyone"], key="hr_to",
                             help="Requests sent to a teacher are answered in the Teacher panel. You can follow them here.")
         cls = f[1].selectbox("Class", ["All"] + CLASSES, key="hr_cls")
@@ -354,7 +353,7 @@ def _help_panel():
     if to != "Everyone":
         view = view[view["to_role"] == ("admin" if to == "School Administrator" else "teacher")]
     if q:
-        view = view[(view["student"] + " " + view["username"] + " " + view["title"] + " " + view["description"])
+        view = view[(view["student"] + " " + view["title"] + " " + view["description"])
                     .str.contains(q, case=False, regex=False)]
     if cls != "All":
         view = view[view["class"] == cls]
@@ -363,13 +362,12 @@ def _help_panel():
     if status != "All":
         view = view[view["status"] == {v: k for k, v in HELP_LABEL.items()}[status]]
     export_buttons(pd.DataFrame({
-        "Student": view["student"], "Username": view["username"],
-        "Class": view["class"], "Category": view["category"], "Description": view["description"],
+        "Student": view["student"], "Class": view["class"], "Category": view["category"],
         "Submitted": view["created_on"], "Priority": view["priority"], "Sent to": view["sent_to"],
         "Status": view["status"].map(HELP_LABEL)}), "Help requests", "nc_help")
     page = paginate(view, "nc_help")
-    w = [1.6, 0.65, 1.3, 2.4, 1.0, 0.9, 1.1, 1.9]
-    _head("nc_help", w, ["Student", "Class", "Category", "Request", "Date", "Priority", "Status", "Actions"])
+    w = [1.8, 0.7, 1.5, 1.4, 1.0, 0.9, 1.3, 1.9]
+    _head("nc_help", w, ["Student", "Class", "Category", "Sent to", "Date", "Priority", "Status", "Actions"])
     if page.empty:
         st.info("No requests match these filters.")
     for _, h in page.iterrows():
@@ -377,20 +375,16 @@ def _help_panel():
         h["id"], h["student_id"] = int(h["id"]), int(h["student_id"])
         with st.container(key=f"vm_row_nchelp_{h['id']}"):
             c = st.columns(w, vertical_alignment="center")
-            c[0].markdown(f"<b>{html.escape(h['student'])}</b><span class='vm-small'>{html.escape(h['username'])}</span>",
-                          unsafe_allow_html=True)
+            c[0].markdown(f"<b>{html.escape(h['student'])}</b>", unsafe_allow_html=True)  # name only, no username
             c[1].markdown(badge(h["class"] or "—", "blue"), unsafe_allow_html=True)
             c[2].markdown(f"<span style='font-size:.84rem'>{html.escape(h['category'])}</span>", unsafe_allow_html=True)
-            c[3].markdown((f"<b style='font-size:.85rem'>{html.escape(h['title'])}</b>" if h["title"] else "")
-                          + f"<div class='vm-nc-desc'>{html.escape(h['description'] or '—')}</div>"
-                          + (f"<span class='vm-small'>→ {html.escape(h['sent_to'])}</span>" if h["to_role"] == "teacher"
-                             else ""), unsafe_allow_html=True)
+            c[3].markdown(f"<span style='font-size:.84rem'>{html.escape(h['sent_to'])}</span>",
+                          unsafe_allow_html=True)  # the text itself opens with the eye icon
             c[4].markdown(f"<span style='font-size:.85rem'>{h['created_on']}</span>", unsafe_allow_html=True)
             c[5].markdown(badge(h["priority"].upper(), PRIO_BADGE[h["priority"]]), unsafe_allow_html=True)
-            c[6].markdown(badge("CANCELLED BY STUDENT", "grey") if h["cancelled"] else badge(*HELP_BADGE[h["status"]]),
-                          unsafe_allow_html=True)
+            c[6].markdown(badge(*HELP_BADGE[h["status"]]), unsafe_allow_html=True)
             a = c[7].columns(4)
-            if a[0].button(":material/open_in_full:", key=f"hv_{h['id']}", help="View full request / update status"):
+            if a[0].button(":material/visibility:", key=f"hv_{h['id']}", help="View the request / update status"):
                 help_dialog(h)
             if a[1].button(":material/mail:", key=f"hm_{h['id']}", help="Send message"):
                 message_dialog([("student", h["student_id"])], h["student"], f"About your help request ({h['category']})",
@@ -568,49 +562,6 @@ def _activity_panel():
                 st.caption("⚠️ These insights were made for other filters. Press the button again to update them.")
             st.markdown(saved[1])
 
-    # ---- charts ----
-    st.markdown("#### Charts")
-    g1, g2 = st.columns(2, gap="large")
-    with g1, st.container(border=True):
-        st.markdown("**Survey completion**")
-        top = by_survey.sort_values("pct").tail(12)
-        fig = px.bar(top, x="pct", y="title", orientation="h", text=top["pct"].astype(str) + "%",
-                     color="pct", color_continuous_scale=[[0, RED], [0.5, ORANGE], [1, GREEN]], range_color=[0, 100])
-        fig.update_layout(height=max(220, 60 + 34 * len(top)), coloraxis_showscale=False, xaxis_title=None,
-                          yaxis_title=None, margin=dict(l=10, r=30, t=6, b=6), paper_bgcolor="rgba(0,0,0,0)",
-                          plot_bgcolor="rgba(0,0,0,0)", xaxis=dict(range=[0, 105]))
-        fig.update_traces(hovertemplate="%{y}: %{x}%<extra></extra>")
-        st.plotly_chart(fig, use_container_width=True, config={"displayModeBar": False}, key="sa_c1")
-    with g2, st.container(border=True):
-        st.markdown("**Class participation**")
-        fig = px.bar(by_class, x="class", y="pct", text=by_class["pct"].astype(str) + "%",
-                     color_discrete_sequence=[PURPLE])
-        fig.update_layout(height=280, xaxis_title=None, yaxis_title="Completion %", yaxis=dict(range=[0, 105]),
-                          margin=dict(l=10, r=10, t=6, b=6), paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)")
-        fig.update_traces(hovertemplate="Class %{x}: %{y}%<extra></extra>")
-        st.plotly_chart(fig, use_container_width=True, config={"displayModeBar": False}, key="sa_c2")
-    g3, g4 = st.columns([1, 1.6], gap="large")
-    with g3, st.container(border=True):
-        st.markdown("**Response distribution**")
-        fig = go.Figure(go.Pie(labels=["Completed", "Pending"], values=[done, pending], hole=0.62,
-                               marker=dict(colors=[GREEN, "#E3E7EF"]), textinfo="value"))
-        fig.update_layout(height=280, margin=dict(l=10, r=10, t=6, b=6), paper_bgcolor="rgba(0,0,0,0)",
-                          legend=dict(orientation="h", y=-0.1),
-                          annotations=[dict(text=f"<b>{rate}%</b>", x=0.5, y=0.5, showarrow=False, font_size=22)])
-        st.plotly_chart(fig, use_container_width=True, config={"displayModeBar": False}, key="sa_c3")
-    with g4, st.container(border=True):
-        st.markdown("**Activity over time**")
-        d = days.merge(view[["survey_id", "class"]].drop_duplicates(), on=["survey_id", "class"])
-        d = d.groupby("day", as_index=False)["n"].sum().sort_values("day")
-        if d["day"].nunique() < 2:
-            st.info("Not enough history yet: responses on at least 2 different days are needed.")
-        else:
-            fig = px.line(d, x="day", y="n", markers=True, color_discrete_sequence=[BLUE])
-            fig.update_layout(height=280, xaxis_title=None, yaxis_title="Responses per day",
-                              margin=dict(l=10, r=10, t=6, b=6), paper_bgcolor="rgba(0,0,0,0)",
-                              plot_bgcolor="rgba(0,0,0,0)")
-            st.plotly_chart(fig, use_container_width=True, config={"displayModeBar": False}, key="sa_c4")
-
     # ---- table ----
     st.markdown("#### Survey activity table")
     view = view.copy()
@@ -640,8 +591,8 @@ def _activity_panel():
             if a[0].button(":material/visibility:", key=f"sav_{i}", help="Overview (all classes)"):
                 activity_dialog(df[df["survey_id"] == r["survey_id"]])
             can_remind = r["status"] == "published" and r["pending"] > 0
-            if a[1].button(":material/notifications_active:", key=f"sar_{i}", help="Send a reminder to students "
-                           "who have not answered", disabled=not can_remind):
+            if a[1].button(":material/mail:", key=f"sar_{i}", help="Send message (reminder to students "
+                           "who have not answered)", disabled=not can_remind):
                 people = pending_students(r["survey_id"], r["class"])
                 message_dialog(people, f"Class {r['class']} – students who have not answered",
                                f"Reminder: {r['title']}", "Survey Reminder", f"sarm_{i}",
@@ -652,20 +603,15 @@ def _activity_panel():
 # =====================================================================
 #  4. TEACHER REPORTS: AI analysis -> the Admin reviews it -> sent to that survey's teacher only
 # =====================================================================
-def _survey_row(r):
-    return {"survey_id": r["survey_id"], "title": r["title"], "subject": r["subject"], "topic": r["topic"]}
-
-
 @st.dialog("AI report preview", width="large")
 def report_preview_dialog(r):
     _guard()
     from app_pages.surveys_admin import CSS as SURVEY_CSS, _insight_cards
-    from reports import teacher_pdf
-    from utils.storage import latest_insights, survey_responses
+    from utils.storage import latest_insights
     st.markdown(f"**{html.escape(r['title'])}** &nbsp;{badge(*REPORT_BADGE[r['state']])}", unsafe_allow_html=True)
     st.markdown(_kv([("Teacher", r["teacher"]), ("Subject", r["subject"]), ("Topic", r["topic"]),
                      ("Classes", r["classes"]), ("Responses", r["responses"]),
-                     ("AI analysis", (r["analysed_at"] or "")[:16])]), unsafe_allow_html=True)
+                     ("Last updated", (r["analysed_at"] or "")[:16])]), unsafe_allow_html=True)
     info = latest_insights().get(r["survey_id"])
     if not info:
         st.info("No AI analysis yet.")
@@ -673,18 +619,7 @@ def report_preview_dialog(r):
     st.markdown(SURVEY_CSS, unsafe_allow_html=True)  # the coloured insight cards
     _insight_cards(info["text"])
     st.caption("🔒 Built only from anonymous, grouped answers. The numbers are calculated by the app; the AI only "
-               "explains them. Read it before you send it.")
-    data = survey_responses(r["survey_id"]).copy()
-    if "clarity" in data:
-        data["clarity"] = pd.to_numeric(data["clarity"], errors="coerce")
-    if "student" in data:
-        data = data.drop(columns=["student"])
-    try:
-        pdf = teacher_pdf(r["teacher"], r["subject"], r["classes"] or "All classes", data, [(r["title"], info)])
-        st.download_button(":material/picture_as_pdf: Download PDF report", pdf, mime="application/pdf",
-                           file_name=f"VisionMapAI_{r['title'][:30]}.pdf".replace(" ", "_"), key=f"rp_pdf_{r['survey_id']}")
-    except Exception:
-        st.caption("The PDF could not be created for this survey. The report itself can still be sent.")
+               "explains them. Read it before you send it. The teacher reads it inside the app (My Surveys).")
 
 
 @st.dialog("Send AI report")
@@ -707,7 +642,6 @@ def report_send_dialog(r):
 
 
 def _reports_panel():
-    from app_pages.surveys_admin import run_ai
     from utils.ai import ai_ready
     rows = pd.DataFrame(teacher_report_rows())
     if rows.empty:
@@ -718,7 +652,7 @@ def _reports_panel():
     rows["insight_id"] = rows["insight_id"].fillna(0).astype(int)
     n = rows["state"].value_counts().to_dict()
     stat_cards([(n.get("ready", 0), "Ready to review", "purple", "sparkles", "AI analysis not sent yet"),
-                (n.get("not_analysed", 0), "Not analysed", "orange", "clock", "5+ responses, no AI yet"),
+                (n.get("not_analysed", 0), "Analysis pending", "orange", "clock", "made automatically"),
                 (n.get("sent", 0), "Sent", "blue", "send", "waiting to be read"),
                 (n.get("read", 0), "Read by teacher", "green", "check")])
     st.caption("How it works: students answer → the AI analyses the anonymous results → you review the report → "
@@ -729,7 +663,7 @@ def _reports_panel():
         q = f[0].text_input("Search survey", placeholder="Title or topic…", key="tr_q")
         teacher = f[1].selectbox("Teacher", ["All"] + sorted(t for t in rows["teacher"].unique() if t), key="tr_t")
         subj = f[2].selectbox("Subject", ["All"] + sorted(rows["subject"].unique()), key="tr_s")
-        states = {"All": None, "Ready to review": "ready", "Not analysed": "not_analysed", "Sent": "sent",
+        states = {"All": None, "Ready to review": "ready", "Analysis pending": "not_analysed", "Sent": "sent",
                   "Read by teacher": "read", "Under 5 responses": "too_few"}
         state = f[3].selectbox("Report status", list(states), key="tr_state")
     view = rows.copy()
@@ -745,11 +679,10 @@ def _reports_panel():
     view = view.assign(o=view["state"].map(order)).sort_values(["o", "created_at"], ascending=[True, False])
     export_buttons(pd.DataFrame({
         "Survey": view["title"], "Teacher": view["teacher"], "Subject": view["subject"], "Classes": view["classes"],
-        "Responses": view["responses"], "AI analysis": view["analysed_at"].fillna("").str[:16],
-        "Report status": view["state"].map(lambda s: REPORT_BADGE[s][0].title())}), "Teacher reports", "nc_tr")
+        "Responses": view["responses"], "Report status": view["state"].map(lambda s: REPORT_BADGE[s][0].title())}), "Teacher reports", "nc_tr")
     page = paginate(view, "nc_tr")
-    w = [2.2, 1.45, 1.05, 1.1, 0.95, 1.15, 1.5, 1.6]
-    _head("nc_tr", w, ["Survey", "Teacher", "Subject", "Classes", "Responses", "AI analysis", "Report status", "Actions"])
+    w = [2.4, 1.5, 1.1, 1.1, 0.95, 1.5, 1.1]
+    _head("nc_tr", w, ["Survey", "Teacher", "Subject", "Classes", "Responses", "Report status", "Actions"])
     if page.empty:
         st.info("No surveys match these filters.")
     for _, r in page.iterrows():
@@ -757,34 +690,24 @@ def _reports_panel():
         sid = r["survey_id"]
         with st.container(key=f"vm_row_nctr_{sid}"):
             c = st.columns(w, vertical_alignment="center")
-            c[0].markdown(f"<b>{html.escape(r['title'])}</b><span class='vm-small'>{html.escape(r['topic'] or '—')}"
-                          "</span>", unsafe_allow_html=True)
+            c[0].markdown(f"<b>{html.escape(r['title'])}</b>", unsafe_allow_html=True)  # title only
             c[1].markdown(f"<span style='font-size:.86rem'>{html.escape(r['teacher'] or '—')}</span>",
                           unsafe_allow_html=True)
             c[2].markdown(f"<span style='font-size:.84rem'>{html.escape(r['subject'])}</span>", unsafe_allow_html=True)
             c[3].markdown(f"<span style='font-size:.84rem'>{html.escape(r['classes'] or '—')}</span>",
                           unsafe_allow_html=True)
             c[4].markdown(f"**{r['responses']}**")
-            c[5].markdown(f"<span style='font-size:.82rem'>{(r['analysed_at'] or '—')[:16]}</span>",
-                          unsafe_allow_html=True)
-            c[6].markdown(badge(*REPORT_BADGE[r["state"]]), unsafe_allow_html=True)
-            a = c[7].columns(3)
+            c[5].markdown(badge(*REPORT_BADGE[r["state"]]), unsafe_allow_html=True)
+            a = c[6].columns(2)
             if a[0].button(":material/visibility:", key=f"trv_{sid}", help="Preview the report",
                            disabled=not r["insight_id"]):
                 report_preview_dialog(r)
-            if a[1].button(":material/auto_awesome:", key=f"tra_{sid}",
-                           help="Create a new AI analysis" if r["insight_id"]
-                           else "Create the AI analysis",
-                           disabled=r["state"] == "too_few" or not ai_ready()):
-                ok, text = run_ai(_survey_row(r))
-                st.session_state["nc_msg"] = ("ok" if ok else "error", text)
-                st.rerun()
-            if a[2].button(":material/send:", key=f"trs_{sid}", help="Send to the teacher",
+            if a[1].button(":material/send:", key=f"trs_{sid}", help="Send to the teacher",
                            disabled=r["state"] in ("too_few", "not_analysed") or not r["teacher"]):
                 report_send_dialog(r)
     if not ai_ready():
-        st.caption("⚠️ The AI is switched off or not set up, so new analyses cannot be created. "
-                   "Existing analyses can still be sent.")
+        st.caption("⚠️ The AI is switched off or not set up, so new analyses are not made automatically. "
+                   "Existing analyses can still be sent; all numbers and charts keep working.")
 
 
 # =====================================================================
@@ -908,7 +831,7 @@ def _send_panel():
 # =====================================================================
 def notification_count():
     pw = sum(1 for r in password_requests() if r["status"] == "pending")
-    return pw + sum(1 for h in help_requests("admin") if h["status"] == "new" and not h["cancelled"])
+    return pw + sum(1 for h in help_requests("admin") if h["status"] == "new")
 
 
 def notifications_section():
@@ -918,16 +841,17 @@ def notifications_section():
     st.caption("Requests, survey participation and messages in one place. Every number comes from the database.")
     _flash()
     pw_pending = sum(1 for r in password_requests() if r["status"] == "pending")
-    help_new = sum(1 for h in help_requests("admin") if h["status"] == "new" and not h["cancelled"])
+    help_new = sum(1 for h in help_requests("admin") if h["status"] == "new")
     ready = sum(1 for r in teacher_report_rows() if r["state"] == "ready")
     names = {"pw": f":material/key: Password Requests{f' ({pw_pending})' if pw_pending else ''}",
              "help": f":material/support: Help Requests{f' ({help_new})' if help_new else ''}",
              "activity": ":material/monitoring: Surveys Activity",
-             "reports": f":material/auto_awesome: Teacher Reports{f' ({ready})' if ready else ''}",
-             "send": ":material/send: Send Messages"}
+             "reports": f":material/auto_awesome: Teacher Reports{f' ({ready})' if ready else ''}"}
+    if st.session_state.get("nc_tab_pick") not in TABS:
+        st.session_state["nc_tab_pick"] = "activity"
     with st.container(key="nc_tab"):
-        tab = st.segmented_control("Notification Center", TABS, format_func=names.get, default="pw",
+        tab = st.segmented_control("Notification Center", TABS, format_func=names.get,
                                    key="nc_tab_pick", label_visibility="collapsed")
     st.write("")
-    {"pw": _password_panel, "help": _help_panel, "activity": _activity_panel, "reports": _reports_panel,
-     "send": _send_panel}[tab or "pw"]()
+    {"pw": _password_panel, "help": _help_panel, "activity": _activity_panel,
+     "reports": _reports_panel}[tab or "activity"]()
