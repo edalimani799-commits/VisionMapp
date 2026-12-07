@@ -90,6 +90,13 @@ CSS = _html(f"""
 <style>
 .vm-pill.dark {{ background:#3A4256; color:#fff; }}
 [class*="st-key-vm_row_sv"] .vm-pill {{ white-space:nowrap; }}
+/* action icons: six equal, compact buttons that always stay inside the row */
+[class*="st-key-vm_row_sv"] [data-testid="stColumn"]:last-child [data-testid="stHorizontalBlock"] {{ gap:4px !important;
+  flex-wrap:nowrap !important; }}
+[class*="st-key-vm_row_sv"] [data-testid="stColumn"]:last-child [data-testid="stColumn"] {{ min-width:0 !important;
+  flex:1 1 0 !important; }}
+[class*="st-key-vm_row_sv"] [data-testid="stColumn"]:last-child button {{ width:100%; min-width:0; padding:4px 0 !important;
+  min-height:34px; }}
 .vm-bar {{ height:7px; background:#E6E9F0; border-radius:6px; overflow:hidden; margin-top:3px; }}
 .vm-bar span {{ display:block; height:100%; background:{GREEN}; border-radius:6px; }}
 .vm-small {{ font-size:.8rem; color:#6B7489; }}
@@ -473,7 +480,7 @@ def _row_actions(r, cell):
     """The icon buttons of a survey row (same style as Students / Teachers / Parents), with tooltips.
     A button that does not fit the survey's state is greyed out and says why."""
     sid, state, n = r["survey_id"], r["state"], int(r["answered"])
-    a = cell.columns(7)
+    a = cell.columns(6, gap="small")
     if a[0].button(":material/visibility:", key=f"sv_ov_{sid}", help="Overview" if state != "draft" else "Preview"):
         if state == "draft":
             preview_dialog(r)
@@ -507,11 +514,7 @@ def _row_actions(r, cell):
     if a[4].button(":material/edit:", key=f"sv_ed_{sid}", help=why, disabled=not can_edit):
         _open_builder(r)
         st.rerun()
-    if a[5].button(":material/content_copy:", key=f"sv_du_{sid}",
-                   help="Duplicate" if state != "archived" else "Restore the survey first to duplicate it",
-                   disabled=state == "archived"):
-        _do(lambda: duplicate_survey(sid), f"A copy of “{r['title']}” was created as a Draft.")
-    if a[6].button(":material/delete:", key=f"sv_de_{sid}", help="Delete permanently"):
+    if a[5].button(":material/delete:", key=f"sv_de_{sid}", help="Delete permanently"):
         delete_dialog(r)
 
 
@@ -615,7 +618,7 @@ def list_view():
     export_buttons(export, "Surveys", "surveys")
     page = paginate(view, "surveys")
 
-    widths = [2.3, 1.15, 0.95, 1.3, 0.95, 1.2, 1.05, 3.2]
+    widths = [2.1, 1.05, 0.85, 1.2, 0.9, 1.1, 1.0, 3.6]
     with st.container(key="vm_thead_sv"):
         for col, head in zip(st.columns(widths), ["Survey", "Subject", "Classes", "Teacher", "Status",
                                                    "Deadline", "Responses", "Actions"]):
