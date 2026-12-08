@@ -21,7 +21,7 @@ from utils.config import (
     DEFAULT_QUESTIONS, MAX_ANSWER_CHARS, QUESTION_BANK, RESPONSE_COLS, RESPONSES_FILE, STUDENTS_FILE, STUDENT_COLS,
     SUBJECTS, SURVEYS_FILE, SURVEY_COLS,
 )
-from utils.notifications import message_admin, my_admin_messages
+from utils.notifications import delete_admin_message, edit_admin_message, message_admin, my_admin_messages
 from utils.notifications import HELP_CATEGORIES, PRIORITIES, ask_for_help, mark_all_read, mark_message_read, \
     messages_for, request_password, student_cancel_help, student_edit_help, student_teachers
 from utils.storage import AlreadySubmitted, NotAllowed, SurveyChanged, SurveyNotAvailable, load_data, school_info, session_ok, \
@@ -711,17 +711,23 @@ def notifications_page(me, notes):
                              "Category": lambda m: (m.get("category") or "", m["created_at"]),
                              "Unread first": lambda m: (m["is_read"], m["created_at"])}[how],
                   reverse=how == "Newest")
-    st.markdown(_h("clock", "History of notifications"), unsafe_allow_html=True)
-    _table("stnote", rows, ["Subject", "Category", "Sent by", "Received", "Status"],
-           lambda m: [_subject_cell(m), _small(m.get("category") or "Announcement"), _small("School Administration"),
-                      _small(m["created_at"][:16]), _status_badge(m["is_read"])],
-           lambda m: announcement_dialog(m, me["_id"]),
-           "No notifications yet." if not notes else "No notifications match these filters.")
+    with st.container(border=True):  # framed panel, the same as Messages
+        st.markdown(_h("clock", "History of notifications"), unsafe_allow_html=True)
+        _table("stnote", rows, ["Subject", "Category", "Sent by", "Received", "Status"],
+               lambda m: [_subject_cell(m), _small(m.get("category") or "Announcement"),
+                          _small("School Administration"), _small(m["created_at"][:16]), _status_badge(m["is_read"], m)],
+               lambda m: announcement_dialog(m, me["_id"]),
+               "No notifications yet." if not notes else "No notifications match these filters.")
 
 
-def _status_badge(read):
-    """Read state with text and icon, never colour alone."""
-    return badge("✓ READ", "grey") if read else badge("● UNREAD", "blue")
+def _status_badge(read, m=None):
+    """Read state with text and icon, never colour alone (+ EDITED / DELETED when the Admin changed it)."""
+    if m and m.get("deleted"):
+        return badge("✕ DELETED", "grey")
+    out = badge("✓ READ", "grey") if read else badge("● UNREAD", "blue")
+    if m and m.get("edited_at"):
+        out += f"<div class='vm-small'>✎ Edited {str(m['edited_at'])[5:16]}</div>"
+    return out
 
 
 def _small(text):
@@ -733,11 +739,12 @@ def _subject_cell(m):
     return ("<b>● </b>" if not m["is_read"] else "") + f"<b>{html.escape(m['title'])}</b>"
 
 
-TABLE_W = [2.6, 1.4, 1.6, 1.15, 0.95, 0.7]
+TABLE_W = [2.6, 1.4, 1.6, 1.15, 1.2, 1.3]
 
 
-def _table(key, rows, heads, cells, open_fn, empty):
-    """The same row table as Help Request: header + one row per item + the eye icon that opens the window."""
+def _table(key, rows, heads, cells, open_fn, empty, extra=None):
+    """The same row table as Help Request: header + one row per item + the eye icon that opens the window.
+    extra(m, cols): optional more icons (e.g. edit, delete) next to the eye."""
     with st.container(key=f"vm_thead_{key}"):
         for col, head in zip(st.columns(TABLE_W), heads + ["Actions"]):
             col.markdown(f"**{head.upper()}**")
@@ -748,8 +755,11 @@ def _table(key, rows, heads, cells, open_fn, empty):
             c = st.columns(TABLE_W, vertical_alignment="center")
             for col, html_text in zip(c, cells(m)):
                 col.markdown(html_text, unsafe_allow_html=True)
-            if c[-1].button(":material/visibility:", key=f"{key}_v_{m['id']}", help="Open"):
+            a = c[-1].columns(3)
+            if a[0].button(":material/visibility:", key=f"{key}_v_{m['id']}", help="Open"):
                 open_fn(m)
+            if extra:
+                extra(m, a[1:])
 
 
 def _sender(m):
@@ -864,23 +874,82 @@ def messages_page(me, msgs):
             (show == "Teacher Messages" and _msg_label(m) == "Teacher message") or
             (show == "Replies" and _msg_label(m).startswith("Reply"))]
     helps = student_help_requests(me["_id"])
-    st.markdown(_h("clock", "History of messages"), unsafe_allow_html=True)
+    with st.container(border=True):  # each table in its own framed panel (like the Admin Inbox)
+        st.markdown(_h("clock", "History of messages"), unsafe_allow_html=True)
+        _msg_table(me, rows, msgs, helps)
+
+    mine = my_admin_messages("student", me["_id"])
+    with st.container(border=True):
+        st.markdown(_h("message", "Messages I sent to the School Administration"), unsafe_allow_html=True)
+        st.caption("You can change or delete a message only until the School Administration has read it.")
+        _table("stsent", mine, ["Subject", "Type", "Sent to", "Submitted", "Status"],
+               lambda m: [f"<b>{html.escape(m['title'])}</b>", badge("MY QUESTION", "grey"),
+                          _small("School Administration"), _small(m["created_at"][:16]), _sent_status(m)],
+               lambda m: sent_overview_dialog(m, msgs),
+               "You have not written to the School Administration yet.", extra=lambda m, a: _sent_actions(me, m, a))
+
+
+def _sent_status(m):
+    if m.get("deleted") == 2:
+        return badge("✕ CLOSED BY ADMIN", "grey")
+    out = badge("✓ READ BY ADMIN", "grey") if m["is_read"] else badge("● NOT READ YET", "blue")
+    if m.get("edited_at"):
+        out += f"<div class='vm-small'>✎ Edited {str(m['edited_at'])[5:16]}</div>"
+    return out
+
+
+def _sent_actions(me, m, cols):
+    locked = bool(m["is_read"] or m.get("deleted"))
+    why = "Locked: the School Administration has read it" if locked else None
+    if cols[0].button(":material/edit:", key=f"stsent_e_{m['id']}", help=why or "Edit", disabled=locked):
+        edit_sent_dialog(me, m)
+    if cols[1].button(":material/delete:", key=f"stsent_d_{m['id']}", help=why or "Delete", disabled=locked):
+        delete_sent_dialog(me, m)
+
+
+@st.dialog("Edit my message", width="large")
+def edit_sent_dialog(me, m):
+    st.caption("Possible until the School Administration reads it. The Admin sees that it was edited.")
+    with st.form(f"es_{m['id']}"):
+        title = st.text_input("Subject *", value=m["title"], max_chars=120)
+        body = st.text_area("Message *", value=m["body"], max_chars=2000, height=150)
+        b1, b2 = st.columns(2)
+        cancel = b1.form_submit_button("Cancel", use_container_width=True)
+        save = b2.form_submit_button(":material/save: Save changes", type="primary", use_container_width=True)
+    if cancel:
+        st.rerun()
+    if save:
+        try:
+            edit_admin_message("student", me["_id"], m["id"], title, body)  # checked again on the server
+            st.session_state["st_admin_ok"] = "Your message was updated."
+            st.rerun()
+        except NotAllowed as problem:
+            st.error(str(problem))
+
+
+@st.dialog("Delete my message")
+def delete_sent_dialog(me, m):
+    st.markdown(f"**Are you sure you want to delete “{html.escape(m['title'])}”?**")
+    st.caption("It disappears for you and for the School Administration. This cannot be undone.")
+    b1, b2 = st.columns(2)
+    if b1.button("Cancel", use_container_width=True, key=f"dsc_{m['id']}"):
+        st.rerun()
+    if b2.button(":material/delete: Delete", type="primary", use_container_width=True, key=f"dsd_{m['id']}"):
+        try:
+            delete_admin_message("student", me["_id"], m["id"])
+            st.session_state["st_admin_ok"] = "Your message was deleted."
+            st.rerun()
+        except NotAllowed as problem:
+            st.error(str(problem))
+
+
+def _msg_table(me, rows, msgs, helps):
     _table("stmsg", rows, ["Subject", "Type", "Sent by", "Received", "Status"],
            lambda m: [_subject_cell(m), badge(_msg_label(m, helps).upper(), "blue"),
                       _small(_sender(m)[0]), _small(m["created_at"][:16]),
-                      _status_badge(m["is_read"])],
+                      _status_badge(m["is_read"], m)],
            lambda m: message_dialog(m, me["_id"], helps),
            "No messages yet." if not msgs else "No messages match these filters.")
-
-    mine = my_admin_messages("student", me["_id"])
-    st.markdown("<div style='height:22px'></div>", unsafe_allow_html=True)  # space between the two tables
-    st.markdown(_h("message", "Messages I sent to the School Administration"), unsafe_allow_html=True)
-    _table("stsent", mine, ["Subject", "Type", "Sent to", "Submitted", "Status"],
-           lambda m: [f"<b>{html.escape(m['title'])}</b>",
-                      badge("MY QUESTION", "grey"), _small("School Administration"), _small(m["created_at"][:16]),
-                      badge("✓ READ BY ADMIN", "grey") if m["is_read"] else badge("● NOT READ YET", "blue")],
-           lambda m: sent_overview_dialog(m, msgs),
-           "You have not written to the School Administration yet.")
 
 
 @st.dialog("My message", width="large")
@@ -889,7 +958,8 @@ def sent_overview_dialog(q, msgs):
     st.markdown(f"**{html.escape(q['title'])}** &nbsp;{badge('MY QUESTION', 'grey')}", unsafe_allow_html=True)
     answers = [m for m in msgs if m.get("related_type") == "inbox" and m.get("related_id") == q["id"]]
     st.markdown(_kv([("Sent to", "School Administration"), ("Submitted", q["created_at"][:16]),
-                     ("Status", "Read by the Admin" if q["is_read"] else "Not read yet"),
+                     ("Status", "Closed by the School Administration" if q.get("deleted") == 2 else
+                      "Read by the Admin" if q["is_read"] else "Not read yet"),
                      ("Answered", answers[-1]["created_at"][:16] if answers else "—")]), unsafe_allow_html=True)
     st.markdown("**Your question**")
     st.markdown(f"<div class='vm-desc'>{html.escape(q['body'])}</div>", unsafe_allow_html=True)
@@ -1050,12 +1120,15 @@ def help_page(me, prof):
             a = c[7].columns(3)
             if a[0].button(":material/visibility:", key=f"hov_{h['id']}", help="Overview"):
                 help_overview_dialog(h)
-            if a[1].button(":material/edit:", key=f"hed_{h['id']}", help="Edit",
-                           disabled=h["status"] in ("resolved", "closed")):
+            locked = h["status"] in ("resolved", "closed")  # finished requests stay as history (server checks too)
+            why = f"Locked: the request is {STUDENT_HELP_LABEL[h['status']]}" if locked else None
+            if a[1].button(":material/edit:", key=f"hed_{h['id']}", help=why or "Edit", disabled=locked):
                 edit_help_dialog(me, h)
-            if a[2].button(":material/delete:", key=f"hdl_{h['id']}", help="Delete"):
+            if a[2].button(":material/delete:", key=f"hdl_{h['id']}", help=why or "Delete", disabled=locked):
                 cancel_help_dialog(me, h)
-    st.caption("💬 = the request has an answer. Open 👁 to read it; answers also arrive in Messages.")
+    st.caption("💬 = the request has an answer. Open 👁 to read it; answers also arrive in Messages. "
+               "You can edit or delete a request while it is New, In Progress or Waiting; Resolved and Closed "
+               "requests stay in your history.")
 
 
 @st.dialog("Request a new password")

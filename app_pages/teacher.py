@@ -352,7 +352,8 @@ def teacher_help_dialog(h, my_row):
                           actor=f"teacher:{my_row['_id']}", related=("help", h["id"]),
                           sender=(me, "teacher", int(my_row["_id"])))
             new = status if status != h["status"] else ("in_progress" if h["status"] == "new" else h["status"])
-            update_help_request(h["id"], new, actor=f"teacher:{my_row['_id']}", teacher_id=my_row["_id"])
+            update_help_request(h["id"], new, actor=f"teacher:{my_row['_id']}", teacher_id=my_row["_id"],
+                                notify=False)  # the written answer is the message
             st.session_state["teacher_msg"] = f"Your answer was sent to {h['student']}."
             st.rerun()
         except NotAllowed as problem:
@@ -375,7 +376,8 @@ def teacher_help(my_row, my_help):
             a, b = st.columns([5, 1.2], vertical_alignment="center")
             a.markdown(f"{HELP_COLOUR[h['status']]} **{h['title'] or h['category']}** · {h['student']} · "
                        f"Class {h['class']}  \n{h['category']} · {h['priority']} priority · {h['created_on']} · "
-                       f"*{HELP_LABEL[h['status']]}*")
+                       f"*{HELP_LABEL[h['status']]}*" + (f" · ✎ Edited {str(h['edited_at'])[5:16]}"
+                                                        if h.get("edited_at") else ""))
             if b.button(":material/open_in_full: Open", key=f"tho_{h['id']}", use_container_width=True):
                 teacher_help_dialog(h, my_row)
 

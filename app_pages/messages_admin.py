@@ -129,7 +129,8 @@ def view_sent_dialog(m):
 @st.dialog("Edit message", width="large")
 def edit_sent_dialog(m):
     _guard()
-    st.caption(f"To {m['batch_label']} · the change appears for every recipient.")
+    st.caption(f"To {m['batch_label']} · the change appears for every recipient: the message becomes unread again "
+               "and is marked “Edited”.")
     with st.form(f"me_{m['batch']}"):
         title = st.text_input("Message subject *", value=m["title"], max_chars=120)
         body = st.text_area("Message content *", value=m["body"], max_chars=2000, height=160)
@@ -150,8 +151,8 @@ def edit_sent_dialog(m):
 def delete_sent_dialog(m):
     _guard()
     st.markdown(f"Delete **“{html.escape(m['title'])}”**?")
-    st.warning(f"It disappears for all {plural(int(m['sent']), 'recipient')} ({m['batch_label']}). "
-               "This cannot be undone.")
+    st.warning(f"Its text disappears for all {plural(int(m['sent']), 'recipient')} ({m['batch_label']}). They see "
+               "“This message was deleted by the School Administration.” This cannot be undone.")
     b1, b2 = st.columns(2)
     if b1.button("Cancel", use_container_width=True, key=f"md_c_{m['batch']}"):
         st.rerun()
@@ -186,7 +187,8 @@ def view_inbox_dialog(m):
 def delete_inbox_dialog(m):
     _guard()
     st.markdown(f"Delete the message **“{html.escape(m['title'])}”** from {html.escape(m['name'])}?")
-    st.warning("It is removed from your inbox. This cannot be undone.")
+    st.warning("It is removed from your inbox. The writer sees it as “Closed by the School Administration”. "
+               "This cannot be undone.")
     b1, b2 = st.columns(2)
     if b1.button("Cancel", use_container_width=True, key=f"ibd_c_{m['id']}"):
         st.rerun()
@@ -200,7 +202,7 @@ def delete_inbox_dialog(m):
 # =====================================================================
 def _inbox_panel():
     rows = pd.DataFrame(admin_inbox(), columns=["id", "from_role", "from_id", "title", "body", "created_at", "is_read",
-                                                "read_at", "deleted", "name", "cls"])
+                                                "read_at", "deleted", "edited_at", "name", "cls"])
     unread = int((rows["is_read"] == 0).sum()) if len(rows) else 0
     stat_cards([(len(rows), "Messages received", "navy", "message"), (unread, "Unread", "purple", "bell"),
                 (int((rows["from_role"] == "student").sum()) if len(rows) else 0, "From students", "blue", "users"),
@@ -238,7 +240,10 @@ def _inbox_panel():
             c[3].markdown(("<b>● </b>" if not m["is_read"] else "") +
                           f"<span style='font-size:.88rem'>{html.escape(m['title'])}</span>", unsafe_allow_html=True)
             c[4].markdown(f"<span style='font-size:.84rem'>{m['created_at'][:16]}</span>", unsafe_allow_html=True)
-            c[5].markdown(badge("UNREAD", "blue") if not m["is_read"] else badge("READ", "grey"), unsafe_allow_html=True)
+            c[5].markdown((badge("● UNREAD", "blue") if not m["is_read"] else badge("✓ READ", "grey"))
+                          + (f"<div class='vm-small'>✎ Edited {str(m['edited_at'])[5:16]}</div>"
+                             if m.get("edited_at") and str(m["edited_at"]) not in ("nan", "None", "") else ""),
+                          unsafe_allow_html=True)
             a = c[6].columns(3)
             if a[0].button(":material/visibility:", key=f"ib_v_{m['id']}", help="View"):
                 view_inbox_dialog(m)
@@ -253,7 +258,9 @@ def _inbox_panel():
 def _history_panel():
     hist = pd.DataFrame(message_history(), columns=["batch", "first_id", "created_at", "title", "body", "category",
                                                     "priority", "batch_label", "sent", "read", "roles", "one_role",
-                                                    "one_id"])
+                                                    "one_id", "deleted", "edited_at"])
+    hist["deleted"] = hist["deleted"].fillna(0).astype(int)
+    hist["edited_at"] = hist["edited_at"].fillna("").astype(str)
     with st.container(border=True):
         h = st.columns([2.4, 1.5, 1.3], vertical_alignment="bottom")
         q = h[0].text_input("Search messages", placeholder="Subject or recipient…", key="mh_q")
@@ -287,13 +294,20 @@ def _history_panel():
             c[2].markdown(f"<span style='font-size:.88rem'>{html.escape(m['title'])}</span>", unsafe_allow_html=True)
             c[3].markdown(f"<span style='font-size:.82rem'>{html.escape(m['category'])}</span>", unsafe_allow_html=True)
             c[4].markdown(f"<span style='font-size:.84rem'>{m['created_at'][:16]}</span>", unsafe_allow_html=True)
-            c[5].markdown(f"<span class='vm-small'>{int(m['read'] or 0)}/{m['sent']} read</span>", unsafe_allow_html=True)
+            gone = bool(m["deleted"])
+            c[5].markdown(badge("✕ DELETED", "grey") if gone else
+                          f"<span class='vm-small'>{int(m['read'] or 0)}/{m['sent']} read</span>"
+                          + (f"<div class='vm-small'>✎ Edited {m['edited_at'][5:16]}</div>" if m["edited_at"] else ""),
+                          unsafe_allow_html=True)
             a = c[6].columns(3)
             if a[0].button(":material/visibility:", key=f"mh_v_{m['batch']}", help="View"):
                 view_sent_dialog(m)
-            if a[1].button(":material/edit:", key=f"mh_e_{m['batch']}", help="Edit"):
+            if a[1].button(":material/edit:", key=f"mh_e_{m['batch']}", disabled=gone,
+                           help="Deleted messages cannot be changed" if gone else
+                           "Edit (recipients see it as unread and edited)"):
                 edit_sent_dialog(m)
-            if a[2].button(":material/delete:", key=f"mh_d_{m['batch']}", help="Delete"):
+            if a[2].button(":material/delete:", key=f"mh_d_{m['batch']}", disabled=gone,
+                           help="Already deleted" if gone else "Delete (recipients see a short note)"):
                 delete_sent_dialog(m)
 
 

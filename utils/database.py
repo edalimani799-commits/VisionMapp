@@ -403,6 +403,12 @@ def init_db(path=DB_PATH):
                           ("sender_id", "INTEGER")):
             if col not in mcols:
                 conn.execute(f"ALTER TABLE messages ADD COLUMN {col} {kind}")
+        # 8 Dec: edit / delete rules. edited_at = when the author changed it; messages.deleted = 1 when the Admin
+        # deleted it (recipients see a note); admin_inbox.deleted: 1 = the writer deleted it, 2 = the Admin closed it
+        for table, col, kind in (("messages", "edited_at", "TEXT"), ("messages", "deleted", "INTEGER NOT NULL DEFAULT 0"),
+                                 ("admin_inbox", "edited_at", "TEXT"), ("help_requests", "edited_at", "TEXT")):
+            if col not in [r["name"] for r in conn.execute(f"PRAGMA table_info({table})")]:
+                conn.execute(f"ALTER TABLE {table} ADD COLUMN {col} {kind}")
         # 8 Dec: each student keeps their own Light / Dark mode choice
         if "theme" not in [r["name"] for r in conn.execute("PRAGMA table_info(students)")]:
             conn.execute("ALTER TABLE students ADD COLUMN theme TEXT NOT NULL DEFAULT 'light'")

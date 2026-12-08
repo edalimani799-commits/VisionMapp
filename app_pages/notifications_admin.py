@@ -329,7 +329,7 @@ def help_dialog(h):
         _compose([("student", h["student_id"])], h["student"], f"About your help request ({h['category']})",
                  "Help Request Response", f"hmsg_{h['id']}",
                  after=lambda: update_help_request(h["id"], status if status != h["status"] else "in_progress"
-                                                   if h["status"] == "new" else status, prio),
+                                                   if h["status"] == "new" else status, prio, notify=False),
                  related=("help", h["id"]))
 
 
@@ -337,7 +337,9 @@ def _help_panel():
     rows = help_requests()
     helps = pd.DataFrame(rows, columns=["id", "student_id", "class_id", "subject_id", "survey_id", "created_on",
                                         "status", "category", "description", "priority", "updated_at", "student",
-                                        "username", "class", "subject", "title", "to_role", "teacher", "cancelled"])
+                                        "username", "class", "subject", "title", "to_role", "teacher", "cancelled",
+                                        "edited_at"])
+    helps["edited_at"] = helps["edited_at"].fillna("").astype(str)
     helps["sent_to"] = [("Teacher: " + t if r == "teacher" else "School Administrator")
                         for r, t in zip(helps["to_role"], helps["teacher"])]
     mine = helps[(helps["to_role"] == "admin") & (helps["cancelled"] == 0)]
@@ -389,7 +391,10 @@ def _help_panel():
                           unsafe_allow_html=True)  # the text itself opens with the eye icon
             c[4].markdown(f"<span style='font-size:.85rem'>{h['created_on']}</span>", unsafe_allow_html=True)
             c[5].markdown(badge(h["priority"].upper(), PRIO_BADGE[h["priority"]]), unsafe_allow_html=True)
-            c[6].markdown(badge(*HELP_BADGE[h["status"]]), unsafe_allow_html=True)
+            c[6].markdown(badge(*HELP_BADGE[h["status"]])
+                          + (f"<div class='vm-small'>✎ Edited {str(h['edited_at'])[5:16]}</div>"
+                             if h.get("edited_at") and str(h["edited_at"]) not in ("", "nan", "None") else ""),
+                          unsafe_allow_html=True)
             a = c[7].columns(4)
             if a[0].button(":material/visibility:", key=f"hv_{h['id']}", help="View the request / update status"):
                 help_dialog(h)

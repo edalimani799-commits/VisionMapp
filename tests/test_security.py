@@ -114,8 +114,9 @@ host(True)
 check("Admin edits the message (all copies)", "Changed text",
       lambda: N.edit_message_batch(batch, "Hello", "Changed text") or
       q("SELECT DISTINCT body FROM messages WHERE batch_id = ?", batch)[0]["body"])
-check("Admin deletes the message", "0 copies left",
-      lambda: N.delete_message_batch(batch) or f"{len(q('SELECT 1 FROM messages WHERE batch_id = ?', batch))} copies left")
+check("Admin deletes the message (recipients keep only a note)", "2 deleted copies",
+      lambda: N.delete_message_batch(batch) or
+      f"{len(q('SELECT 1 FROM messages WHERE batch_id = ? AND deleted = 1', batch))} deleted copies")
 check("Student sees only messages addressed to them", "own only",
       lambda: "own only" if all(m["to_id"] == student and m["to_role"] == "student"
                                 for m in N.messages_for("student", student)) else "LEAK")

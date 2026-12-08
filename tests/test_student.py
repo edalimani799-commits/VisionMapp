@@ -144,6 +144,55 @@ check("The Admin's reply is linked to the student's question", str(qid), lambda:
 check("Student B cannot read A's questions", "[]",
       lambda: str([m for m in N.my_admin_messages("student", b["id"]) if m["id"] == qid]))
 
+# ---------- Edit / delete rules (8 Dec) ----------
+N.ask_for_help(a["id"], N.HELP_CATEGORIES[0], "Rules test", "", "Normal", "Rules test", "admin")
+h2 = student_help_requests(a["id"])[0]
+before_new = sum(1 for x in student_help_requests(a["id"]) if x["status"] == "new")
+N.student_edit_help(a["id"], h2["id"], "Rules test (edited)", N.HELP_CATEGORIES[0], "Normal", "More details")
+st.session_state["host_ok"] = True
+seen = next(x for x in N.help_requests("admin") if x["id"] == h2["id"])
+check("Student edit is marked EDITED for the Admin", "edited", lambda: "edited" if seen["edited_at"] else "no mark")
+check("Student edit does not raise the New counter", str(before_new),
+      lambda: str(sum(1 for x in student_help_requests(a["id"]) if x["status"] == "new")))
+N.update_help_request(h2["id"], "resolved")
+st.session_state["host_ok"] = False
+check("Status change sends the student a linked message", "Status update: Rules test (edited)",
+      lambda: next(m["title"] for m in N.messages_for("student", a["id"])
+                   if m.get("related_type") == "help" and m.get("related_id") == h2["id"]))
+check("Resolved request: student cannot edit", "refused",
+      lambda: N.student_edit_help(a["id"], h2["id"], "x", N.HELP_CATEGORIES[0], "Normal", "y"))
+check("Resolved request: student cannot delete", "refused", lambda: N.student_cancel_help(a["id"], h2["id"]))
+
+N.message_admin("student", a["id"], "Edit me", "First text")
+mid = N.my_admin_messages("student", a["id"])[0]["id"]
+check("Student edits own unread message to the Admin", "OK",
+      lambda: N.edit_admin_message("student", a["id"], mid, "Edit me", "Second text") or True)
+check("Another student cannot edit it", "refused", lambda: N.edit_admin_message("student", b["id"], mid, "x", "y"))
+st.session_state["host_ok"] = True
+N.set_inbox_read(mid, True)
+st.session_state["host_ok"] = False
+check("After the Admin read it: no edit", "refused", lambda: N.edit_admin_message("student", a["id"], mid, "x", "y"))
+check("After the Admin read it: no delete", "refused", lambda: N.delete_admin_message("student", a["id"], mid))
+st.session_state["host_ok"] = True
+N.delete_inbox_message(mid)
+st.session_state["host_ok"] = False
+check("Admin deletes it: the student sees Closed", "2",
+      lambda: str(next(m["deleted"] for m in N.my_admin_messages("student", a["id"]) if m["id"] == mid)))
+
+st.session_state["host_ok"] = True
+N.send_messages([("student", a["id"])], "A", "Rule msg", "Original")
+bt = N.message_history()[0]["batch"]
+first = [m for m in N.messages_for("student", a["id"]) if m["title"] == "Rule msg"][0]
+N.mark_message_read(first["id"], "student", a["id"])
+N.edit_message_batch(bt, "Rule msg", "Changed")
+again = [m for m in N.messages_for("student", a["id"]) if m["id"] == first["id"]][0]
+check("Admin edits: unread again and marked edited", "unread + edited",
+      lambda: "unread + edited" if (not again["is_read"] and again["edited_at"]) else str(again))
+N.delete_message_batch(bt)
+gone = [m for m in N.messages_for("student", a["id"]) if m["id"] == first["id"]][0]
+check("Admin deletes: the student sees only a note", N.DELETED_NOTE, lambda: gone["body"])
+st.session_state["host_ok"] = False
+
 # ---------- Dark mode preference ----------
 S.set_student_theme(a["id"], "dark")
 check("Dark mode choice is saved for this student", "dark", lambda: S.student_theme(a["id"]))

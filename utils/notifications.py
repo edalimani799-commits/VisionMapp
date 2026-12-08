@@ -211,25 +211,33 @@ def student_edit_help(student_id, request_id, title, category, priority, descrip
             raise NotAllowed("A resolved or closed request cannot be changed.")
         status = "in_progress" if row["status"] == "waiting" else row["status"]  # the student has answered
         conn.execute("UPDATE help_requests SET title = ?, category = ?, priority = ?, description = ?, status = ?, "
-                     "updated_at = ? WHERE id = ? AND student_id = ?",
-                     (title or category, category, priority, description, status, _now(), int(request_id),
-                      int(student_id)))
+                     "updated_at = ?, edited_at = ? WHERE id = ? AND student_id = ?",
+                     (title or category, category, priority, description, status, _now(), _now(), int(request_id),
+                      int(student_id)))  # shown as "EDITED" to the Admin / teacher; the New counter does not change
     _run(action)
+
+
+HELP_LOCKED = ("resolved", "closed")  # no edit and no delete by the student in these states
 
 
 def student_cancel_help(student_id, request_id):
     """'Delete' for students = cancel: the request disappears from their list but the school keeps the record."""
     def action(conn):
-        cur = conn.execute("UPDATE help_requests SET cancelled = 1, status = 'closed', updated_at = ? "
-                           "WHERE id = ? AND student_id = ? AND cancelled = 0",
-                           (_now(), int(request_id), int(student_id)))
-        if cur.rowcount == 0:
+        row = conn.execute("SELECT status FROM help_requests WHERE id = ? AND student_id = ? AND cancelled = 0",
+                           (int(request_id), int(student_id))).fetchone()
+        if row is None:
             raise NotAllowed("This request cannot be found.")
+        if row["status"] in HELP_LOCKED:  # 8 Dec: finished requests stay as history for everyone
+            raise NotAllowed("A resolved or closed request cannot be deleted. It stays in your history.")
+        conn.execute("UPDATE help_requests SET cancelled = 1, status = 'closed', updated_at = ? "
+                     "WHERE id = ? AND student_id = ?", (_now(), int(request_id), int(student_id)))
     _run(action)
 
 
-def update_help_request(request_id, status=None, priority=None, actor="host", teacher_id=None):
-    """Admin (any request) or a teacher (only requests sent to them) changes the status or priority."""
+def update_help_request(request_id, status=None, priority=None, actor="host", teacher_id=None, notify=True):
+    """Admin (any request) or a teacher (only requests sent to them) changes the status or priority.
+    When the status really changes, the student gets a short message linked to the request (notify=False when the
+    same action already sends a written answer)."""
     if status is not None and status not in HELP_STATUSES:
         raise NotAllowed("Unknown status.")
     if priority is not None and priority not in PRIORITIES:
@@ -246,6 +254,23 @@ def update_help_request(request_id, status=None, priority=None, actor="host", te
             raise NotAllowed("The student has cancelled this request.")
         conn.execute("UPDATE help_requests SET status = ?, priority = ?, updated_at = ? WHERE id = ?",
                      (status or row["status"], priority or row["priority"], _now(), int(request_id)))
+        if notify and status and status != row["status"]:
+            h = conn.execute("SELECT student_id, title, category FROM help_requests WHERE id = ?",
+                             (int(request_id),)).fetchone()
+            if teacher_id is not None:
+                t = conn.execute("SELECT first_name || ' ' || last_name AS n FROM teachers WHERE id = ?",
+                                 (int(teacher_id),)).fetchone()
+                sender = ((t["n"] if t else "Teacher"), "teacher", int(teacher_id))
+            else:
+                sender = ("School Admin", "admin", None)
+            label = {"new": "New", "in_progress": "In Progress", "waiting": "Waiting for your answer",
+                     "resolved": "Resolved", "closed": "Closed"}[status]
+            conn.execute("INSERT INTO messages (to_role, to_id, title, body, category, priority, related_type, "
+                         "related_id, sender, sender_role, sender_id) VALUES ('student', ?, ?, ?, "
+                         "'Help Request Response', 'Normal', 'help', ?, ?, ?, ?)",
+                         (h["student_id"], f"Status update: {h['title'] or h['category']}",
+                          f"Your help request “{h['title'] or h['category']}” is now: {label}.", int(request_id),
+                          *sender))
         log_action(conn, actor, "help_request", "request", request_id, status or priority)
     _run(action)
 
@@ -336,12 +361,21 @@ def send_message(to_role, to_id, title, body, actor="host", category="General An
     return send_messages(people, label, title, body, category, priority, actor)
 
 
+DELETED_NOTE = "This message was deleted by the School Administration."
+
+
 def messages_for(role, person_id):
     conn = get_conn()
     rows = conn.execute("SELECT * FROM messages WHERE to_role = ? AND to_id = ? ORDER BY id DESC",
                         (role, int(person_id))).fetchall()
     conn.close()
-    return [dict(r) for r in rows]
+    out = []
+    for r in rows:
+        r = dict(r)
+        if r.get("deleted"):  # the text is never shown again, only a short note
+            r.update(title="Message deleted", body=DELETED_NOTE)
+        out.append(r)
+    return out
 
 
 def mark_message_read(message_id, role=None, person_id=None):
@@ -380,8 +414,9 @@ def edit_message_batch(batch, title, body):
     where, args = _batch_where(batch)
 
     def action(conn):
-        cur = conn.execute(f"UPDATE messages SET title = ?, body = ? WHERE {where} AND sender_role = 'admin'",
-                           (title, body) + args)
+        cur = conn.execute(f"UPDATE messages SET title = ?, body = ?, edited_at = ?, is_read = 0, read_at = NULL "
+                           f"WHERE {where} AND sender_role = 'admin' AND deleted = 0",
+                           (title, body, _now()) + args)  # unread again + "EDITED" for every recipient
         if cur.rowcount == 0:
             raise NotAllowed("This message cannot be found.")
         log_action(conn, "host", "edit_message", "batch", batch, f"{cur.rowcount} copies")
@@ -394,7 +429,8 @@ def delete_message_batch(batch):
     where, args = _batch_where(batch)
 
     def action(conn):
-        cur = conn.execute(f"DELETE FROM messages WHERE {where} AND sender_role = 'admin'", args)
+        cur = conn.execute(f"UPDATE messages SET deleted = 1, edited_at = ? WHERE {where} AND sender_role = 'admin' "
+                           "AND deleted = 0", (_now(),) + args)  # recipients see "deleted by the School Administration"
         if cur.rowcount == 0:
             raise NotAllowed("This message cannot be found.")
         log_action(conn, "host", "delete_message", "batch", batch, f"{cur.rowcount} copies")
@@ -432,8 +468,8 @@ def my_admin_messages(role, person_id):
     conn = get_conn()
     try:
         return [dict(r) for r in conn.execute(
-            "SELECT id, title, body, created_at, is_read FROM admin_inbox WHERE from_role = ? AND from_id = ? "
-            "AND deleted = 0 ORDER BY id DESC", (role, int(person_id)))]
+            "SELECT id, title, body, created_at, is_read, edited_at, deleted FROM admin_inbox WHERE from_role = ? "
+            "AND from_id = ? AND deleted != 1 ORDER BY id DESC", (role, int(person_id)))]
     finally:
         conn.close()
 
@@ -460,6 +496,39 @@ def admin_inbox():
         conn.close()
 
 
+def edit_admin_message(role, person_id, message_id, title, body):
+    """The writer changes their message to the School Administration, only before the Admin has read it."""
+    title, body = (title or "").strip(), (body or "").strip()
+    if not title or not body:
+        raise NotAllowed("Please write a subject and a message.")
+    if len(title) > 120 or len(body) > 2000:
+        raise NotAllowed("The subject can have 120 and the message 2000 characters at most.")
+
+    def action(conn):
+        row = conn.execute("SELECT is_read, deleted FROM admin_inbox WHERE id = ? AND from_role = ? AND from_id = ?",
+                           (int(message_id), role, int(person_id))).fetchone()
+        if row is None or row["deleted"]:
+            raise NotAllowed("This message cannot be found.")
+        if row["is_read"]:
+            raise NotAllowed("The School Administration has already read this message, so it cannot be changed.")
+        conn.execute("UPDATE admin_inbox SET title = ?, body = ?, edited_at = ? WHERE id = ?",
+                     (title, body, _now(), int(message_id)))
+    _run(action)
+
+
+def delete_admin_message(role, person_id, message_id):
+    """The writer deletes their message to the School Administration, only before the Admin has read it."""
+    def action(conn):
+        row = conn.execute("SELECT is_read, deleted FROM admin_inbox WHERE id = ? AND from_role = ? AND from_id = ?",
+                           (int(message_id), role, int(person_id))).fetchone()
+        if row is None or row["deleted"]:
+            raise NotAllowed("This message cannot be found.")
+        if row["is_read"]:
+            raise NotAllowed("The School Administration has already read this message, so it cannot be deleted.")
+        conn.execute("UPDATE admin_inbox SET deleted = 1 WHERE id = ?", (int(message_id),))
+    _run(action)
+
+
 def set_inbox_read(message_id, read=True):
     _require_host()
 
@@ -473,8 +542,8 @@ def delete_inbox_message(message_id):
     _require_host()
 
     def action(conn):
-        conn.execute("UPDATE admin_inbox SET deleted = 1 WHERE id = ?", (int(message_id),))
-        log_action(conn, "host", "delete_inbox_message", "message", message_id, "")
+        conn.execute("UPDATE admin_inbox SET deleted = 2 WHERE id = ? AND deleted = 0", (int(message_id),))
+        log_action(conn, "host", "delete_inbox_message", "message", message_id, "")  # the writer sees "Closed"
     _run(action)
 
 
@@ -485,7 +554,8 @@ def message_history():
     rows = conn.execute(
         "SELECT COALESCE(batch_id, 'm' || id) AS batch, MIN(id) AS first_id, MAX(created_at) AS created_at, "
         "title, body, category, priority, MAX(batch_label) AS batch_label, COUNT(*) AS sent, SUM(is_read) AS read, "
-        "GROUP_CONCAT(DISTINCT to_role) AS roles, MIN(to_role) AS one_role, MIN(to_id) AS one_id "
+        "GROUP_CONCAT(DISTINCT to_role) AS roles, MIN(to_role) AS one_role, MIN(to_id) AS one_id, "
+        "MAX(deleted) AS deleted, MAX(edited_at) AS edited_at "
         "FROM messages WHERE sender_role = 'admin' GROUP BY batch ORDER BY first_id DESC").fetchall()
     out = []
     for r in rows:
