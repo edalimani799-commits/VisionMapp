@@ -28,7 +28,7 @@ from utils.styles import BLUE, GREEN, NAVY, ORANGE, PURPLE, RED, _html, badge, p
 PW_BADGE = {"pending": ("● PENDING", "blue"), "approved": ("◐ APPROVED", "blue"), "rejected": ("✕ REJECTED", "grey"),
             "completed": ("✓ COMPLETED", "grey")}  # blue = still open, grey = finished (text + sign, never colour only)
 HELP_BADGE = {"new": ("● NEW", "blue"), "in_progress": ("◐ IN PROGRESS", "blue"),
-              "waiting": ("⏳ WAITING FOR RESPONSE", "blue"), "resolved": ("✓ RESOLVED", "grey"),
+              "waiting": ("⏳ WAITING", "blue"), "resolved": ("✓ RESOLVED", "grey"),
               "closed": ("✕ CLOSED", "grey")}  # same blue/grey as the people tables
 HELP_LABEL = {"new": "New", "in_progress": "In Progress", "waiting": "Waiting for Response", "resolved": "Resolved",
               "closed": "Closed"}

@@ -33,7 +33,7 @@ def _done(text):
 # =====================================================================
 #  WINDOWS
 # =====================================================================
-@st.dialog("New message", width="large")
+@st.dialog("Send message", width="large")  # the same title as the other message windows
 def compose_dialog():
     _guard()
     if "sm_nonce" not in st.session_state:  # one id per open window: a double click can never send twice
