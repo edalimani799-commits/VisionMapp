@@ -1052,7 +1052,8 @@ def edit_help_dialog(me, h):
 @st.dialog("Delete help request")
 def cancel_help_dialog(me, h):
     st.markdown(f"**Are you sure you want to delete the request “{html.escape(h['title'])}”?**")
-    st.caption("It disappears from your list and is marked as cancelled. The school keeps a record of it.")
+    st.caption("It disappears for you and for the person you sent it to (School Administration or teacher). "
+               "This cannot be undone.")
     b1, b2 = st.columns(2)
     if b1.button("Cancel", use_container_width=True, key=f"ch_c_{h['id']}"):
         st.rerun()
