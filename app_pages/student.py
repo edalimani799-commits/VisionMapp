@@ -651,7 +651,8 @@ def _code_card():
     code, title = st.session_state["last_code"]
     st.markdown(f"<div class='vm-code'><div>Your private answer code for “{html.escape(title)}”</div>"
                 f"<div class='c'>{html.escape(code)}</div><div style='font-size:.85rem;opacity:.9'>Take a photo or write "
-                "it down. With it you can replace your answers while the survey is open (✏️ Edit in Completed Surveys). Your "
+                "it down. With it you can replace your answers while the survey is open (✏️ Edit in Completed Surveys). "
+                "<b>Do not share this code with anyone</b>: whoever has it can change your answers. Your "
                 "answers are anonymous: the school does not know which answers are yours.</div>"
                 "<div style='font-size:.85rem;font-weight:800;margin-top:6px'>🔒 Never share this code with anyone, "
                 "not even friends: whoever has the code can change your answers.</div></div>",
