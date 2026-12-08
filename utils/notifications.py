@@ -600,7 +600,8 @@ def message_history():
         "SELECT COALESCE(batch_id, 'm' || id) AS batch, MIN(id) AS first_id, MAX(created_at) AS created_at, "
         "title, body, category, priority, MAX(batch_label) AS batch_label, COUNT(*) AS sent, SUM(is_read) AS read, "
         "GROUP_CONCAT(DISTINCT to_role) AS roles, MIN(to_role) AS one_role, MIN(to_id) AS one_id, "
-        "MAX(deleted) AS deleted, MAX(edited_at) AS edited_at "
+        "MAX(deleted) AS deleted, MAX(edited_at) AS edited_at, MAX(related_type) AS related_type, "
+        "MAX(related_id) AS related_id "
         "FROM messages WHERE sender_role = 'admin' GROUP BY batch ORDER BY first_id DESC").fetchall()
     out = []
     for r in rows:
@@ -612,6 +613,27 @@ def message_history():
         out.append(r)
     conn.close()
     return out
+
+
+def related_question(kind, item_id):
+    """The question an answer belongs to: a help request ("help") or a message to the Admin ("inbox"). Admin only.
+    Returns {"title", "text", "status", "from", "created_at"} or None."""
+    _require_host()
+    conn = get_conn()
+    try:
+        if kind == "help":
+            r = conn.execute("SELECT title, category, description, status, created_on, cancelled FROM help_requests "
+                             "WHERE id = ?", (int(item_id),)).fetchone()
+            return r and {"kind": "help", "title": r["title"] or r["category"], "text": r["description"],
+                          "status": "cancelled" if r["cancelled"] else r["status"], "created_at": r["created_on"]}
+        if kind == "inbox":
+            r = conn.execute("SELECT title, body, is_read, deleted, created_at FROM admin_inbox WHERE id = ?",
+                             (int(item_id),)).fetchone()
+            return r and {"kind": "inbox", "title": r["title"], "text": r["body"],
+                          "status": "deleted" if r["deleted"] else "read", "created_at": r["created_at"]}
+        return None
+    finally:
+        conn.close()
 
 
 def batch_recipients(batch):

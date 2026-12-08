@@ -13,13 +13,14 @@ import secrets
 import pandas as pd
 import streamlit as st
 
-from app_pages.notifications_admin import (CSS, PRIO_BADGE, RECIPIENT_TYPES, ROLE_BADGE, _guard, _head, _kv,
+from app_pages.notifications_admin import (CSS, HELP_BADGE, PRIO_BADGE, RECIPIENT_TYPES, ROLE_BADGE, _guard, _head, _kv,
                                            apply_history, history_filters, is_today, question_and_answers)
 from utils.config import CLASSES
 from utils.exports import export_buttons, paginate
 from utils.notifications import (
     AI_REPORT, MESSAGE_CATEGORIES, PRIORITIES, admin_inbox, is_answered, linked_answers, batch_recipients, delete_inbox_message,
-    delete_message_batch, edit_message_batch, message_history, recipients, send_messages, set_inbox_read,
+    delete_message_batch, edit_message_batch, message_history, recipients, related_question, send_messages,
+    set_inbox_read,
 )
 from utils.storage import NotAllowed, all_accounts
 from utils.styles import badge, page_title, plural, stat_cards
@@ -114,18 +115,41 @@ def _clear_compose():
 
 @st.dialog("Message", width="large")
 def view_sent_dialog(m):
+    """8 Dec: the same layout as the Help request window: title + status badges, fact cards, the question with
+    its status in the corner, then the answers (Edited / Read at the bottom of each box)."""
     _guard()
-    st.markdown(f"**{html.escape(m['title'])}** &nbsp;{badge(m['category'].upper(), 'purple')} "
-                f"{badge(m['priority'].upper(), PRIO_BADGE.get(m['priority'], 'blue'))}", unsafe_allow_html=True)
-    st.markdown(_kv([("To", m["batch_label"]), ("Sent", m["created_at"][:16]),
-                     ("Delivered", m["sent"]), ("Read", int(m["read"] or 0))]), unsafe_allow_html=True)
-    st.markdown("**Message**")
-    st.markdown(f"<div class='vm-desc'>{html.escape(m['body'])}</div>", unsafe_allow_html=True)
-    people = pd.DataFrame(batch_recipients(m["batch"]))
-    if not people.empty:
-        people["Status"] = people["read"].map(lambda r: "Read" if r else "Not read yet")
-        st.dataframe(people.rename(columns={"name": "Name", "role": "Role", "read_at": "Read at"})[
-            ["Name", "Role", "Status", "Read at"]], hide_index=True, use_container_width=True)
+    gone, n_read, n_sent = bool(m["deleted"]), int(m["read"] or 0), int(m["sent"] or 0)
+    state = (badge("✕ DELETED", "grey") if gone else badge("✓ READ", "grey") if n_read and n_read == n_sent else
+             badge(f"◐ {n_read}/{n_sent} READ", "blue") if n_read else badge("● NOT READ YET", "blue"))
+    edited = m.get("edited_at") and str(m["edited_at"]) not in ("", "nan", "None")
+    st.markdown(f"**{html.escape(m['title'])}** &nbsp;{state}"
+                + (f" &nbsp;{badge('✎ EDITED', 'grey')}" if edited else ""), unsafe_allow_html=True)
+    st.markdown(_kv([("To", m["batch_label"]), ("Sent", m["created_at"][:16]), ("Category", m["category"]),
+                     ("Priority", m["priority"]), ("Delivered", n_sent), ("Read", n_read)]), unsafe_allow_html=True)
+    rel_type, rel_id = m.get("related_type"), m.get("related_id")
+    q = related_question(rel_type, rel_id) if rel_type in ("help", "inbox") and str(rel_id) not in ("", "nan", "None") \
+        else None
+    if q:  # an answer: show the question it answers, then all answers to it (oldest first)
+        st.markdown("**Student's question**" if q["kind"] == "help" else "**Question**")
+        corner = (badge(*HELP_BADGE[q["status"]]) if q["status"] in HELP_BADGE else
+                  badge("✕ DELETED", "grey") if q["status"] in ("cancelled", "deleted") else badge("✓ READ", "grey"))
+        question_and_answers(q["text"] or "No description provided.", corner, linked_answers(rel_type, int(rel_id)))
+    else:  # a normal message: the text with its status in the corner, like the question box
+        st.markdown("**Message**")
+        foot = " · ".join(x for x in [f"✎ Edited {str(m['edited_at'])[11:16]}" if edited else "",
+                                      "✓ Read" if n_read == n_sent and n_sent else
+                                      f"{n_read}/{n_sent} read" if n_read else "Not read yet"] if x)
+        st.markdown(f"<div class='vm-desc vm-qbox'><span class='vm-corner'>{state}</span>"
+                    f"<div style='white-space:pre-wrap'>{html.escape(m['body'])}</div><div class='ft'>{foot}</div>"
+                    "</div>", unsafe_allow_html=True)
+    if n_sent > 1:  # a class or group: who has read it
+        people = pd.DataFrame(batch_recipients(m["batch"]))
+        if not people.empty:
+            st.markdown("**Recipients**")
+            people["Status"] = people["read"].map(lambda r: "Read" if r else "Not read yet")
+            st.dataframe(people.rename(columns={"name": "Name", "role": "Role", "read_at": "Read at"})[
+                ["Name", "Role", "Status", "Read at"]], hide_index=True, use_container_width=True)
+    st.caption("🔒 You can edit or delete a message only until someone has read it.")
 
 
 @st.dialog("Edit message", width="large")
@@ -276,7 +300,8 @@ def _inbox_panel(mode="inbox"):
 def _history_panel():
     hist = pd.DataFrame(message_history(), columns=["batch", "first_id", "created_at", "title", "body", "category",
                                                     "priority", "batch_label", "sent", "read", "roles", "one_role",
-                                                    "one_id", "deleted", "edited_at"])
+                                                    "one_id", "deleted", "edited_at", "related_type",
+                                                    "related_id"])
     hist["deleted"] = hist["deleted"].fillna(0).astype(int)
     hist["edited_at"] = hist["edited_at"].fillna("").astype(str)
     with st.container(border=True):
