@@ -939,6 +939,8 @@ def _threads(msgs, helps, mine):
     groups = {}
     for m in msgs:
         h = _related_help(m, helps)
+        if not h and _is_status_note(m):
+            continue  # status note of a help request the student deleted: nothing to show any more
         if h:
             key, title, extra = f"h{h['id']}", h["title"], {"help": h}
         elif m.get("related_type") == "inbox":
