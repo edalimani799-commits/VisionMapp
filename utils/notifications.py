@@ -150,14 +150,17 @@ def student_teachers(student_id):
         conn.close()
 
 
+NO_DESCRIPTION = "No description provided."
+
+
 def _check_help_text(title, category, description, priority):
     title, description = (title or "").strip(), (description or "").strip()
     if category not in HELP_CATEGORIES:
         raise NotAllowed("Please choose a category.")
     if priority not in PRIORITIES:
         raise NotAllowed("Please choose a priority.")
-    if len(description) < 5:
-        raise NotAllowed("Please describe your problem in a few words.")
+    if not description:  # 8 Dec: an empty description is allowed and saved with a clear default text
+        description = NO_DESCRIPTION
     if len(description) > 800 or len(title) > 100:
         raise NotAllowed("The subject can have 100 and the description 800 characters at most.")
     return title, description

@@ -37,9 +37,9 @@ ICONS = {"Dashboard": ":material/dashboard:", "My Surveys": ":material/assignmen
          "Messages": ":material/mail:", "Help Request": ":material/support:", "My Account": ":material/account_circle:"}
 STATE_BADGE = {"done": ("✓ COMPLETED", "grey"), "open": ("PENDING", "orange"),
                "due_soon": ("⏰ DUE SOON", "purple"), "overdue": ("✗ NOT DONE · OVERDUE", "red")}
-HELP_BADGE = {"new": ("NEW", "purple"), "in_progress": ("IN PROGRESS", "orange"), "waiting": ("WAITING FOR RESPONSE", "blue"),
-              "resolved": ("RESOLVED", "green"),
-              "closed": ("CLOSED", "grey")}
+HELP_BADGE = {"new": ("● NEW", "blue"), "in_progress": ("◐ IN PROGRESS", "blue"),
+              "waiting": ("⏳ WAITING FOR YOU", "blue"), "resolved": ("✓ RESOLVED", "grey"),
+              "closed": ("✕ CLOSED", "grey")}  # Admin style: blue = open, grey = finished, always with text + sign
 SUBJECT_COLOURS = [PURPLE, BLUE, GREEN, ORANGE, "#E0338A", NAVY]
 
 CSS = _html(f"""
@@ -850,8 +850,9 @@ def _help_fields(me, key, h=None):
     priority = c2.selectbox("Priority", PRIORITIES, index=PRIORITIES.index(h["priority"]) if h else 1, key=f"{key}_prio")
     title = st.text_input("Subject *", value=h["title"] if h else "", max_chars=100, key=f"{key}_title",
                           placeholder="e.g. Problems understanding Mathematics")
-    text = st.text_area("Description *", value=h["description"] if h else "", max_chars=800, height=130,
-                        key=f"{key}_desc", placeholder="Explain your problem. Do not write passwords.")
+    text = st.text_area("Description", value=h["description"] if h else "", max_chars=800, height=130,
+                        key=f"{key}_desc", placeholder="Explain your problem (optional). Do not write passwords. "
+                                                       "If you leave it empty, “No description provided.” is saved.")
     return title, category, priority, text
 
 
@@ -875,13 +876,16 @@ def create_help_dialog(me):
     b1, b2 = st.columns(2)
     if b1.button("Cancel", use_container_width=True, key="nh_cancel"):
         st.rerun()
-    if b2.button(":material/send: Submit Request", type="primary", use_container_width=True, key="nh_send"):
+    if b2.button(":material/send: Submit Request", type="primary", use_container_width=True, key="nh_send",
+                 disabled=st.session_state.get("nh_sent", False)):
         try:
+            st.session_state["nh_sent"] = True  # a double click never creates two requests
             ask_for_help(me["_id"], category, text, "", priority, title,
                          "teacher" if to == "Teacher" else "admin", teacher_id)
             st.session_state["st_msg"] = "Your help request was sent. You will get a notification when it is answered."
             st.rerun()
         except NotAllowed as problem:
+            st.session_state["nh_sent"] = False
             st.error(str(problem))
 
 
@@ -942,15 +946,18 @@ def cancel_help_dialog(me, h):
 def help_page(me, prof):
     page_title("Help Request", "help")
     if st.session_state.get("st_msg"):
-        st.success(st.session_state.pop("st_msg"))
+        text = st.session_state.pop("st_msg")
+        st.toast(text, icon=":material/check_circle:")
+        st.success(text)
     a, b = st.columns([3, 1.4], vertical_alignment="center")
     a.caption("Ask your teacher or the school administration for help. Only you and the person you choose (and the "
               "school Admin) can see your requests. Your survey answers are never attached.")
     with b, st.container(key="vm_green_btn"):
         if st.button(":material/add: Create Help Request", type="primary", use_container_width=True, key="nh_open"):
+            st.session_state["nh_sent"] = False
             create_help_dialog(me)
     reqs = student_help_requests(me["_id"])
-    st.markdown(_h("clock", "My Requests"), unsafe_allow_html=True)
+    st.markdown(_h("clock", "History of help requests"), unsafe_allow_html=True)
     count = lambda k: sum(1 for h in reqs if h["status"] == k)
     status_tabs([("All", len(reqs), "navy"), ("New", count("new"), "blue"), ("In Progress", count("in_progress"), "orange"),
                  ("Waiting", count("waiting"), "purple"), ("Resolved", count("resolved"), "green"),
