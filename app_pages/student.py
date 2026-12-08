@@ -612,7 +612,8 @@ def edit_answers_dialog(s):
     st.markdown(f"**{html.escape(s['title'])}** · {html.escape(s['subject'])}")
     ok_key, tries_key = f"edit_ok_{sid}", "edit_code_tries"
     if not st.session_state.get(ok_key):
-        st.caption("Enter the private answer code you received after submitting this survey.")
+        st.caption("Enter the private answer code you received after submitting this survey. "
+                   "🔒 Never share your code: whoever has it can change your answers.")
         if st.session_state.get(tries_key, 0) >= 5:
             st.error("Too many wrong codes. Please log out and log in again to try once more.")
             return
@@ -651,7 +652,9 @@ def _code_card():
     st.markdown(f"<div class='vm-code'><div>Your private answer code for “{html.escape(title)}”</div>"
                 f"<div class='c'>{html.escape(code)}</div><div style='font-size:.85rem;opacity:.9'>Take a photo or write "
                 "it down. With it you can replace your answers while the survey is open (✏️ Edit in Completed Surveys). Your "
-                "answers are anonymous: the school does not know which answers are yours.</div></div>",
+                "answers are anonymous: the school does not know which answers are yours.</div>"
+                "<div style='font-size:.85rem;font-weight:800;margin-top:6px'>🔒 Never share this code with anyone, "
+                "not even friends: whoever has the code can change your answers.</div></div>",
                 unsafe_allow_html=True)
     if st.button(":material/check_circle: I saved my code", type="primary", key="code_saved"):
         st.session_state.pop("last_code", None)
