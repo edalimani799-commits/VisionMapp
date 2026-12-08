@@ -217,6 +217,29 @@ check("A second answer to the same message is refused", "refused",
       lambda: N.send_messages([("student", a["id"])], "A", "Again", "Second answer", related=("inbox", qid)))
 st.session_state["host_ok"] = False
 
+# ---------- Teacher messages: edit / delete only until a student reads them (8 Dec) ----------
+tch = q("SELECT tc.teacher_id AS id FROM teacher_classes tc JOIN teachers t ON t.id = tc.teacher_id "
+        "WHERE tc.class_id = ? AND t.active = 1 LIMIT 1", a["class_id"])[0]["id"]
+other_t = q("SELECT id FROM teachers WHERE id != ? LIMIT 1", tch)[0]["id"]
+N.teacher_send_message(tch, "student", a["id"], "Homework", "Page 12", N.TEACHER_MESSAGE_CATEGORIES[0])
+tb = N.teacher_sent_messages(tch)[0]["batch"]
+check("Another teacher cannot edit this message", "refused",
+      lambda: N.teacher_edit_message(other_t, tb, "x", "y"))
+N.teacher_edit_message(tch, tb, "Homework", "Page 14")
+check("Teacher edits own unread message", "Page 14",
+      lambda: next(m["body"] for m in N.messages_for("student", a["id"]) if m["title"] == "Homework"))
+mid_t = next(m["id"] for m in N.messages_for("student", a["id"]) if m["title"] == "Homework")
+N.mark_message_read(mid_t, "student", a["id"])
+check("Read message: the teacher cannot edit it", "refused", lambda: N.teacher_edit_message(tch, tb, "x", "y"))
+check("Read message: the teacher cannot delete it", "refused", lambda: N.teacher_delete_message(tch, tb))
+N.teacher_send_message(tch, "student", a["id"], "Delete me", "Oops", N.TEACHER_MESSAGE_CATEGORIES[0])
+N.teacher_delete_message(tch, N.teacher_sent_messages(tch)[0]["batch"])
+check("Teacher deletes an unread message: the student sees a note", N.TEACHER_DELETED_NOTE,
+      lambda: next(m["body"] for m in N.messages_for("student", a["id"]) if m["title"] == "Message deleted"
+                   and m.get("sender_role") == "teacher"))
+S.set_teacher_theme(tch, "dark")
+check("Teacher dark mode choice is saved", "dark", lambda: S.teacher_theme(tch))
+
 # ---------- Dark mode preference ----------
 S.set_student_theme(a["id"], "dark")
 check("Dark mode choice is saved for this student", "dark", lambda: S.student_theme(a["id"]))

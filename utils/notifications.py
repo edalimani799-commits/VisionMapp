@@ -384,6 +384,7 @@ def send_message(to_role, to_id, title, body, actor="host", category="General An
 
 
 DELETED_NOTE = "This message was deleted by the School Administration."
+TEACHER_DELETED_NOTE = "This message was deleted by the teacher."
 
 
 def messages_for(role, person_id):
@@ -395,7 +396,8 @@ def messages_for(role, person_id):
     for r in rows:
         r = dict(r)
         if r.get("deleted"):  # the text is never shown again, only a short note
-            r.update(title="Message deleted", body=DELETED_NOTE)
+            r.update(title="Message deleted",
+                     body=TEACHER_DELETED_NOTE if r.get("sender_role") == "teacher" else DELETED_NOTE)
         out.append(r)
     return out
 
@@ -850,3 +852,82 @@ def teacher_send_message(teacher_id, kind, value, title, body, category="Teacher
         conn.close()
     return send_messages(people, label, title, body, "General Announcement", "Normal", actor=f"teacher:{t['id']}",
                          sender=(t["name"], "teacher", t["id"]), category_override=category)
+
+
+# ---- 8 Dec: the teacher's own sent messages (same rule as the Admin: change or delete only until someone reads it) ----
+def teacher_sent_messages(teacher_id):
+    """One row per message this teacher sent (a message to a class is one row). Only the teacher's own messages."""
+    conn = get_conn()
+    try:
+        return [dict(r) for r in conn.execute(
+            "SELECT COALESCE(batch_id, 'm' || id) AS batch, MIN(id) AS id, MAX(created_at) AS created_at, title, body, "
+            "category, MAX(batch_label) AS batch_label, COUNT(*) AS sent, SUM(is_read) AS read, "
+            "MAX(deleted) AS deleted, MAX(edited_at) AS edited_at, MAX(related_type) AS related_type, "
+            "MAX(related_id) AS related_id FROM messages WHERE sender_role = 'teacher' AND sender_id = ? "
+            "GROUP BY batch ORDER BY id DESC", (int(teacher_id),))]
+    finally:
+        conn.close()
+
+
+def _teacher_batch(conn, teacher_id, batch):
+    where, args = _batch_where(batch)
+    where = f"{where} AND sender_role = 'teacher' AND sender_id = ?"
+    args = args + (int(teacher_id),)
+    if conn.execute(f"SELECT 1 FROM messages WHERE {where} AND deleted = 0", args).fetchone() is None:
+        raise NotAllowed("This message cannot be found.")
+    return where, args
+
+
+def teacher_edit_message(teacher_id, batch, title, body):
+    """A teacher corrects their own message, only until a student has read it (checked on the server)."""
+    title, body = (title or "").strip(), (body or "").strip()
+    if not title or not body:
+        raise NotAllowed("Please write a subject and a message.")
+    if len(title) > 120 or len(body) > 2000:
+        raise NotAllowed("The subject can have 120 and the message 2000 characters at most.")
+
+    def action(conn):
+        where, args = _teacher_batch(conn, teacher_id, batch)
+        _check_unread(conn, where, args)
+        conn.execute(f"UPDATE messages SET title = ?, body = ?, edited_at = ? WHERE {where}",
+                     (title, body, _now()) + args)
+        log_action(conn, f"teacher:{int(teacher_id)}", "edit_message", "batch", batch, "")
+    _run(action)
+
+
+def teacher_delete_message(teacher_id, batch):
+    """A teacher deletes their own message, only until a student has read it. Students then see a short note."""
+    def action(conn):
+        where, args = _teacher_batch(conn, teacher_id, batch)
+        _check_unread(conn, where, args)
+        conn.execute(f"UPDATE messages SET deleted = 1, edited_at = ? WHERE {where}", (_now(),) + args)
+        log_action(conn, f"teacher:{int(teacher_id)}", "delete_message", "batch", batch, "")
+    _run(action)
+
+
+def teacher_help_answers(teacher_id, request_id):
+    """The answers to one help request that was sent to THIS teacher (nobody else's)."""
+    conn = get_conn()
+    try:
+        if conn.execute("SELECT 1 FROM help_requests WHERE id = ? AND to_role = 'teacher' AND to_teacher_id = ?",
+                        (int(request_id), int(teacher_id))).fetchone() is None:
+            raise NotAllowed("This request was not sent to you.")
+        return [dict(r) for r in conn.execute(
+            "SELECT id, title, body, created_at, sender, sender_role, deleted, edited_at, is_read FROM messages "
+            "WHERE related_type = 'help' AND related_id = ? AND deleted = 0 ORDER BY id", (int(request_id),))]
+    finally:
+        conn.close()
+
+
+def teacher_admin_answers(teacher_id, inbox_id):
+    """The School Administration's answers to one message this teacher wrote to it."""
+    conn = get_conn()
+    try:
+        if conn.execute("SELECT 1 FROM admin_inbox WHERE id = ? AND from_role = 'teacher' AND from_id = ?",
+                        (int(inbox_id), int(teacher_id))).fetchone() is None:
+            raise NotAllowed("This message is not yours.")
+        return [dict(r) for r in conn.execute(
+            "SELECT id, title, body, created_at, sender, sender_role, deleted, edited_at, is_read FROM messages "
+            "WHERE related_type = 'inbox' AND related_id = ? AND deleted = 0 ORDER BY id", (int(inbox_id),))]
+    finally:
+        conn.close()

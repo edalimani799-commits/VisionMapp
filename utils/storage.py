@@ -471,6 +471,25 @@ def set_student_theme(student_id, theme):
     _run(action)
 
 
+def teacher_theme(teacher_id):
+    """'light' or 'dark': the teacher's own choice (8 Dec)."""
+    conn = get_conn()
+    try:
+        row = conn.execute("SELECT theme FROM teachers WHERE id = ?", (int(teacher_id),)).fetchone()
+        return (row["theme"] if row else "light") or "light"
+    finally:
+        conn.close()
+
+
+def set_teacher_theme(teacher_id, theme):
+    if theme not in ("light", "dark"):
+        raise NotAllowed("Unknown theme.")
+
+    def action(conn):
+        conn.execute("UPDATE teachers SET theme = ? WHERE id = ?", (theme, int(teacher_id)))
+    _run(action)
+
+
 def session_ok(row, saved_version):
     """A login stays valid only while the account is active and the password was not changed."""
     return row.get("active", "yes") != "no" and str(row.get("session_version", "")) == str(saved_version)

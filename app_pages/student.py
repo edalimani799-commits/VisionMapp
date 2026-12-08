@@ -83,8 +83,8 @@ CSS = _html(f"""
 .vm-msg .top {{ display:flex; justify-content:space-between; gap:8px; flex-wrap:wrap; font-size:.78rem; color:#6B7488; }}
 .vm-msg b {{ color:{NAVY}; }}
 .vm-msg .pv {{ font-size:.86rem; color:#3B4457; margin-top:4px; }}
-.st-key-vm_green_btn button {{ background:{GREEN} !important; border-color:{GREEN} !important; color:#fff !important; }}
-.st-key-vm_green_btn button:hover {{ background:#1B8A3B !important; }}
+[class*="st-key-vm_green_btn"] button {{ background:{GREEN} !important; border-color:{GREEN} !important; color:#fff !important; }}
+[class*="st-key-vm_green_btn"] button:hover {{ background:#1B8A3B !important; }}
 .vm-desc {{ white-space:pre-wrap; background:#F7F8FB; border:1px solid #E3E7EF; border-radius:12px; padding:12px 14px;
   margin-bottom:10px; color:#172033; }}
 .vm-stq-grid {{ display:grid; grid-template-columns:repeat(2,1fr); gap:10px; margin:6px 0 10px 0; }}

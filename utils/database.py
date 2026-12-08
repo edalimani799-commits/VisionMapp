@@ -424,6 +424,8 @@ def init_db(path=DB_PATH):
         # 8 Dec: each student keeps their own Light / Dark mode choice
         if "theme" not in [r["name"] for r in conn.execute("PRAGMA table_info(students)")]:
             conn.execute("ALTER TABLE students ADD COLUMN theme TEXT NOT NULL DEFAULT 'light'")
+        if "theme" not in [r["name"] for r in conn.execute("PRAGMA table_info(teachers)")]:  # teachers too (8 Dec)
+            conn.execute("ALTER TABLE teachers ADD COLUMN theme TEXT NOT NULL DEFAULT 'light'")
         # Teacher Reports: the Admin reviews an AI analysis and sends it to the teacher
         icols = [r["name"] for r in conn.execute("PRAGMA table_info(ai_insights)")]
         for col in ("shared_at", "shared_batch", "data_hash"):  # data_hash: which answers the analysis was made from
