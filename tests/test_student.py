@@ -1,0 +1,131 @@
+"""
+VisionMap AI – automatic checks for the Student panel rules (8 Dec).
+
+Run from the project folder:   python tests/test_student.py
+Works on a COPY of data/visionmap.db in a temporary folder: your real data is never changed.
+"""
+import hashlib
+import os
+import shutil
+import sys
+import tempfile
+from datetime import datetime, timedelta
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, ROOT)
+TMP = tempfile.mkdtemp(prefix="vmtest_")
+os.makedirs(os.path.join(TMP, "data"))
+shutil.copy(os.path.join(ROOT, "data", "visionmap.db"), os.path.join(TMP, "data", "visionmap.db"))
+os.chdir(TMP)
+
+import streamlit as st  # noqa: E402
+st.session_state = {}
+
+from utils.database import get_conn, init_db  # noqa: E402
+
+init_db()
+from utils import notifications as N  # noqa: E402
+from utils import storage as S  # noqa: E402
+from utils.student_data import student_help_requests, student_surveys  # noqa: E402
+
+results = []
+
+
+def check(name, expected, fn):
+    try:
+        real = fn()
+        ok = real is True or real == expected
+        real = "OK" if real is True else real
+    except (S.NotAllowed, S.AlreadySubmitted, S.SurveyNotAvailable, S.NotYourChild) as problem:
+        real, ok = f"{type(problem).__name__}: {problem}", expected.startswith("refused")
+    except Exception as problem:  # noqa: BLE001
+        real, ok = f"CRASH {type(problem).__name__}: {problem}", False
+    results.append(ok)
+    print(f"[{'PASS' if ok else 'FAIL'}] {name}\n        expected: {expected}\n        real:     {real}")
+
+
+def q(sql, *args):
+    conn = get_conn()
+    try:
+        with conn:
+            return conn.execute(sql, args).fetchall()
+    finally:
+        conn.close()
+
+
+def code_hash(code):  # the same rule as the Student panel
+    return hashlib.sha256(str(code).replace("-", "").replace(" ", "").strip().upper().encode()).hexdigest()
+
+
+# a fresh open survey for class of student A, answered with a known code
+a = q("SELECT id, username, class_id FROM students WHERE active = 1 AND class_id IS NOT NULL ORDER BY id LIMIT 1")[0]
+b = q("SELECT id, username FROM students WHERE active = 1 AND class_id != ? ORDER BY id LIMIT 1", a["class_id"])[0]
+src = q("SELECT * FROM surveys WHERE status = 'published' LIMIT 1")[0]
+new_id = "TEST" + datetime.now().strftime("%H%M%S")
+deadline = (datetime.now() + timedelta(days=2)).strftime("%Y-%m-%d %H:%M")
+cols = [k for k in src.keys() if k not in ("id",)]
+q(f"INSERT INTO surveys (id, {', '.join(cols)}) SELECT ?, {', '.join(cols)} FROM surveys WHERE id = ?", new_id, src["id"])
+q("UPDATE surveys SET deadline = ?, status = 'published' WHERE id = ?", deadline, new_id)
+q("INSERT OR IGNORE INTO survey_classes (survey_id, class_id) VALUES (?, ?)", new_id, a["class_id"])
+S.submit_survey(a["username"], new_id, {"understood": "Partly"}, False, code_hash("AAA-111"))
+
+# ---------- My Surveys ----------
+mine = {s["survey_id"]: s for s in student_surveys(a["id"])}
+check("After Submit the survey is Completed", "done", lambda: mine[new_id]["state"])
+check("Second submit of the same survey", "refused",
+      lambda: S.submit_survey(a["username"], new_id, {"understood": "Yes, completely"}, False, code_hash("BBB-222")))
+check("Student B (other class) does not see A's survey", "hidden",
+      lambda: "hidden" if new_id not in {s["survey_id"] for s in student_surveys(b["id"])} else "visible")
+check("Edit: wrong code is refused on the server", "refused", lambda: S.check_answer_code(code_hash("ZZZ-999"), new_id))
+check("Edit: right code is accepted on the server", "OK", lambda: S.check_answer_code(code_hash("AAA-111"), new_id) or True)
+check("Edit: right code but for ANOTHER survey is refused", "refused",
+      lambda: S.check_answer_code(code_hash("AAA-111"), src["id"]))
+check("Edit: saving with a wrong code is refused on the server", "refused",
+      lambda: S.update_answers(code_hash("ZZZ-999"), {"understood": "No"}, survey_id=new_id))
+check("Edit: new answers REPLACE the old ones (still one response)", "1 response, No",
+      lambda: S.update_answers(code_hash("AAA-111"), {"understood": "No"}, survey_id=new_id) or
+      f"{len(q('SELECT 1 FROM responses WHERE survey_id = ?', new_id))} response, "
+      + __import__('json').loads(q("SELECT answers FROM responses WHERE survey_id = ?", new_id)[0]["answers"])["understood"])
+q("UPDATE surveys SET status = 'closed' WHERE id = ?", new_id)
+check("Edit after the survey closed is refused", "refused", lambda: S.check_answer_code(code_hash("AAA-111"), new_id))
+check("Saving after the survey closed is refused", "refused",
+      lambda: S.update_answers(code_hash("AAA-111"), {"understood": "Yes, completely"}, survey_id=new_id))
+check("The response row has no student name or id", "anonymous",
+      lambda: "anonymous" if not ({"student_id", "username"} & set(q("SELECT * FROM responses LIMIT 1")[0].keys()))
+      else "LEAK")
+
+# ---------- Help requests ----------
+N.ask_for_help(a["id"], N.HELP_CATEGORIES[0], "", "", "Normal", "Empty description test", "admin")
+h = student_help_requests(a["id"])[0]
+check("Empty description is saved with the default text", N.NO_DESCRIPTION, lambda: h["description"])
+st.session_state["host_ok"] = True
+check("New request is visible for the Admin at once", "visible",
+      lambda: "visible" if any(x["id"] == h["id"] for x in N.help_requests("admin")) else "hidden")
+st.session_state["host_ok"] = False
+check("Student B cannot delete A's request", "refused", lambda: N.student_cancel_help(b["id"], h["id"]))
+check("Student B does not see A's requests", "hidden",
+      lambda: "hidden" if all(x["id"] != h["id"] for x in student_help_requests(b["id"])) else "visible")
+N.student_cancel_help(a["id"], h["id"])
+check("Deleted request disappears for the Admin too", "hidden",
+      lambda: "hidden" if all(x["id"] != h["id"] for x in N.help_requests("admin")) else "visible")
+
+# ---------- Messages: question + reply ----------
+N.message_admin("student", a["id"], "When is the test?", "Is the test on Friday?")
+qid = N.my_admin_messages("student", a["id"])[0]["id"]
+st.session_state["host_ok"] = True
+N.send_messages([("student", a["id"])], "A", "Re: When is the test?", "Yes, on Friday.", related=("inbox", qid))
+st.session_state["host_ok"] = False
+reply = [m for m in N.messages_for("student", a["id"]) if m.get("related_type") == "inbox"][0]
+check("The Admin's reply is linked to the student's question", str(qid), lambda: str(reply["related_id"]))
+check("Student B cannot read A's questions", "[]",
+      lambda: str([m for m in N.my_admin_messages("student", b["id"]) if m["id"] == qid]))
+
+# ---------- Dark mode preference ----------
+S.set_student_theme(a["id"], "dark")
+check("Dark mode choice is saved for this student", "dark", lambda: S.student_theme(a["id"]))
+check("Another student keeps their own choice", "light", lambda: S.student_theme(b["id"]))
+check("Unknown theme value is refused", "refused", lambda: S.set_student_theme(a["id"], "purple"))
+
+print(f"\n{sum(results)} of {len(results)} checks passed.")
+shutil.rmtree(TMP, ignore_errors=True)
+sys.exit(0 if all(results) else 1)
