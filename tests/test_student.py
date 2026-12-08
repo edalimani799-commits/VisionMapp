@@ -36,7 +36,7 @@ def check(name, expected, fn):
         real = fn()
         ok = real is True or real == expected
         real = "OK" if real is True else real
-    except (S.NotAllowed, S.AlreadySubmitted, S.SurveyNotAvailable, S.NotYourChild) as problem:
+    except (S.NotAllowed, S.AlreadySubmitted, S.SurveyNotAvailable, S.NotYourChild) as problem:  # includes SurveyChanged
         real, ok = f"{type(problem).__name__}: {problem}", expected.startswith("refused")
     except Exception as problem:  # noqa: BLE001
         real, ok = f"CRASH {type(problem).__name__}: {problem}", False
@@ -68,6 +68,30 @@ q(f"INSERT INTO surveys (id, {', '.join(cols)}) SELECT ?, {', '.join(cols)} FROM
 q("UPDATE surveys SET deadline = ?, status = 'published' WHERE id = ?", deadline, new_id)
 q("INSERT OR IGNORE INTO survey_classes (survey_id, class_id) VALUES (?, ?)", new_id, a["class_id"])
 S.submit_survey(a["username"], new_id, {"understood": "Partly"}, False, code_hash("AAA-111"))
+
+# ---------- The school changes a survey while a student is answering ----------
+s2 = "TEST2" + datetime.now().strftime("%H%M%S")
+q(f"INSERT INTO surveys (id, {', '.join(cols)}) SELECT ?, {', '.join(cols)} FROM surveys WHERE id = ?", s2, src["id"])
+q("UPDATE surveys SET deadline = ?, status = 'published', questions = 'understood,clarity' WHERE id = ?", deadline, s2)
+q("INSERT OR IGNORE INTO survey_classes (survey_id, class_id) VALUES (?, ?)", s2, a["class_id"])
+seen = "understood,clarity"  # what the student has on screen
+q("UPDATE surveys SET questions = 'understood,examples' WHERE id = ?", s2)  # the Admin edits it meanwhile
+check("Submit after the school changed the questions is refused", "refused",
+      lambda: S.submit_survey(a["username"], s2, {"understood": "Partly", "clarity": "4"}, False, code_hash("CCC-333"),
+                              seen_questions=seen))
+check("Nothing was saved for that refused submit", "0 answers",
+      lambda: f"{len(q('SELECT 1 FROM responses WHERE survey_id = ?', s2))} answers")
+check("The same order changed (other order) is refused too", "refused",
+      lambda: S.submit_survey(a["username"], s2, {"understood": "Partly"}, False, code_hash("CCC-333"),
+                              seen_questions="examples,understood"))
+check("Submit with the current questions is accepted", "OK",
+      lambda: S.submit_survey(a["username"], s2, {"understood": "Partly", "examples": "Yes"}, False,
+                              code_hash("CCC-333"), seen_questions="understood,examples") or True)
+s3 = "TEST3" + datetime.now().strftime("%H%M%S")
+q(f"INSERT INTO surveys (id, {', '.join(cols)}) SELECT ?, {', '.join(cols)} FROM surveys WHERE id = ?", s3, src["id"])
+q("UPDATE surveys SET deadline = ?, status = 'published' WHERE id = ?", deadline, s3)
+check("Class removed from the survey: clear message", "refused",
+      lambda: S.submit_survey(a["username"], s3, {"understood": "Partly"}, False, code_hash("DDD-444")))
 
 # ---------- My Surveys ----------
 mine = {s["survey_id"]: s for s in student_surveys(a["id"])}

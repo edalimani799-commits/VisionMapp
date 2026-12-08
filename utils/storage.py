@@ -30,6 +30,22 @@ class SurveyNotAvailable(Exception):
     """Raised when a survey is closed, not published or not for this student's class."""
 
 
+def require_host():
+    """Server-side check (8 Dec): only a logged-in Admin session may change surveys. Streamlit keeps session_state on
+    the server, so a student or teacher session can never pass this."""
+    try:
+        import streamlit as _st
+        ok = bool(_st.session_state.get("host_ok"))
+    except Exception:
+        ok = False
+    if not ok:
+        raise NotAllowed("Only the School Administration can do this.")
+
+
+class SurveyChanged(SurveyNotAvailable):
+    """Raised when the school changed the questions while the student was answering (8 Dec)."""
+
+
 class NotAllowed(Exception):
     """Raised when a Host action is not allowed in the survey's current state."""
 
@@ -357,15 +373,17 @@ def _open_survey_for(conn, student_id, survey_id, now_s):
         raise SurveyNotAvailable("Survey not found.")
     if not conn.execute("SELECT 1 FROM survey_classes WHERE survey_id = ? AND class_id = ?",
                         (survey_id, row["student_class"])).fetchone():
-        raise SurveyNotAvailable("Survey not found.")
+        raise SurveyNotAvailable("This survey is no longer assigned to your class.")
     if row["deadline"] and now_s > row["deadline"]:
         raise SurveyNotAvailable("This survey is closed. You can no longer submit a response.")
     return row
 
 
-def submit_survey(username, survey_id, answers, wants_help, code_hash):
+def submit_survey(username, survey_id, answers, wants_help, code_hash, seen_questions=None):
     """Saves one survey submission: who answered (completions), what was answered (responses)
-    and an optional help request. All three are saved together, or nothing is saved."""
+    and an optional help request. All three are saved together, or nothing is saved.
+    seen_questions: the question list the student had on screen. If the school changed the questions in the
+    meantime (other questions, or another order), nothing is saved and SurveyChanged is raised."""
     now = datetime.now()
     conn = get_conn()
     try:
@@ -375,6 +393,9 @@ def submit_survey(username, survey_id, answers, wants_help, code_hash):
             if me is None:
                 raise SurveyNotAvailable("Your account is not active.")
             sv = _open_survey_for(conn, me["id"], survey_id, now.strftime("%Y-%m-%d %H:%M"))
+            if seen_questions is not None and str(seen_questions) != str(sv["questions"]):
+                raise SurveyChanged("The school changed this survey while you were answering. "
+                                    "Please check the questions again.")
             try:
                 conn.execute(
                     "INSERT INTO completions (survey_id, student_id, class_id, subject_id, submitted_at) "
@@ -580,6 +601,7 @@ def _run(action):
 
 
 def publish_survey(survey_id, new_deadline=None, actor="host"):
+    require_host()
     def action(conn):
         if new_deadline:
             conn.execute("UPDATE surveys SET deadline = ? WHERE id = ?", (new_deadline, survey_id))
@@ -597,6 +619,7 @@ def publish_survey(survey_id, new_deadline=None, actor="host"):
 
 
 def close_survey(survey_id, actor="host"):
+    require_host()
     def action(conn):
         sv = _survey(conn, survey_id)
         if survey_state(sv) != "open":
@@ -610,6 +633,7 @@ def close_survey(survey_id, actor="host"):
 
 def reopen_survey(survey_id, new_deadline, actor="host"):
     """Students who already answered stay Completed and cannot answer again (database rule)."""
+    require_host()
     def action(conn):
         sv = _survey(conn, survey_id)
         if survey_state(sv) != "closed":
@@ -621,6 +645,7 @@ def reopen_survey(survey_id, new_deadline, actor="host"):
 
 
 def archive_survey(survey_id, actor="host"):
+    require_host()
     def action(conn):
         sv = _survey(conn, survey_id)
         if sv["status"] == "archived":
@@ -632,6 +657,7 @@ def archive_survey(survey_id, actor="host"):
 
 def restore_survey(survey_id, actor="host"):
     """A restored survey becomes a Draft without a deadline: the Host sets a new one before publishing."""
+    require_host()
     def action(conn):
         sv = _survey(conn, survey_id)
         if sv["status"] != "archived":
@@ -644,6 +670,7 @@ def restore_survey(survey_id, actor="host"):
 
 def update_survey(survey_id, title, topic, classes, questions, deadline, actor="host"):
     """Edit a survey. Only possible while NO student has answered it (after that it is locked)."""
+    require_host()
     def action(conn):
         sv = _survey(conn, survey_id)
         if sv["status"] == "archived":
@@ -672,6 +699,7 @@ def update_survey(survey_id, title, topic, classes, questions, deadline, actor="
 
 def delete_survey(survey_id, actor="host"):
     """Permanently deletes an ARCHIVED survey with its responses, reports and AI analyses."""
+    require_host()
     def action(conn):
         sv = _survey(conn, survey_id)
         if sv["status"] != "archived":
@@ -1516,6 +1544,7 @@ def survey_delete_summary(survey_id):
 
 def duplicate_survey(survey_id, actor="host"):
     """Copies a survey as a new Draft (same questions, no answers, no deadline). Returns the new id."""
+    require_host()
     new_id = datetime.now().strftime("%Y%m%d%H%M%S") + secrets.token_hex(1)
 
     def action(conn):

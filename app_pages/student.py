@@ -24,7 +24,7 @@ from utils.config import (
 from utils.notifications import message_admin, my_admin_messages
 from utils.notifications import HELP_CATEGORIES, PRIORITIES, ask_for_help, mark_all_read, mark_message_read, \
     messages_for, request_password, student_cancel_help, student_edit_help, student_teachers
-from utils.storage import AlreadySubmitted, NotAllowed, SurveyNotAvailable, load_data, school_info, session_ok, \
+from utils.storage import AlreadySubmitted, NotAllowed, SurveyChanged, SurveyNotAvailable, load_data, school_info, session_ok, \
     check_answer_code, set_student_theme, student_theme, submit_survey, update_answers
 from utils.student_data import student_help_requests, student_password_requests, student_profile, student_surveys
 from utils.vault import make_key, save_code
@@ -544,21 +544,35 @@ def survey_detail(me, prof, surveys):
                 f"</b><div>Grade: {html.escape(prof['class'])} · Created by: {html.escape(s['teacher'] or 'School')}</div>"
                 "<div>🔒 Your answers are anonymous: your name is not saved with them. Questions with * are required."
                 "</div></div>", unsafe_allow_html=True)
+    seen_key = f"sv_seen_{sid}"
+    if st.session_state.get("sv_changed") == sid:  # shown once after a refused submit
+        st.session_state.pop("sv_changed")
+        st.warning(":material/sync_problem: The school changed this survey while you were answering. "
+                   "Nothing was saved. Please check the questions below and send it again.")
+    seen = st.session_state.get(seen_key, s["questions"])  # the questions the student had on screen
     result = survey_form(s, f"answers_{sid}")
+    st.session_state[seen_key] = s["questions"]  # what is on screen now
     if result == "cancel":
         st.session_state.pop("student_survey", None)
+        st.session_state.pop(seen_key, None)
         st.rerun()
     if result:
         answers, wants_help = result
         code = make_code()
         try:  # saved on the server: who answered, what was answered (no name) and the help request, all or nothing
-            submit_survey(me["username"], sid, answers, wants_help, code_hash(code))
+            submit_survey(me["username"], sid, answers, wants_help, code_hash(code), seen_questions=seen)
         except AlreadySubmitted:
             st.error("You have already submitted this survey.")
             return
+        except SurveyChanged:  # checked on the server: old answers never mix with new questions
+            st.session_state["sv_changed"] = sid
+            st.session_state[seen_key] = s["questions"]
+            st.toast("The survey was changed. Please check the questions again.", icon=":material/sync_problem:")
+            st.rerun()
         except SurveyNotAvailable as problem:
             st.error(str(problem))
             return
+        st.session_state.pop(seen_key, None)
         save_code(me["_id"], sid, code, st.session_state.get("student_vault_key", ""))
         st.session_state["last_code"] = (code, s["title"])
         st.session_state["st_toast"] = "Your survey has been submitted successfully!"
