@@ -93,17 +93,23 @@ if outsider:
           lambda: N.teacher_send_message(teacher, "student", outsider[0]["id"], "Hi", "Text"))
 check("Teacher: write to a class they do not teach", "refused",
       lambda: N.teacher_send_message(teacher, "class", "ZZ-not-a-class", "Hi", "Text"))
+host(True)
+inbox_before = len(N.admin_inbox())
+host(False)
+own_before = {m["id"] for m in N.my_admin_messages("student", student)}
 check("Student writes to the School Administration", "OK",
       lambda: N.message_admin("student", student, "Question", "When is the next survey?") or True)
 check("Teacher writes to the School Administration", "OK",
       lambda: N.message_admin("teacher", teacher, "Room", "Can we change the room?") or True)
 check("A parent cannot use the student/teacher inbox function", "refused",
       lambda: N.message_admin("parent", 1, "x", "y"))
+new_q = [m["id"] for m in N.my_admin_messages("student", student) if m["id"] not in own_before]
 check("Student sees only own messages to the Admin", "own only",
-      lambda: "own only" if N.my_admin_messages("student", other) == [] and
-      len(N.my_admin_messages("student", student)) == 1 else "LEAK")
+      lambda: "own only" if len(new_q) == 1 and
+      all(m["id"] not in new_q for m in N.my_admin_messages("student", other)) else "LEAK")
 host(True)
-check("Admin reads the inbox (student + teacher)", "2 messages", lambda: f"{len(N.admin_inbox())} messages")
+check("Admin reads the inbox (student + teacher)", "2 new messages",
+      lambda: f"{len(N.admin_inbox()) - inbox_before} new messages")
 n = N.send_messages([("student", student), ("student", other)], "Test group", "Hello", "Original text")
 batch = N.message_history()[0]["batch"]
 check("Admin sends to 2 students", "2", lambda: str(n))

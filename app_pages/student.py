@@ -1200,6 +1200,8 @@ def student_page():
     me = student_login()
     if me is None:
         return
+    from utils import auto_ai
+    auto_ai.kick()  # the minute loop of the automatic AI analysis (starts once, runs in the background)
     prof = student_profile(me["_id"])
     if prof is None:
         st.error("Your account was not found. Please contact the school administration.")

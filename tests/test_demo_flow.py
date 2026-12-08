@@ -98,16 +98,20 @@ check("A student sees it as Completed", "done",
 check("A student cannot answer twice", "refused",
       lambda: S.submit_survey(kids[0], sid, {"understood": "No"}, False, h("AGAIN")))
 
-# ---------- automatic AI: waits 2 minutes after the last answer ----------
-check("AI waits while answers are still arriving (debounce)", "waiting",
-      lambda: "waiting" if sid not in [c["id"] for c in auto_ai._candidates()] else "would analyse now")
-q("UPDATE completions SET submitted_at = ? WHERE survey_id = ?",
-  (datetime.now() - timedelta(minutes=5)).strftime("%Y-%m-%d %H:%M:%S"), sid)
-check("After 2 quiet minutes the survey is ready for the AI", "ready",
+# ---------- automatic AI: refreshed about every minute while answers arrive ----------
+check("5 answers and no analysis yet: analysed in the next round", "ready",
       lambda: "ready" if sid in [c["id"] for c in auto_ai._candidates()] else "not ready")
 S.save_insight(sid, "test-model", "**Strengths**\n- test", data_hash=S.survey_data_hash(sid))
 check("Same answers are never analysed twice (cache)", "cached",
       lambda: "cached" if sid not in [c["id"] for c in auto_ai._candidates()] else "again")
+S.update_answers(h("FLOW0"), {"understood": "No", "clarity": "2", "needs_example": "Yes"}, survey_id=sid)
+check("New answer less than a minute after the last analysis: waits for the next minute", "waits",
+      lambda: "waits" if sid not in [c["id"] for c in auto_ai._candidates()] else "analyses again at once")
+q("UPDATE ai_insights SET created_at = ? WHERE survey_id = ?",
+  (datetime.now() - timedelta(minutes=2)).strftime("%Y-%m-%d %H:%M:%S"), sid)
+check("One minute later the new answers are analysed", "ready",
+      lambda: "ready" if sid in [c["id"] for c in auto_ai._candidates()] else "not ready")
+S.save_insight(sid, "test-model", "**Strengths**\n- test 2", data_hash=S.survey_data_hash(sid))
 
 # ---------- close, reopen, archive, restore, delete ----------
 S.close_survey(sid)
@@ -122,7 +126,7 @@ check("Archive keeps the answers", "5", lambda: str(len(q("SELECT 1 FROM respons
 S.restore_survey(sid)
 check("Restore makes it a Draft without deadline", "draft / None",
       lambda: "{status} / {deadline}".format(**dict(q("SELECT status, deadline FROM surveys WHERE id = ?", sid)[0])))
-check("Delete summary counts what will be removed", "5 responses, 1 AI analysis",
+check("Delete summary counts what will be removed", "5 responses, 2 AI analysis",
       lambda: "{responses} responses, {n} AI analysis".format(n=S.survey_delete_summary(sid)["AI analyses"],
                                                              **S.survey_delete_summary(sid)))
 S.archive_survey(sid)
