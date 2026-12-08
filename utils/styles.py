@@ -191,6 +191,10 @@ def apply_styles():
     .stButton > button:hover, .stFormSubmitButton > button:hover {{ background:#1B3A86; color:#FFFFFF; }}
     .stButton > button[kind="primary"] {{ background:var(--vm-green); }}
     .stButton > button[kind="primary"]:hover {{ background:#1C8A3B; }}
+    /* form "Save" buttons look like every other main button (green), in all panels */
+    [data-testid="stFormSubmitButton"] > button[kind="primaryFormSubmit"] {{ background:var(--vm-green);
+      border-color:var(--vm-green); color:#fff; }}
+    [data-testid="stFormSubmitButton"] > button[kind="primaryFormSubmit"]:hover {{ background:#1C8A3B; }}
     .stDownloadButton > button {{ background:var(--vm-green); color:#FFFFFF; border:none; border-radius:8px; font-weight:600; }}
     div[data-testid="stMetric"] {{ background:#FFFFFF; border:1px solid var(--vm-border); border-radius:12px; padding:14px 18px; }}
     .stTabs [data-baseweb="tab-list"] {{ gap:4px; border-bottom:1px solid var(--vm-border); }}
