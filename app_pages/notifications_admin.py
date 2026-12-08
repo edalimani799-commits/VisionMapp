@@ -349,7 +349,7 @@ def help_dialog(h):
                           format_func=HELP_LABEL.get, key=f"hs_{h['id']}")
     prio = c2.selectbox("Priority", PRIORITIES, index=PRIORITIES.index(h["priority"]), key=f"hp_{h['id']}")
     c3.markdown("<div style='height:28px'></div>", unsafe_allow_html=True)
-    if c3.button(":material/save: Save", use_container_width=True, key=f"hsave_{h['id']}"):
+    if c3.button(":material/save: Save", type="primary", use_container_width=True, key=f"hsave_{h['id']}"):
         try:
             update_help_request(h["id"], status, prio)
             st.session_state["nc_msg"] = ("ok", f"The help request of {h['student']} was updated.")

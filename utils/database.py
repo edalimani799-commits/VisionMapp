@@ -410,6 +410,15 @@ def init_db(path=DB_PATH):
                                  ("ai_insights", "reviewed_at", "TEXT")):
             if col not in [r["name"] for r in conn.execute(f"PRAGMA table_info({table})")]:
                 conn.execute(f"ALTER TABLE {table} ADD COLUMN {col} {kind}")
+        # 8 Dec: older help answers were sent without a link to their request: link each one to the newest request
+        # (to the Admin) the same student made before the answer, so Admin and student see the same conversation
+        for m in conn.execute("SELECT id, to_id, created_at FROM messages WHERE category = 'Help Request Response' "
+                              "AND related_type IS NULL AND to_role = 'student' AND sender_role = 'admin'").fetchall():
+            h = conn.execute("SELECT id FROM help_requests WHERE student_id = ? AND to_role = 'admin' AND cancelled = 0 "
+                             "AND substr(created_on, 1, 16) <= ? ORDER BY substr(created_on, 1, 16) DESC, id DESC "
+                             "LIMIT 1", (m["to_id"], m["created_at"][:16])).fetchone()
+            if h:
+                conn.execute("UPDATE messages SET related_type = 'help', related_id = ? WHERE id = ?", (h["id"], m["id"]))
         # 8 Dec: each student keeps their own Light / Dark mode choice
         if "theme" not in [r["name"] for r in conn.execute("PRAGMA table_info(students)")]:
             conn.execute("ALTER TABLE students ADD COLUMN theme TEXT NOT NULL DEFAULT 'light'")
