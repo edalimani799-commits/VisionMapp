@@ -465,10 +465,12 @@ def report_preview_dialog(r):
 @st.dialog("Send AI report")
 def report_send_dialog(r):
     _guard()
-    again = r["state"] in ("sent", "read")
+    if r["state"] in ("sent", "read"):
+        st.warning(f"You already sent this report to {html.escape(r['teacher'])}. It cannot be sent again.")
+        return
     st.markdown(f"**Send the AI report of “{html.escape(r['title'])}” to {html.escape(r['teacher'])}?**")
-    st.caption(("This teacher already received a report for this survey. " if again else "") +
-               "The report appears in the teacher's Notifications. Only this teacher receives it.")
+    st.caption("The report appears in the teacher's Notifications. Only this teacher receives it, and it can be "
+               "sent only once.")
     c1, c2 = st.columns(2)
     if c1.button("Cancel", use_container_width=True, key=f"rs_c_{r['survey_id']}"):
         st.rerun()
@@ -543,8 +545,11 @@ def _reports_panel():
             if a[0].button(":material/visibility:", key=f"trv_{sid}", help="Preview the report",
                            disabled=not r["insight_id"]):
                 report_preview_dialog(r)
-            if a[1].button(":material/send:", key=f"trs_{sid}", help="Send to the teacher",
-                           disabled=r["state"] in ("too_few", "not_analysed") or not r["teacher"]):
+            sent = r["state"] in ("sent", "read")
+            if a[1].button(":material/send:", key=f"trs_{sid}",
+                           help=f"You already sent it to the teacher ({str(r['last_shared'])[:16]})" if sent
+                           else "Send to the teacher", disabled=sent or r["state"] in ("too_few", "not_analysed")
+                           or not r["teacher"]):
                 report_send_dialog(r)
     if not ai_ready():
         st.caption("⚠️ The AI is switched off or not set up, so new analyses are not made automatically. "

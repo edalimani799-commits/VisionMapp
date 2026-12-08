@@ -682,7 +682,9 @@ def teacher_report_rows():
     out = []
     for r in rows:
         r = dict(r)
-        if r["responses"] < MIN_REPORT:
+        if r["last_shared"]:  # 8 Dec: once sent, the report stays Sent (newer minute-analyses do not reset it)
+            r["state"] = "read" if r["read"] else "sent"
+        elif r["responses"] < MIN_REPORT:
             r["state"] = "too_few"
         elif not r["insight_id"]:
             r["state"] = "not_analysed"
@@ -731,6 +733,13 @@ def send_teacher_report(survey_id, actor="host"):
         raise NotAllowed(f"At least {MIN_REPORT} responses are needed for a report (student privacy).")
     if a is None:
         raise NotAllowed("There is no AI analysis for this survey yet. Create it first.")
+    conn = get_conn()
+    try:
+        done = conn.execute("SELECT MAX(shared_at) FROM ai_insights WHERE survey_id = ?", (survey_id,)).fetchone()[0]
+    finally:
+        conn.close()
+    if done:  # 8 Dec: one report per survey; the teacher already has it
+        raise NotAllowed(f"You already sent this report to the teacher ({done[:16]}). It cannot be sent again.")
     batch = secrets.token_hex(6)
     title = f"AI report: {r['title']}"
     body = (f"Subject: {r['subject']} · Topic: {r['topic'] or '—'} · Classes: {r['classes'] or '—'} · "
