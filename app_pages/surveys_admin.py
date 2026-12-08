@@ -10,7 +10,7 @@ Plus the AI Insights page and the Question bank window.
 Rules:
   - Question 1 is always the understanding question; it counts inside the 10-question limit.
   - Bank questions are COPIED into a survey, so a later bank change never changes a survey.
-  - After the first response a survey's questions and settings are locked.
+  - Only Draft surveys can be edited; once published, questions and settings are locked.
   - A survey closes by itself when its deadline passes (worked out on the server on every load).
   - Individual answers are anonymous, hidden below 5 answers, and every opening is logged.
   - All numbers are calculated by the app. The AI only explains them and can be switched off.
@@ -440,44 +440,6 @@ def preview_dialog(r):
     _student_preview(_keys(r))
 
 
-def _menu(r, prefix):
-    """The ⋮ actions, depending on the survey's state."""
-    sid, state, n = r["survey_id"], r["state"], r["answered"]
-
-    def item(label, key, **kw):
-        return st.button(label, key=f"{prefix}_{key}_{sid}", use_container_width=True, **kw)
-
-    locked = n > 0
-    if state in ("draft", "open"):
-        if item(":material/edit: Edit", "edit", disabled=locked, help="Locked after first response" if locked else None):
-            _open_builder(r)
-            st.rerun()
-    if state == "draft":
-        if item(":material/preview: Preview", "prev"):
-            preview_dialog(r)
-        if item(":material/rocket_launch: Publish", "pub"):
-            publish_dialog(r)
-    if state in ("open", "closed") and prefix != "dt":
-        if item(":material/bar_chart: View results", "res"):
-            _go("detail", sid)
-            st.rerun()
-    if state == "open" and item(":material/lock: Close", "close"):
-        close_dialog(r)
-    if state == "closed" and item(":material/lock_open: Reopen", "reopen"):
-        reopen_dialog(r)
-    if state != "archived" and item(":material/content_copy: Duplicate", "dup"):
-        _do(lambda: duplicate_survey(sid), f"A copy of “{r['title']}” was created as a Draft.")
-    if state in ("open", "closed") and item(":material/inventory_2: Archive", "arch"):
-        _do(lambda: archive_survey(sid), f"“{r['title']}” was archived. Its answers are kept.")
-    if state == "archived" and item(":material/restore: Restore as Draft", "restore"):
-        _do(lambda: restore_survey(sid), f"“{r['title']}” is a Draft again. Set a new deadline before publishing.")
-    if state in ("draft", "archived") and item(":material/delete: Delete permanently" if state == "archived" else ":material/delete: Delete", "del"):
-        delete_dialog(r)
-
-
-# =====================================================================
-#  LIST
-# =====================================================================
 def _row_actions(r, cell):
     """The icon buttons of a survey row (same style as Students / Teachers / Parents), with tooltips.
     A button that does not fit the survey's state is greyed out and says why."""

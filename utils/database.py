@@ -419,6 +419,12 @@ def init_db(path=DB_PATH):
                              "LIMIT 1", (m["to_id"], m["created_at"][:16])).fetchone()
             if h:
                 conn.execute("UPDATE messages SET related_type = 'help', related_id = ? WHERE id = ?", (h["id"], m["id"]))
+        # 8 Dec: anonymous answers keep only the WEEK (Monday), not the day. Also for rows added by the demo builder.
+        conn.execute("UPDATE responses SET answered_on = date(answered_on, '-6 days', 'weekday 1') "
+                     "WHERE answered_on != date(answered_on, '-6 days', 'weekday 1')")
+        conn.execute("CREATE TRIGGER IF NOT EXISTS responses_week_only AFTER INSERT ON responses BEGIN "
+                     "UPDATE responses SET answered_on = date(NEW.answered_on, '-6 days', 'weekday 1') "
+                     "WHERE id = NEW.id; END")
         # 8 Dec: one question -> one answer, so "Waiting for response" is gone: answered requests are Resolved
         conn.execute("UPDATE help_requests SET status = 'resolved' WHERE status = 'waiting'")
         # 8 Dec: each student keeps their own Light / Dark mode choice

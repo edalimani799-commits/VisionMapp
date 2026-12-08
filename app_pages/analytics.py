@@ -20,6 +20,26 @@ from utils.styles import plural, GREEN, NAVY, ORANGE, RED, page_title, stat_card
 
 MIN = 5  # smallest group that may be shown
 ANSWER_COLOURS = {"Yes, completely": GREEN, "Partly": ORANGE, "No": RED}
+# 8 Dec: the standard question is shown everywhere with the same answers (the saved values stay the same)
+LABEL_COLOURS = {"Fully understood": GREEN, "Partially understood": ORANGE, "Did not understand": RED}
+LABEL = {"Yes, completely": "Fully understood", "Partly": "Partially understood", "No": "Did not understand"}
+LEVEL_NAMES = {"1": "1st grade", "2": "2nd grade", "3": "3rd grade", "4": "4th grade"}
+
+
+def _understood_bars(understood, group_col, counts, shown):
+    """One horizontal bar per class (or grade level): % Fully / Partially / Did not understand."""
+    part = understood[understood[group_col].isin(shown)]
+    table = (part.groupby([group_col, "understood"]).size() / part.groupby(group_col).size() * 100).round(0)
+    table = table.reset_index(name="percent")
+    table["label"] = table[group_col] + "  (n=" + table[group_col].map(counts).astype(str) + ")"
+    table["answer"] = table["understood"].map(lambda v: LABEL.get(v, v))
+    fig = px.bar(table, x="percent", y="label", color="answer", orientation="h", text="percent",
+                 color_discrete_map=LABEL_COLOURS, category_orders={"answer": list(LABEL_COLOURS)},
+                 labels={"percent": "% of responses", "label": "", "answer": ""})
+    fig.update_traces(texttemplate="%{text:.0f}%", textposition="inside")
+    fig.update_xaxes(range=[0, 100])
+    fig.update_yaxes(categoryorder="category descending")  # 1A / 1st grade at the top
+    st.plotly_chart(_layout(fig, 90 + 48 * len(shown)), use_container_width=True)
 
 
 def _small_warning(hidden, what):
@@ -116,21 +136,24 @@ def analytics_section():
     shown = sorted(c for c, n in counts.items() if n >= MIN)
     hidden = sorted(c for c, n in counts.items() if n < MIN)
     if shown:
-        part = understood[understood["class"].isin(shown)]
-        table = (part.groupby(["class", "understood"]).size() / part.groupby("class").size() * 100).round(0)
-        table = table.reset_index(name="percent")
-        table["label"] = table["class"] + "  (n=" + table["class"].map(counts).astype(str) + ")"
-        fig = px.bar(table, x="percent", y="label", color="understood", orientation="h", text="percent",
-                     color_discrete_map=ANSWER_COLOURS,
-                     category_orders={"understood": list(ANSWER_COLOURS)},
-                     labels={"percent": "% of responses", "label": "", "understood": ""})
-        fig.update_traces(texttemplate="%{text:.0f}%", textposition="inside")
-        fig.update_xaxes(range=[0, 100])
-        fig.update_yaxes(categoryorder="category descending")  # 1A at the top
-        st.plotly_chart(_layout(fig, 90 + 48 * len(shown)), use_container_width=True)
+        _understood_bars(understood, "class", counts, shown)
     else:
         st.info("No class has enough responses yet.")
     _small_warning(hidden, "classes")
+
+    # ---------------- 1b. grade level comparison (8 Dec) ----------------
+    _chart_box(":material/stairs: Grade level comparison",
+               "The same standard question and answers for every class, grouped by grade (1st–4th): for example "
+               "1st grade = 1A + 1B. Grades and classes are compared, never teachers.")
+    levels = understood.assign(level=understood["class"].str[:-1].map(LEVEL_NAMES))
+    levels = levels[levels["level"].notna()]
+    l_counts = levels["level"].value_counts()
+    l_shown = sorted(c for c, n in l_counts.items() if n >= MIN)
+    if l_shown:
+        _understood_bars(levels, "level", l_counts, l_shown)
+    else:
+        st.info("No grade level has enough responses yet.")
+    _small_warning(sorted(c for c, n in l_counts.items() if n < MIN), "grade levels")
 
     # ---------------- 2. trend ----------------
     _chart_box(":material/trending_up: Trend over time", "Share of students who understood completely, week by week. "

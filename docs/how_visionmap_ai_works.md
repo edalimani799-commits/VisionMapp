@@ -10,25 +10,33 @@ VisionMap AI collects short anonymous surveys from students after a lesson. The 
 |---|---|---|
 | **Admin (School Administration)** | Manage students, parents, teachers and classes. Create, publish, close, reopen, archive, restore and delete surveys. Review the AI analyses and send each one to the right teacher. Send messages, read the Messages inbox, handle help and password requests, and change settings. | See which student gave which answer. Answers are stored without names. |
 | **Teacher** | See grouped results and AI reports for their **own** surveys and classes. Write action plans, answer help requests sent to them, and message their own classes. | See individual answers or student identities. See other teachers' surveys or classes. Results of groups smaller than 5 are hidden. |
-| **Student** | Answer the surveys of their class once. Send and cancel help requests. Read their messages. Write to the School Administration. | See other students' data. Submit the same survey twice. |
+| **Student** | Answer the surveys of their class once. **Exception:** while the survey is still open, replace their own answers with the private answer code (the server checks the code; the form opens empty). Send help requests (edit/delete only while New). Read their messages. Write to the School Administration. | See other students' data. Submit the same survey twice. See their old answers again. |
 | **Parent** | See their linked child's survey participation (completed or pending) and the school's messages. | See any other child, or any answers. |
 
-**How permissions are enforced.** Every rule is checked by the application's Python functions on the server, not only by hiding buttons. For example:
+**How permissions are enforced.** Every rule is checked by the application's Python functions on the server, not only by hiding buttons:
 
-- A teacher can only add a plan to their own survey.
+- **Who you are always comes from the server-side login session** (Streamlit keeps `session_state` on the server). The app has no web addresses with ids in them, so nobody can reach another person's data by changing a URL.
+- Every Admin-only function (accounts, passwords, password safe, classes, settings, surveys, messages, plan visibility) first checks that the session is the logged-in Admin (`require_host`), and refuses otherwise.
+- A teacher can only add a plan to their own survey, only write to their own classes, and only change or delete their own messages.
 - A parent is refused if they change the child id.
-- Only the Admin session can send, edit or delete school messages.
+- A student can only edit or delete their own requests and messages.
+- These checks are covered by automatic tests (`tests/test_security.py`, `tests/test_student.py`, `tests/test_demo_flow.py`).
 
-Passwords are stored as salted **PBKDF2** hashes.
+**Passwords.** Logins are checked with salted **PBKDF2** hashes. In addition (a decision of 6 Dec), every password made by the school is also kept **encrypted** (Fernet/AES) for the Admin's **Password safe**:
+
+- The safe opens only after the Admin types the Admin password again, and every opening is written to the Access Logs.
+- The encryption key is in `secrets.toml`, which is never uploaded to GitHub; the database alone shows no password.
+- **Demo accounts:** their passwords are made by the demo builder and can be looked up in the same Password safe. They are never shown in messages.
 
 ## 2. Survey life cycle
 
 1. **Draft.** The Admin builds the survey in 3 steps: details, questions, review.
    - There are 5 ready-made templates, and questions can come from the question bank.
    - A survey has at most 10 questions.
-   - The standard question *"Did you understand today's lesson?"* is always question 1.
+   - The standard question *"How well did you understand this lesson?"* (**Fully understood / Partially understood / Did not understand**) is always question 1 and counts towards the 10.
+   - **Question bank:** ready questions in categories (understanding, clarity, examples, revision and exams …). The Admin can add, edit or switch questions off; custom questions can also be written.
 2. **Active (published).** Students in the chosen classes answer until the deadline.
-   - **Only Draft surveys can be edited.** Once a survey is sent, its questions and settings are locked, so results never mix.
+   - **Only Draft surveys can be edited.** Once a survey is published it is locked: no edit (also no change of subject or teacher), and while it is Active no delete either. The ✏️ icon is disabled with the tooltip *"Locked: only Draft surveys can be edited. This survey was already sent to students."* The server refuses the same.
    - **After submitting, a student never sees their answers again** and cannot submit twice.
    - **One deliberate exception:** while the survey is still open, a student can *replace* their answers.
      - They press ✏️ Edit and type the private answer code they got after submitting.
@@ -42,7 +50,7 @@ Passwords are stored as salted **PBKDF2** hashes.
 ## 3. Privacy and anonymity
 
 - **Who answered** and **what was answered** are stored in two separate tables. They have no link to each other.
-- An answer row has no name and no student id. It only has the class, subject, day and a hashed private answer code.
+- An answer row has no name and no student id. It only has the survey, class, subject, teacher, the **week** (the Monday of the week, never the exact day) and a hashed private answer code. Keeping only the week means an answer can never be matched with the time a student submitted. Answer ids are random, so their order cannot be matched either.
 - Results for groups of **fewer than 5** responses are hidden.
 - Teachers only see grouped numbers and AI summaries.
 - Any time the Admin opens anonymous single answers, this is written to the **access log**: who, survey, class, how many answers and when.
@@ -65,6 +73,7 @@ Passwords are stored as salted **PBKDF2** hashes.
 | A student deletes a request (only while New) | It disappears for the Admin and the teacher. |
 | In Progress / Resolved / Closed request | Locked: the student cannot edit or delete it. It stays in the history. |
 | The Admin or teacher changes the status | The student gets a short message linked to the request: "Your help request … is now Resolved." |
+| **Closed** | Made by the Admin (✕ "Close request" icon, or Status → Closed) or by the teacher (Status → Closed). It means "finished without (more) answer". The student sees **✕ CLOSED** in the corner of the request and gets a "Status update" message. A closed request cannot be answered, edited or deleted. (When a student deletes a New request it is also stored as closed, but it disappears for everyone.) |
 
 **One question, one answer** (like My Educare): each help request and each message to the School Administration gets
 **one** answer. After that the answer icon is locked (the server refuses a second answer). For a new question the
@@ -101,12 +110,20 @@ student sends a new request. There is no "Waiting for response" status any more.
 
 **Teacher reports and password requests** change status by themselves:
 
-- **Teacher reports:** Analysis pending → Ready to review (AI finished) → Reviewed (the Admin opened it) → Sent → Read by teacher.
+- **Teacher reports:** Analysis pending → Ready to review (AI finished) → Reviewed (the Admin opened it) → Sent to teacher (cannot be sent twice) → Read by teacher.
 - **Password requests:** Pending → Approved (new password made) → Completed (the person was told) or Rejected.
+
+## 3c. Comparisons, action plans and display
+
+- **Classes and grade levels are compared, never teachers.** Analytics shows a class comparison (1A, 1B …) and a **grade level comparison** (1st–4th grade, e.g. 1st grade = 1A + 1B). Both use the same standard question and the same three answers. Groups under 5 responses are hidden.
+- **There is no combined teacher score and no teacher ranking.**
+- **Teacher action plans** are seen by the teacher who wrote them and by the Admin. Parents see a plan only if the Admin marks it **"Visible to parents"**, and only for their child's class.
+- **Dark mode:** one Dark / Light mode button in every panel (Admin, Teacher, Student). Each person's choice is saved.
 
 ## 4. Automatic AI analysis
 
 - **The app computes every number. The AI never invents data;** it only explains numbers it is given.
+- **What is sent to the AI:** the survey title, subject and topic, the statistics the app calculated (counts and percentages), and the **anonymous free-text answers** (at most 60 per question, without names, usernames or ids). Free text **is** sent, so students are warned not to write personal information. The AI is an outside service (Groq API).
 - A survey is analysed automatically when **all** of these are true:
   - it has at least 5 responses,
   - its answers changed since the last analysis (a fingerprint of the answers works as a cache, so the same data is never analysed twice),
@@ -142,7 +159,7 @@ The Admin can filter these entries in **Access Logs**.
 - **Prototype scale.** It runs on one computer with SQLite. A school-wide version would move to a hosted database (for example Supabase) with real login sessions.
 - **Small classes.** The 5-response privacy rule means a small class may not get detailed results.
 - **AI quality.** The AI can make mistakes in wording. Because the numbers come from the app, a wrong AI sentence cannot change the statistics.
-- **No email.** Reports and messages are delivered inside the app, not by email.
+- **No email.** The app sends no email: reports, messages and password answers are delivered inside the app. (The parent panel still shows an old "email notifications" switch that sends nothing; it will be removed with the parent panel redesign.)
 - **No PDF reports.** Teacher reports are read in the app. Admin tables (lists of students, requests, etc.) can still be exported as CSV or PDF.
 - **No integrations.** Integration with My Educare or e-Dnevnik is a future idea and needs official API access.
 - **Anonymity depends on the student.** If a student writes personal information in a free-text answer, the app cannot fully prevent it. Students are warned not to.

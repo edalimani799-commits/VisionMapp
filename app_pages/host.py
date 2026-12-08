@@ -483,13 +483,16 @@ def dashboard_section():
     with right:
         # ---- Dark card: did students understand? (selected period) ----
         with st.container(key="vm_dark"):
-            period_resp = this_period(all_resp, "timestamp") if len(all_resp) else all_resp
+            # 8 Dec: answers only keep the WEEK (privacy), so "Today" shows this week's answers
+            wk_s = (start - timedelta(days=start.weekday())).strftime("%Y-%m-%d")
+            period_resp = all_resp[all_resp["timestamp"].str[:10] >= wk_s] if len(all_resp) else all_resp
             st.markdown(f"### Understanding · {period}")
             if len(period_resp) < 5:
                 st.markdown("🔒 Not enough responses in this period (at least 5 needed).")
             else:
-                labels = ["Yes, completely", "Partly", "No"]
-                values = [int((period_resp["understood"] == x).sum()) for x in labels]
+                saved = ["Yes, completely", "Partly", "No"]  # stored values; shown with the standard labels
+                values = [int((period_resp["understood"] == x).sum()) for x in saved]
+                labels = ["Fully understood", "Partially understood", "Did not understand"]
                 fig = go.Figure(go.Pie(labels=labels, values=values, hole=0.62, sort=False,
                                        marker=dict(colors=["#5ED3A6", "#F7C46C", "#F08A93"],
                                                    line=dict(color="#172033", width=6)),
@@ -506,11 +509,11 @@ def dashboard_section():
 
         # ---- Light card: answers per day in the latest week with data ----
         with st.container(key="vm_light"):
-            if responses.empty:
+            if done.empty:
                 st.markdown("### Responses per day")
                 st.info("No responses yet.")
-            else:
-                days = pd.to_datetime(responses["timestamp"].str[:10])
+            else:  # counted from "who answered" (exact time), never from the anonymous answers (week only)
+                days = pd.to_datetime(done["timestamp"].str[:10])
                 week_start = days.max() - timedelta(days=days.max().weekday())
                 in_week = days[(days >= week_start) & (days < week_start + timedelta(days=7))]
                 names = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]

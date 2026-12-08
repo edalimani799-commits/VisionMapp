@@ -20,7 +20,7 @@ from app_pages.student import CSS as PANEL_CSS, TABLE_W, _h, _kv, _small, _statu
 from reports import ai_conclusion, class_breakdown, mind_map, smart_summary
 from utils.auth import check_password
 from utils.config import (
-    QUESTION_BANK, RESPONSE_COLS, RESPONSES_FILE, STUDENTS_FILE, STUDENT_COLS, SURVEYS_FILE, SURVEY_COLS, TEACHERS_FILE,
+    QUESTION_BANK, RESPONSE_COLS, answer_label, RESPONSES_FILE, STUDENTS_FILE, STUDENT_COLS, SURVEYS_FILE, SURVEY_COLS, TEACHERS_FILE,
     TEACHER_COLS,
 )
 from utils.inbox_view import history_filters, in_period, inbox_or_history, sort_rows
@@ -694,7 +694,7 @@ def overview(me, my_row, class_choice, mine, my_surveys, saved_ai):
         st.warning("🔒 Fewer than 5 responses here. Results are hidden to protect student privacy.")
         return
     m1, m2, m3 = st.columns(3)
-    m1.metric("Understood completely", count_text(mine["understood"], "Yes, completely"))
+    m1.metric("Fully understood", count_text(mine["understood"], "Yes, completely"))
     m2.metric("Partially understood", count_text(mine["understood"], "Partly"))
     m3.metric("Did not understand", count_text(mine["understood"], "No"))
     st.caption(f"Based on {len(mine)} anonymous responses. Unanswered questions are not counted.")
@@ -706,8 +706,10 @@ def overview(me, my_row, class_choice, mine, my_surveys, saved_ai):
         st.subheader("Did students understand?")
         answered = mine[mine["understood"] != ""]
         counts = answered["understood"].value_counts().rename_axis("answer").reset_index(name="students")
+        counts["answer"] = counts["answer"].map(lambda v: answer_label("understood", v))  # Fully understood …
         fig = px.pie(counts, names="answer", values="students", hole=0.5, color="answer",
-                     color_discrete_map={"Yes, completely": GREEN, "Partly": AMBER, "No": RED})
+                     color_discrete_map={"Fully understood": GREEN, "Partially understood": AMBER,
+                                         "Did not understand": RED})
         fig.update_traces(textinfo="value+percent")
         st.plotly_chart(fig, use_container_width=True, key="teacher_pie")
     with c2:

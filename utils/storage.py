@@ -302,7 +302,18 @@ def _new_response_id(conn):
             return rid
 
 
+def week_start(day):
+    """8 Dec: an anonymous answer keeps only the Monday of its week, never the exact day (so it can never be
+    matched with the time a student submitted)."""
+    try:
+        d = datetime.strptime(str(day)[:10], "%Y-%m-%d")
+    except ValueError:
+        d = datetime.now()
+    return (d - timedelta(days=d.weekday())).strftime("%Y-%m-%d")
+
+
 def _insert_response(conn, survey_id, class_id, subject_id, teacher_id, day, code_hash, answers):
+    day = week_start(day)
     conn.execute(
         "INSERT INTO responses (id, survey_id, class_id, subject_id, teacher_id, answered_on, code_hash, answers) "
         "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
@@ -558,6 +569,7 @@ def _keep_secrets(table, pairs):
 
 def saved_passwords(table, log=True, actor="host"):
     """{id: password} for the Admin's password safe. Opening the safe goes into the audit log."""
+    require_host()  # 8 Dec: Admin only, checked on the server
     assert table in ("students", "teachers", "parents")
     conn = get_conn()
     with conn:
@@ -856,6 +868,7 @@ def action_plans(teacher_id):
 # =====================================================================
 def set_teacher_classes(teacher_id, class_names, actor="host"):
     """Which classes a teacher teaches (their own subject)."""
+    require_host()  # 8 Dec: Admin only, checked on the server
     def action(conn):
         t = conn.execute("SELECT id, subject_id, first_name, last_name FROM teachers WHERE id = ?",
                          (int(teacher_id),)).fetchone()
@@ -872,6 +885,7 @@ def set_teacher_classes(teacher_id, class_names, actor="host"):
 
 
 def update_student(student_id, first_name, last_name, class_name, active, gender=None, email=None, actor="host"):
+    require_host()  # 8 Dec: Admin only, checked on the server
     if not first_name.strip() or not last_name.strip():
         raise NotAllowed("Please fill in the first and last name.")
 
@@ -891,6 +905,7 @@ def update_student(student_id, first_name, last_name, class_name, active, gender
 
 def reset_password(table, person_id, actor="host"):
     """New password for one student or teacher. Their open logins end. Returns the new password."""
+    require_host()  # 8 Dec: Admin only, checked on the server
     assert table in ("students", "teachers")
     password = new_password()
 
@@ -925,6 +940,7 @@ def delete_person(table, person_id, actor="host"):
     """Permanently deletes a student or teacher (rules 59-66).
     Deleted: name, login, profile (and for teachers: class assignments and action plans).
     Kept: their earlier survey answers / results, as anonymous class statistics, with NO link to them."""
+    require_host()  # 8 Dec: Admin only, checked on the server
     assert table in ("students", "teachers")
     role = table[:-1]
 
@@ -955,6 +971,7 @@ def deletion_history():
 
 def remove_history_name(history_id, actor="host"):
     """Rule 71-72: the name is removed; the record then only says 'Deleted Student' / 'Deleted Teacher'."""
+    require_host()  # 8 Dec: Admin only, checked on the server
     def action(conn):
         conn.execute("UPDATE deletion_history SET display_name = NULL WHERE id = ?", (int(history_id),))
         log_action(conn, actor, "remove_deleted_name", "deletion_history", history_id)
@@ -971,6 +988,7 @@ def recent_actions(limit=50):
 
 def log_report_sent(teacher_id, actor="host"):
     """Writes the sending of a report to the audit log (no email address in the log)."""
+    require_host()  # 8 Dec: Admin only, checked on the server
     def action(conn):
         log_action(conn, actor, "send_report", "teacher", teacher_id)
     _run(action)
@@ -998,6 +1016,7 @@ def all_parents():
 
 
 def link_parent(parent_id, student_id, actor="host"):
+    require_host()  # 8 Dec: Admin only, checked on the server
     def action(conn):
         conn.execute("INSERT OR IGNORE INTO parent_children VALUES (?, ?)", (int(parent_id), int(student_id)))
         log_action(conn, actor, "link_parent", "student", student_id)
@@ -1005,6 +1024,7 @@ def link_parent(parent_id, student_id, actor="host"):
 
 
 def unlink_parent(parent_id, student_id, actor="host"):
+    require_host()  # 8 Dec: Admin only, checked on the server
     def action(conn):
         conn.execute("DELETE FROM parent_children WHERE parent_id = ? AND student_id = ?",
                      (int(parent_id), int(student_id)))
@@ -1025,6 +1045,7 @@ def use_generic_demo_names(actor="host"):
     Student 1 Demo / student1 / student1@example.com (same for teachers and parents).
     Passwords do NOT change. Survey answers are not touched. Returns how many accounts were renamed.
     (example.com is a reserved test domain, so no real person can ever get these emails.)"""
+    require_host()  # 8 Dec: Admin only, checked on the server
     count = 0
 
     def action(conn):
@@ -1065,6 +1086,7 @@ def load_parents():
 
 def save_parent(first_name, last_name, relation, email, active=True, parent_id=None, actor="host"):
     """Adds a new parent (parent_id=None) or updates one."""
+    require_host()  # 8 Dec: Admin only, checked on the server
     if not first_name.strip() or not last_name.strip():
         raise NotAllowed("Please fill in the first and last name.")
 
@@ -1099,6 +1121,7 @@ def children_of(parent_id):
 
 def delete_parent(parent_id, actor="host"):
     """Deletes the parent account and its links. The children's data is NOT touched."""
+    require_host()  # 8 Dec: Admin only, checked on the server
     def action(conn):
         p = conn.execute("SELECT first_name, last_name FROM parents WHERE id = ?", (int(parent_id),)).fetchone()
         if p is None:
@@ -1113,6 +1136,7 @@ def delete_parent(parent_id, actor="host"):
 def parent_logins(reset=False, actor="host"):
     """Gives parents a username and password (only missing ones, or everyone with reset=True).
     Passwords are shown once and never saved in a file."""
+    require_host()  # 8 Dec: Admin only, checked on the server
     logins = []
 
     def action(conn):
@@ -1135,6 +1159,7 @@ def parent_logins(reset=False, actor="host"):
 
 
 def reset_parent_password(parent_id, actor="host"):
+    require_host()  # 8 Dec: Admin only, checked on the server
     password = new_password()
 
     def action(conn):
@@ -1177,6 +1202,7 @@ def assignment_counts():
 
 
 def add_assignment(teacher_id, class_name, subject_name, actor="host"):
+    require_host()  # 8 Dec: Admin only, checked on the server
     def action(conn):
         if conn.execute("SELECT 1 FROM teachers WHERE id = ?", (int(teacher_id),)).fetchone() is None:
             raise NotAllowed("Teacher not found.")
@@ -1188,6 +1214,7 @@ def add_assignment(teacher_id, class_name, subject_name, actor="host"):
 
 
 def remove_assignment(teacher_id, class_name, subject_name, actor="host"):
+    require_host()  # 8 Dec: Admin only, checked on the server
     def action(conn):
         conn.execute("DELETE FROM teacher_classes WHERE teacher_id = ? AND class_id = "
                      "(SELECT id FROM classes WHERE name = ?) AND subject_id = (SELECT id FROM subjects WHERE name = ?)",
@@ -1231,6 +1258,7 @@ def academic_year_text(text):
 
 def save_class(level, section, academic_year, class_teacher_id, status, class_id=None, actor="host"):
     """Adds or edits a class. The name is level + section, e.g. '3A' (must be unique)."""
+    require_host()  # 8 Dec: Admin only, checked on the server
     name = f"{str(level).strip()}{str(section).strip()}".upper()
     academic_year = academic_year_text(academic_year)
     if not str(level).strip() or not str(section).strip():
@@ -1271,6 +1299,7 @@ def save_class(level, section, academic_year, class_teacher_id, status, class_id
 
 def delete_class(class_id, actor="host"):
     """Only empty classes (no students, no surveys) can be deleted."""
+    require_host()  # 8 Dec: Admin only, checked on the server
     def action(conn):
         c = conn.execute("SELECT name FROM classes WHERE id = ?", (int(class_id),)).fetchone()
         if c is None:
@@ -1420,6 +1449,7 @@ def all_action_plans():
 
 
 def set_plan_visible(plan_id, visible, actor="host"):
+    require_host()  # 8 Dec: Admin only, checked on the server
     def action(conn):
         conn.execute("UPDATE action_plans SET visible_to_parents = ? WHERE id = ?", (1 if visible else 0, int(plan_id)))
         log_action(conn, actor, "plan_visibility", "action_plan", plan_id, "visible" if visible else "hidden")
@@ -1443,6 +1473,7 @@ def get_setting(key, default=""):
 
 
 def set_setting(key, value, actor="host"):
+    require_host()  # 8 Dec: Admin only, checked on the server
     def action(conn):
         conn.execute("INSERT INTO settings (key, value) VALUES (?, ?) "
                      "ON CONFLICT(key) DO UPDATE SET value = excluded.value", (key, str(value)))
@@ -1453,6 +1484,7 @@ def set_setting(key, value, actor="host"):
 def log_answers_view(survey_id, class_name, shown=0, actor="host"):
     """Every time the Admin opens the anonymous individual answers, it is written to the log:
     who, which survey, which class, how many answers were shown, and when (created_at)."""
+    require_host()  # 8 Dec: Admin only, checked on the server
     def action(conn):
         log_action(conn, actor, "view_answers", "survey", survey_id, f"class: {class_name}; answers shown: {shown}")
     _run(action)
@@ -1464,6 +1496,7 @@ QUESTION_TYPES = ("choice", "text", "scale", "yesno", "multiple", "paragraph")
 def add_custom_question(text, qtype, options=None, bank_id=None, actor="host"):
     """Saves ONE COPY of a question for a survey and returns its key (e.g. c_3fa9b2).
     Copies never change, so a later change in the question bank cannot change a survey."""
+    require_host()  # 8 Dec: Admin only, checked on the server
     text = (text or "").strip()[:300]
     options = [o.strip()[:80] for o in (options or []) if o.strip()] if qtype in ("choice", "multiple") else []
     if not text:
@@ -1516,6 +1549,7 @@ def bank_question_used(bank_id):
 def save_bank_question(category, text, qtype, options, bank_id=None, actor="host"):
     """Adds a bank question, or changes one. A question that already has answers is NOT changed:
     a new version is created and the old one is switched off (so results never mix)."""
+    require_host()  # 8 Dec: Admin only, checked on the server
     text = (text or "").strip()[:300]
     category = (category or "General").strip()[:40]
     options = [o.strip()[:80] for o in (options or []) if o.strip()] if qtype in ("choice", "multiple") else []
@@ -1547,6 +1581,7 @@ def save_bank_question(category, text, qtype, options, bank_id=None, actor="host
 
 
 def set_bank_question_active(bank_id, active, actor="host"):
+    require_host()  # 8 Dec: Admin only, checked on the server
     def action(conn):
         conn.execute("UPDATE question_bank SET active = ? WHERE id = ?", (1 if active else 0, int(bank_id)))
         log_action(conn, actor, "bank_active", "question_bank", bank_id, str(bool(active)))
@@ -1628,10 +1663,10 @@ def delete_autosave(form_id):
 
 def set_survey_owner(survey_id, subject, teacher_name, actor="host"):
     """Changes the subject and teacher of a survey that nobody has answered yet."""
+    require_host()  # 8 Dec: Admin only, checked on the server
     def action(conn):
-        _survey(conn, survey_id)
-        if _answers_count(conn, survey_id) > 0:
-            raise NotAllowed("Locked after first response.")
+        if _survey(conn, survey_id)["status"] != "draft":  # 8 Dec: the same rule as every other edit
+            raise NotAllowed("Only Draft surveys can be edited. This survey was already sent to students.")
         teacher_id = _teacher_ids(conn).get(teacher_name)
         if teacher_id is None:
             raise NotAllowed("Please choose a teacher.")
@@ -1654,6 +1689,7 @@ def school_info():
 
 
 def save_school_info(name, email, website, year, actor="host"):
+    require_host()  # 8 Dec: Admin only, checked on the server
     import re
     email, website = (email or "").strip(), (website or "").strip()
     if name not in SCHOOL_OPTIONS:
@@ -1684,6 +1720,7 @@ def admin_profile():
 
 
 def save_admin_profile(full_name, first_name, last_name, email, gender, actor="host"):
+    require_host()  # 8 Dec: Admin only, checked on the server
     import re
     first_name, last_name = (first_name or "").strip(), (last_name or "").strip()
     full_name = (full_name or "").strip() or f"{first_name} {last_name}".strip()
@@ -1715,6 +1752,7 @@ def check_admin_password(password):
 
 
 def change_admin_password(current, new, confirm, actor="host"):
+    require_host()  # 8 Dec: Admin only, checked on the server
     if not check_admin_password(current):
         raise NotAllowed("The current password is not correct.")
     if len(new or "") < 8:
@@ -1735,6 +1773,7 @@ def change_admin_password(current, new, confirm, actor="host"):
 def update_account(table, person_id, first_name, last_name, username, email, active, class_name=None,
                    actor="host"):
     """Admin edits an account (name, username, email, class, status). Usernames stay unique."""
+    require_host()  # 8 Dec: Admin only, checked on the server
     import re
     assert table in ("students", "teachers", "parents")
     first_name, last_name = (first_name or "").strip(), (last_name or "").strip()

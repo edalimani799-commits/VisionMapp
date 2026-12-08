@@ -240,6 +240,28 @@ check("Teacher deletes an unread message: the student sees a note", N.TEACHER_DE
 S.set_teacher_theme(tch, "dark")
 check("Teacher dark mode choice is saved", "dark", lambda: S.teacher_theme(tch))
 
+# ---------- Server checks (8 Dec audit) ----------
+st.session_state["host_ok"] = False
+pc = q("SELECT parent_id, student_id FROM parent_children LIMIT 1")
+if pc:
+    not_mine = q("SELECT id FROM students WHERE id NOT IN (SELECT student_id FROM parent_children WHERE parent_id = ?) "
+                 "LIMIT 1", pc[0]["parent_id"])[0]["id"]
+    check("Parent changes the child id: refused", "refused", lambda: S.parent_child_info(pc[0]["parent_id"], not_mine))
+    check("Parent sees support plans of another child: refused", "refused",
+          lambda: S.parent_support_plans(pc[0]["parent_id"], not_mine))
+foreign = q("SELECT id FROM surveys WHERE teacher_id IS NOT NULL AND teacher_id != ? LIMIT 1", tch)
+if foreign:
+    check("Teacher adds a plan to another teacher's survey: refused", "refused",
+          lambda: S.add_action_plan(tch, foreign[0]["id"], None, "My plan"))
+check("Not Admin: open the password safe", "refused", lambda: S.saved_passwords("students", log=False))
+check("Not Admin: reset a student's password", "refused", lambda: S.reset_password("students", a["id"]))
+check("Not Admin: change a setting", "refused", lambda: S.set_setting("ai_enabled", "0"))
+check("Not Admin: show an action plan to parents", "refused", lambda: S.set_plan_visible(1, True))
+check("Not Admin: delete a class", "refused", lambda: S.delete_class(1))
+check("Anonymous answers keep only the week (Monday), never the day", "Monday only",
+      lambda: "Monday only" if all(datetime.strptime(r["answered_on"][:10], "%Y-%m-%d").weekday() == 0
+                                   for r in q("SELECT answered_on FROM responses")) else "a day is stored")
+
 # ---------- Dark mode preference ----------
 S.set_student_theme(a["id"], "dark")
 check("Dark mode choice is saved for this student", "dark", lambda: S.student_theme(a["id"]))
