@@ -37,7 +37,7 @@ ROLE_BADGE = {"student": "blue", "teacher": "purple", "parent": "pink"}
 SURVEY_BADGE = {"published": ("ACTIVE", "green"), "closed": ("CLOSED", "grey"), "archived": ("ARCHIVED", "dark")}
 REPORT_BADGE = {"too_few": ("UNDER 5 RESPONSES", "grey"), "not_analysed": ("⏳ ANALYSIS PENDING", "grey"),
                 "ready": ("● READY TO REVIEW", "blue"), "reviewed": ("👁 REVIEWED", "blue"),
-                "sent": ("➤ SENT", "blue"), "read": ("✓ READ BY TEACHER", "grey")}
+                "sent": ("➤ SENT TO TEACHER", "blue"), "read": ("✓ READ BY TEACHER", "grey")}
 # 8 Dec: every status changes by itself: pending -> ready (AI done) -> reviewed (Admin opened it) -> sent -> read
 TABS = ["reports", "help", "pw"]  # Surveys Activity removed (8 Dec): participation is on the Dashboard and Analytics
 
@@ -506,7 +506,7 @@ def _reports_panel():
     stat_cards([(n.get("ready", 0) + n.get("reviewed", 0), "Ready to review", "purple", "sparkles",
                  f"{n.get('reviewed', 0)} reviewed, not sent yet"),
                 (n.get("not_analysed", 0), "Analysis pending", "orange", "clock", "made automatically"),
-                (n.get("sent", 0), "Sent", "blue", "send", "waiting to be read"),
+                (n.get("sent", 0), "Sent to teacher", "blue", "send", "waiting to be read"),
                 (n.get("read", 0), "Read by teacher", "green", "check")])
     st.caption("How it works: students answer → the AI analyses the anonymous results → you review the report → "
                "you send it → the teacher reads it and writes an action plan. Each report goes only to the teacher "
@@ -517,7 +517,7 @@ def _reports_panel():
         teacher = f[1].selectbox("Teacher", ["All"] + sorted(t for t in rows["teacher"].unique() if t), key="tr_t")
         subj = f[2].selectbox("Subject", ["All"] + sorted(rows["subject"].unique()), key="tr_s")
         states = {"All": None, "Analysis pending": "not_analysed", "Ready to review": "ready", "Reviewed": "reviewed",
-                  "Sent": "sent", "Read by teacher": "read", "Under 5 responses": "too_few"}
+                  "Sent to teacher": "sent", "Read by teacher": "read", "Under 5 responses": "too_few"}
         state = f[3].selectbox("Report status", list(states), key="tr_state")
     view = rows.copy()
     if q:
