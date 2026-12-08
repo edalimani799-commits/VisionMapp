@@ -509,8 +509,9 @@ def _row_actions(r, cell):
                      help="Archive" if state in ("open", "closed") else "Only Active or Closed surveys can be archived",
                      disabled=state not in ("open", "closed")):
         _do(lambda: archive_survey(sid), f"“{r['title']}” was archived. Its answers are kept.")
-    can_edit = state in ("draft", "open") and n == 0
-    why = "Edit" if can_edit else ("Locked after first response" if n else "Only Draft and Active surveys can be edited")
+    can_edit = state == "draft"  # 8 Dec: only drafts can be edited; once sent, students may already be answering
+    why = "Edit" if can_edit else ("Locked: only Draft surveys can be edited. This survey was already sent to "
+                                   "students." if state != "archived" else "Restore it first: it becomes a Draft again")
     if a[4].button(":material/edit:", key=f"sv_ed_{sid}", help=why, disabled=not can_edit):
         _open_builder(r)
         st.rerun()
@@ -1206,8 +1207,9 @@ def detail_view(sid):
                     c[3].markdown(f"<b style='color:{ORANGE if row['Not answered'] else '#6B7489'}'>{row['Not answered']}</b>",
                                   unsafe_allow_html=True)
                     c[4].markdown(_progress(row["Answered"], row["Students"]), unsafe_allow_html=True)
-        if answered:
-            st.caption(":material/lock: Questions and settings are locked because students have answered.")
+        if r["status"] != "draft":
+            st.caption(":material/lock: This survey was sent to students, so its questions and settings can no longer "
+                       "be edited. Only Draft surveys can be edited.")
         st.markdown("**:material/help: Questions**")
         cards = []
         for n, key in enumerate(_keys(r), start=1):  # same card frame as the AI analysis

@@ -675,6 +675,8 @@ def update_survey(survey_id, title, topic, classes, questions, deadline, actor="
         sv = _survey(conn, survey_id)
         if sv["status"] == "archived":
             raise NotAllowed("Restore this survey before editing it.")
+        if sv["status"] != "draft":  # 8 Dec: a sent survey is never changed (students may be answering it)
+            raise NotAllowed("Only Draft surveys can be edited. This survey was already sent to students.")
         if _answers_count(conn, survey_id) > 0:
             raise NotAllowed("Students have already answered this survey, so it is locked. "
                              "Close it and create a new survey to change the questions.")
