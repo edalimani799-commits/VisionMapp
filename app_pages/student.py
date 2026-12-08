@@ -9,7 +9,7 @@ Every data function checks the logged-in student on the server (utils/student_da
 import hashlib
 import html
 import secrets
-from datetime import datetime
+from datetime import date, datetime
 
 import pandas as pd
 import plotly.express as px
@@ -22,6 +22,7 @@ from utils.config import (
     SUBJECTS, SURVEYS_FILE, SURVEY_COLS,
 )
 from utils.notifications import DELETED_NOTE
+from utils.inbox_view import history_filters, in_period, inbox_or_history, sort_rows
 from utils.notifications import delete_admin_message, edit_admin_message, message_admin, my_admin_messages
 from utils.notifications import HELP_CATEGORIES, PRIORITIES, ask_for_help, mark_all_read, mark_message_read, \
     messages_for, request_password, student_cancel_help, student_edit_help, student_teachers
@@ -119,6 +120,10 @@ def nice(deadline):
         return datetime.strptime(deadline, "%Y-%m-%d %H:%M").strftime("%d %b %Y, %H:%M")
     except (ValueError, TypeError):
         return "No deadline"
+
+
+def _today(when):
+    return str(when or "")[:10] == date.today().isoformat()
 
 
 def _h(icon, text):
@@ -700,25 +705,28 @@ def notifications_page(me, notes):
         st.rerun()
     status_tabs([("All", len(notes), "navy"), ("Unread", len(unread), "blue"),
                  ("Read", len(notes) - len(unread), "grey")])
+    # 8 Dec: the same Inbox | History logic as the Admin panel
+    inbox = [m for m in notes if not m["is_read"] or _today(m["created_at"])]
+    mode = inbox_or_history("nt", len(inbox), len(notes))
     with st.container(border=True):
-        f = st.columns([2.2, 1.2, 1.3])
+        f = st.columns([2.2, 1.2, 1.2] if mode == "history" else [1])
         q = f[0].text_input("Search", placeholder="Subject or text…", key="nt_q")
-        show = f[1].selectbox("Status", ["All", "Unread", "Read"], key="nt_status")
-        how = f[2].selectbox("Sort by", ["Newest", "Oldest", "Category", "Unread first"], key="nt_sort")
-    rows = [m for m in notes if show == "All" or (show == "Unread") == (not m["is_read"])]
+        if mode == "history":
+            period, order = history_filters(f[1], f[2], "nt")
+    rows = inbox if mode == "inbox" else [m for m in notes if in_period(m["created_at"], period)]
     if q:
         rows = [m for m in rows if q.lower() in f"{m['title']} {m['body']}".lower()]
-    rows = sorted(rows, key={"Newest": lambda m: m["created_at"], "Oldest": lambda m: m["created_at"],
-                             "Category": lambda m: (m.get("category") or "", m["created_at"]),
-                             "Unread first": lambda m: (m["is_read"], m["created_at"])}[how],
-                  reverse=how == "Newest")
+    rows = sort_rows(rows, "created_at", order if mode == "history" else "Newest first")
     with st.container(border=True):  # framed panel, the same as Messages
-        st.markdown(_h("clock", "History of notifications"), unsafe_allow_html=True)
+        st.markdown(_h("bell" if mode == "inbox" else "clock",
+                       "Notifications inbox" if mode == "inbox" else "History of notifications"),
+                    unsafe_allow_html=True)
         _table("stnote", rows, ["Subject", "Category", "Sent by", "Received", "Status"],
                lambda m: [_subject_cell(m), _small(m.get("category") or "Announcement"),
                           _small("School Administration"), _small(m["created_at"][:16]), _status_badge(m["is_read"], m)],
                lambda m: announcement_dialog(m, me["_id"]),
-               "No notifications yet." if not notes else "No notifications match these filters.")
+               "No notifications yet." if not notes else "Nothing new today. Older notifications are in History."
+               if mode == "inbox" and not q else "No notifications match these filters.")
 
 
 def _status_badge(read, m=None):
@@ -851,24 +859,45 @@ def messages_page(me, msgs):
             st.session_state["wa_sent"] = False
             write_admin_dialog(me)
     status_tabs([("All", len(msgs), "navy"), ("Unread", unread, "blue"), ("Read", len(msgs) - unread, "grey")])
-    with st.container(border=True):
-        f = st.columns([2, 1.6])
-        q = f[0].text_input("Search", placeholder="Sender or subject…", key="sm_q")
-        show = f[1].selectbox("Show", ["All Messages", "Unread", "Read", "Replies", "Teacher Messages"],
-                              key="sm_show")
     helps = student_help_requests(me["_id"])
     mine = my_admin_messages("student", me["_id"])
-    rows = _threads(msgs, helps, mine)  # one row per question: all answers to it are in the same window
+    threads = _threads(msgs, helps, mine)  # one row per question: all answers to it are in the same window
+    # 8 Dec: the same three views as the Admin Messages: Inbox | History | Sent Messages
+    inbox = [t for t in threads if not t["is_read"] or _today(t["created_at"])]
+    mode = inbox_or_history("smv", len(inbox), len(threads),
+                            extra=("sent", f":material/send: Sent Messages ({len(mine)})"))
+    if mode == "sent":
+        _sent_panel(me, mine, msgs)
+        return
+    with st.container(border=True):
+        f = st.columns([2, 1.4, 1.2, 1.2] if mode == "history" else [2, 1.4])
+        q = f[0].text_input("Search", placeholder="Sender or subject…", key="sm_q")
+        show = f[1].selectbox("Type", ["All Messages", "Replies", "Teacher Messages"], key="sm_show")
+        if mode == "history":
+            period, order = history_filters(f[2], f[3], "smv")
+    rows = inbox if mode == "inbox" else [t for t in threads if in_period(t["created_at"], period)]
     if q:
         rows = [t for t in rows if q.lower() in f"{t['title']} {t['sender']}".lower()]
-    rows = [t for t in rows if show == "All Messages" or (show == "Unread" and not t["is_read"]) or
-            (show == "Read" and t["is_read"]) or
+    rows = [t for t in rows if show == "All Messages" or
             (show == "Teacher Messages" and t["label"] == "Teacher message") or
             (show == "Replies" and t["label"].startswith("Reply"))]
+    rows = sort_rows(rows, "created_at", order if mode == "history" else "Newest first")
     with st.container(border=True):  # each table in its own framed panel (like the Admin Inbox)
-        st.markdown(_h("clock", "History of messages"), unsafe_allow_html=True)
-        _msg_table(me, rows, msgs, helps)
+        st.markdown(_h("bell" if mode == "inbox" else "clock",
+                       "Messages inbox" if mode == "inbox" else "History of messages"), unsafe_allow_html=True)
+        if mode == "inbox" and not rows and not q:
+            st.info("No new messages today. Older messages are in History.")
+        else:
+            _msg_table(me, rows, msgs, helps)
 
+
+def _sent_panel(me, mine, msgs):
+    with st.container(border=True):
+        f = st.columns([2.2, 1.2, 1.2])
+        q = f[0].text_input("Search", placeholder="Subject…", key="ss_q")
+        period, order = history_filters(f[1], f[2], "ss")
+    mine = sort_rows([m for m in mine if in_period(m["created_at"], period) and
+                      (not q or q.lower() in m["title"].lower())], "created_at", order)
     with st.container(border=True):
         st.markdown(_h("message", "Messages I sent to the School Administration"), unsafe_allow_html=True)
         st.caption("You can change or delete a message only until the School Administration has read it.")
@@ -1130,33 +1159,36 @@ def help_page(me, prof):
             st.session_state["nh_sent"] = False
             create_help_dialog(me)
     reqs = student_help_requests(me["_id"])
-    st.markdown(_h("clock", "History of help requests"), unsafe_allow_html=True)
     count = lambda k: sum(1 for h in reqs if h["status"] == k)
     status_tabs([("All", len(reqs), "navy"), ("New", count("new"), "blue"), ("In Progress", count("in_progress"), "orange"),
                  ("Resolved", count("resolved"), "green"),
                  ("Closed", count("closed"), "grey")])
+    # 8 Dec: the same Inbox | History logic as the Admin panel. Inbox = open requests + today's
+    inbox = [h for h in reqs if h["status"] in ("new", "in_progress") or _today(h["created_on"])]
+    mode = inbox_or_history("hq", len(inbox), len(reqs))
     with st.container(border=True):
-        f = st.columns([2.2, 1.5, 1.2])
+        f = st.columns([2.2, 1.4, 1.2, 1.2] if mode == "history" else [2.2, 1.4])
         q = f[0].text_input("Search", placeholder="Subject, category or text…", key="hq_q")
-        show = f[1].selectbox("Status", ["All"] + list(STUDENT_HELP_LABEL.values()), key="hq_status")
-        how = f[2].selectbox("Sort by", ["Submission Date", "Priority", "Status", "Category"], key="hq_sort")
-    rows = reqs
+        cat = f[1].selectbox("Category", ["All"] + HELP_CATEGORIES, key="hq_cat")
+        if mode == "history":
+            period, order = history_filters(f[2], f[3], "hq")
+    rows = inbox if mode == "inbox" else [h for h in reqs if in_period(h["created_on"], period)]
     if q:
         rows = [h for h in rows if q.lower() in f"{h['title']} {h['category']} {h['description']}".lower()]
-    if show != "All":
-        rows = [h for h in rows if STUDENT_HELP_LABEL[h["status"]] == show]
-    prio = {"High": 0, "Normal": 1, "Low": 2}
-    status_order = {s: i for i, s in enumerate(STUDENT_HELP_LABEL)}
-    rows = sorted(rows, key={"Submission Date": lambda h: str(h["created_on"]), "Priority": lambda h: prio[h["priority"]],
-                             "Status": lambda h: status_order[h["status"]], "Category": lambda h: h["category"]}[how],
-                  reverse=how == "Submission Date")
+    if cat != "All":
+        rows = [h for h in rows if h["category"] == cat]
+    rows = sort_rows(rows, "created_on", order if mode == "history" else "Newest first")
+    st.markdown(_h("bell" if mode == "inbox" else "clock",
+                   "Open help requests" if mode == "inbox" else "History of help requests"), unsafe_allow_html=True)
     w = [2.2, 1.3, 0.85, 1.5, 1.05, 1.05, 1.35, 1.4]
     with st.container(key="vm_thead_sthelp"):
         for col, head in zip(st.columns(w), ["Subject", "Category", "Priority", "Sent to", "Submitted",
                                              "Updated", "Status", "Actions"]):
             col.markdown(f"**{head.upper()}**")
     if not rows:
-        st.info("You have not sent a help request yet." if not reqs else "No requests match these filters.")
+        st.info("You have not sent a help request yet." if not reqs else
+                "No open requests. Older requests are in History." if mode == "inbox" and not q and cat == "All"
+                else "No requests match these filters.")
     for h in rows:
         with st.container(key=f"vm_row_sthelp_{h['id']}"):
             c = st.columns(w, vertical_alignment="center")

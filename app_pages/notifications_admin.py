@@ -124,40 +124,8 @@ def _head(key, widths, names):
             col.markdown(f"**{name.upper()}**")
 
 
-# ---- 8 Dec: the same Inbox | History logic in every section ----
-PERIODS = ["Today", "This week", "This month", "All time"]
-ORDERS = ["Newest first", "Oldest first"]
-
-
-def is_today(dates):
-    return dates.astype(str).str[:10] == date.today().isoformat()
-
-
-def inbox_or_history(key, n_inbox, n_all, inbox_label="Inbox", history_label="History"):
-    """Inbox = what came in today + what still waits for you. History = everything, with Period and Sort."""
-    if st.session_state.get(f"{key}_view") not in ("inbox", "history"):
-        st.session_state[f"{key}_view"] = "inbox"
-    names = {"inbox": f":material/inbox: {inbox_label} ({n_inbox})",
-             "history": f":material/history: {history_label} ({n_all})"}
-    with st.container(key=f"vm_ihsw_{key}"):
-        view = st.segmented_control("Show", list(names), format_func=names.get, key=f"{key}_view",
-                                    label_visibility="collapsed")
-    return view or "inbox"
-
-
-def history_filters(c1, c2, key):
-    return (c1.selectbox("Period", PERIODS, index=3, key=f"{key}_period"),
-            c2.selectbox("Sort by", ORDERS, key=f"{key}_order"))
-
-
-def apply_history(view, col, period, order):
-    """Keeps the rows of the chosen period (by the date in `col`) and sorts them by that date."""
-    start = {"Today": date.today(), "This week": date.today() - timedelta(days=date.today().weekday()),
-             "This month": date.today().replace(day=1)}.get(period)
-    if start is not None and len(view):
-        view = view[view[col].astype(str).str[:10] >= start.isoformat()]
-    return view.sort_values(col, ascending=order == "Oldest first", key=lambda x: x.astype(str))
-
+from utils.inbox_view import (ORDERS, PERIODS, apply_history, history_filters, in_period,  # noqa: E402
+                              inbox_or_history, is_today)
 
 def _bar(pct):
     colour = GREEN if pct >= 75 else ORANGE if pct >= 40 else RED

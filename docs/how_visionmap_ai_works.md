@@ -96,6 +96,8 @@ student sends a new request. There is no "Waiting for response" status any more.
 - **History** shows everything, with a **Period** filter (Today, This week, This month, All time) and **Sort by**
   (Newest first / Oldest first).
 - Messages has three tabs: Inbox, Inbox History (all messages received) and Sent Messages.
+- The **Student panel** works the same way: Notifications, Messages (Inbox · History · Sent Messages) and Help Request
+  each have Inbox and History, with the same Period and Sort by menus.
 
 **Teacher reports and password requests** change status by themselves:
 
