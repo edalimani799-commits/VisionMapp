@@ -81,7 +81,7 @@ TEMPLATES = {
 DRAG_STYLE = """
 .sortable-component { background: transparent; border: none; padding: 0; }
 .sortable-item, .sortable-item:hover { background: #F7F4FE; color: #2B3447; border: 1px solid #E5DCFB;
-  border-radius: 12px; font-family: sans-serif; font-size: 14px; font-weight: 600; padding: 8px 12px; }
+  border-radius: 12px; font-family: "Source Sans Pro", "Source Sans 3", sans-serif; text-align: left; font-size: 14px; font-weight: 600; padding: 8px 12px; }
 """
 TEMPLATE_ICONS = {"Lesson check": "fact_check", "Teaching style": "co_present", "Homework and materials": "menu_book",
                   "Revision and exam readiness": "event_note", "Classroom engagement and support": "diversity_3"}

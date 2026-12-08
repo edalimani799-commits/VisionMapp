@@ -573,8 +573,7 @@ def _activity_panel():
     for i, r in page.iterrows():
         with st.container(key=f"vm_row_ncsa_{r['survey_id']}_{r['class']}"):
             c = st.columns(w, vertical_alignment="center")
-            c[0].markdown(f"<b>{html.escape(r['title'])}</b><span class='vm-small'>{html.escape(r['topic'] or '—')}"
-                          "</span>", unsafe_allow_html=True)
+            c[0].markdown(f"<b>{html.escape(r['title'])}</b>", unsafe_allow_html=True)  # title only
             c[1].markdown(f"<span style='font-size:.85rem'>{html.escape(r['subject'])}</span>", unsafe_allow_html=True)
             c[2].markdown(badge(r["class"], "blue"), unsafe_allow_html=True)
             c[3].markdown(f"**{r['assigned']}**")
