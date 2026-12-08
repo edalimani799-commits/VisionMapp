@@ -83,20 +83,8 @@ CSS = _html(f"""
 .vm-msg .pv {{ font-size:.86rem; color:#3B4457; margin-top:4px; }}
 .st-key-vm_green_btn button {{ background:{GREEN} !important; border-color:{GREEN} !important; color:#fff !important; }}
 .st-key-vm_green_btn button:hover {{ background:#1B8A3B !important; }}
-.vm-ib {{ font-size:.8rem; color:#5B6478; margin-bottom:-6px; }}
-.vm-ib .lab {{ font-weight:800; color:{PURPLE}; text-transform:uppercase; letter-spacing:.4px; font-size:.72rem; }}
-.vm-ib.unread .who {{ font-weight:800; color:{NAVY}; }}
-.vm-ib-pv {{ font-size:.84rem; color:#5B6478; margin-top:-8px; }}
-[class*="st-key-vm_row_ntinbox_"] button[kind="tertiary"], [class*="st-key-vm_row_msinbox_"] button[kind="tertiary"] {{
-  padding:0 !important; min-height:0; font-weight:700; color:{NAVY} !important; text-align:left; justify-content:flex-start; }}
-.vm-qa-grid {{ display:grid; grid-template-columns:1fr 1fr; gap:12px; margin:8px 0; }}
-@media (max-width: 760px) {{ .vm-qa-grid {{ grid-template-columns:1fr; }} }}
-.vm-qa {{ border-radius:14px; padding:12px 14px; border:1px solid #E3E7EF; }}
-.vm-qa.q {{ background:#F7F8FB; border-left:4px solid #8A93A6; }}
-.vm-qa.a {{ background:#F4F0FF; border-left:4px solid {PURPLE}; }}
-.vm-qa .h {{ font-weight:800; color:{NAVY}; font-size:.9rem; }}
-.vm-qa .m {{ font-size:.76rem; color:#5B6478; margin:2px 0 8px 0; }}
-.vm-qa .t {{ white-space:pre-wrap; font-size:.9rem; color:#172033; }}
+.vm-desc {{ white-space:pre-wrap; background:#F7F8FB; border:1px solid #E3E7EF; border-radius:12px; padding:12px 14px;
+  margin-bottom:10px; color:#172033; }}
 .vm-stq-grid {{ display:grid; grid-template-columns:repeat(2,1fr); gap:10px; margin:6px 0 10px 0; }}
 @media (max-width: 800px) {{ .vm-stq-grid {{ grid-template-columns:1fr; }} }}
 .vm-stq {{ display:flex; gap:10px; background:#fff; border-radius:14px; padding:12px 14px; border-top:4px solid var(--c);
@@ -673,12 +661,12 @@ def is_announcement(m):
 
 @st.dialog("School announcement", width="large")
 def announcement_dialog(m, me_id):
-    st.markdown(f"{badge('ANNOUNCEMENT', 'blue')} &nbsp;**{html.escape(m['title'])}**", unsafe_allow_html=True)
-    st.markdown(_kv([("From", "School Administration (Admin)"), ("Date and time", m["created_at"][:16]),
-                     ("Category", m.get("category") or "Announcement"),
-                     ("Priority", m.get("priority") or "Normal")]), unsafe_allow_html=True)
-    st.markdown(f"<div style='white-space:pre-wrap;background:#F7F8FB;border:1px solid #E3E7EF;border-radius:12px;"
-                f"padding:12px 14px'>{html.escape(m['body'])}</div>", unsafe_allow_html=True)
+    st.markdown(f"**{html.escape(m['title'])}** &nbsp;{badge('ANNOUNCEMENT', 'blue')}", unsafe_allow_html=True)
+    st.markdown(_kv([("Sent by", "School Administration"), ("Received", m["created_at"][:16]),
+                     ("Category", m.get("category") or "Announcement"), ("Priority", m.get("priority") or "Normal"),
+                     ("Status", "Read"), ("Type", "Announcement (to many students)")]), unsafe_allow_html=True)
+    st.markdown("**Message**")
+    st.markdown(f"<div class='vm-desc'>{html.escape(m['body'])}</div>", unsafe_allow_html=True)
     if not m["is_read"]:
         mark_message_read(m["id"], "student", me_id)
         st.caption("Marked as read.")
@@ -709,10 +697,12 @@ def notifications_page(me, notes):
                              "Category": lambda m: (m.get("category") or "", m["created_at"]),
                              "Unread first": lambda m: (m["is_read"], m["created_at"])}[how],
                   reverse=how == "Newest")
-    if not rows:
-        st.info("No notifications yet." if not notes else "No notifications match these filters.")
-    for m in rows[:60]:  # an inbox like e-mail apps: sender, label + subject, preview, time, read state
-        _inbox_row(m, "nt", "Announcement", "School Administration", lambda m=m: announcement_dialog(m, me["_id"]))
+    st.markdown(_h("clock", "History of notifications"), unsafe_allow_html=True)
+    _table("stnote", rows, ["Subject", "Category", "Sent by", "Received", "Status"],
+           lambda m: [_subject_cell(m), _small(m.get("category") or "Announcement"), _small("School Administration"),
+                      _small(m["created_at"][:16]), _status_badge(m["is_read"])],
+           lambda m: announcement_dialog(m, me["_id"]),
+           "No notifications yet." if not notes else "No notifications match these filters.")
 
 
 def _status_badge(read):
@@ -720,21 +710,35 @@ def _status_badge(read):
     return badge("✓ READ", "grey") if read else badge("● UNREAD", "blue")
 
 
-def _inbox_row(m, prefix, label, sender, open_fn):
-    with st.container(key=f"vm_row_{prefix}inbox_{m['id']}"):
-        c = st.columns([5.2, 1.5, 1.1, 0.5], vertical_alignment="center")
-        with c[0]:
-            st.markdown(f"<div class='vm-ib {'unread' if not m['is_read'] else ''}'>"
-                        f"<span class='lab'>{html.escape(label)}:</span> <span class='who'>{html.escape(sender)}</span>"
-                        "</div>", unsafe_allow_html=True)
-            if st.button(m["title"], key=f"{prefix}_t_{m['id']}", type="tertiary", help="Open"):
-                open_fn()
-            st.markdown(f"<div class='vm-ib-pv'>{html.escape(m['body'][:110])}{'…' if len(m['body']) > 110 else ''}"
-                        "</div>", unsafe_allow_html=True)
-        c[1].markdown(f"<span class='vm-small'>{m['created_at'][:16]}</span>", unsafe_allow_html=True)
-        c[2].markdown(_status_badge(m["is_read"]), unsafe_allow_html=True)
-        if c[3].button(":material/open_in_full:", key=f"{prefix}_o_{m['id']}", help="Open"):
-            open_fn()
+def _small(text):
+    return f"<span style='font-size:.84rem'>{html.escape(str(text))}</span>"
+
+
+def _subject_cell(m):
+    """Bold subject (● when unread) and a short preview of the text that ends with '..'."""
+    body = " ".join(str(m["body"]).split())
+    preview = body[:60] + (" .." if len(body) > 60 else "")
+    return (("<b>● </b>" if not m["is_read"] else "") + f"<b>{html.escape(m['title'])}</b>"
+            f"<div class='vm-small'>{html.escape(preview)}</div>")
+
+
+TABLE_W = [2.6, 1.4, 1.6, 1.15, 0.95, 0.7]
+
+
+def _table(key, rows, heads, cells, open_fn, empty):
+    """The same row table as Help Request: header + one row per item + the eye icon that opens the window."""
+    with st.container(key=f"vm_thead_{key}"):
+        for col, head in zip(st.columns(TABLE_W), heads + ["Actions"]):
+            col.markdown(f"**{head.upper()}**")
+    if not rows:
+        st.info(empty)
+    for m in rows[:60]:
+        with st.container(key=f"vm_row_{key}_{m['id']}"):
+            c = st.columns(TABLE_W, vertical_alignment="center")
+            for col, html_text in zip(c, cells(m)):
+                col.markdown(html_text, unsafe_allow_html=True)
+            if c[-1].button(":material/visibility:", key=f"{key}_v_{m['id']}", help="Open"):
+                open_fn(m)
 
 
 def _sender(m):
@@ -742,43 +746,57 @@ def _sender(m):
     return m.get("sender") or "School Admin", role
 
 
-def _msg_label(m):
+def _related_help(m, helps):
+    """The student's own help request this message answers (linked, or an older answer matched by time)."""
+    if m.get("related_type") == "help":
+        return next((h for h in helps if h["id"] == m.get("related_id")), None)
+    return next((h for h in helps if m["id"] in h.get("response_ids", [])), None)
+
+
+def _msg_label(m, helps=()):
     """'Reply' when the message answers something the student asked, otherwise who wrote it."""
-    if m.get("related_type") in ("help", "inbox"):
+    if m.get("related_type") in ("help", "inbox") or (helps and _related_help(m, helps)):
         return "Reply · Teacher" if m.get("sender_role") == "teacher" else "Reply · Admin"
     return "Teacher message" if m.get("sender_role") == "teacher" else "Message · Admin"
 
 
-def _box(title, who, when, text, cls):
-    return (f"<div class='vm-qa {cls}'><div class='h'>{html.escape(title)}</div><div class='m'>{html.escape(who)} · "
-            f"{html.escape(when)}</div><div class='t'>{html.escape(text)}</div></div>")
+def _answers_block(answers, side):
+    """The answers, in the same cards as the Help Request window."""
+    st.markdown("**Answers**")
+    if not answers:
+        who = "your teacher" if side == "teacher" else "the School Administration"
+        st.caption(f"No answer yet. You will get a message when {who} answers.")
+    for r in answers:
+        who = f"{r.get('sender') or 'School Admin'} ({'Teacher' if r.get('sender_role') == 'teacher' else 'School Administrator'})"
+        st.markdown(f"<div class='vm-msg unread'><div class='top'><span><b>{html.escape(who)}</b></span>"
+                    f"<span>Answered {r['created_at'][:16]}</span></div><div class='pv' style='white-space:pre-wrap'>"
+                    f"{html.escape(r['body'])}</div></div>", unsafe_allow_html=True)
 
 
 @st.dialog("Message", width="large")
 def message_dialog(m, me_id, helps):
     name, role = _sender(m)
-    st.markdown(f"{badge(_msg_label(m).upper(), 'blue')} &nbsp;**{html.escape(m['title'])}**", unsafe_allow_html=True)
-    question = None  # what the student asked (only the student's own help requests / own messages are searched)
-    if m.get("related_type") == "help":
-        h = next((h for h in helps if h["id"] == m.get("related_id")), None)
-        if h:
-            question = ("Your question", f"Help request: {h['title']} · {h['category']}", str(h["created_on"])[:16],
-                        h["description"])
-    elif m.get("related_type") == "inbox":
-        q = next((q for q in my_admin_messages("student", me_id) if q["id"] == m.get("related_id")), None)
-        if q:
-            question = ("Your question", f"Message to the School Administration: {q['title']}", q["created_at"][:16],
-                        q["body"])
-    reply_title = "Admin's reply" if m.get("sender_role") != "teacher" else "Teacher's reply"
-    if question:  # two boxes: question left, reply right (one under the other on a phone)
-        st.markdown("<div class='vm-qa-grid'>" + _box(*question, "q") +
-                    _box(reply_title, f"{name} ({role})", m["created_at"][:16], m["body"], "a") + "</div>",
+    label = _msg_label(m, helps)
+    st.markdown(f"**{html.escape(m['title'])}** &nbsp;{badge(label.upper(), 'blue')}", unsafe_allow_html=True)
+    h = _related_help(m, helps)
+    q = None
+    if m.get("related_type") == "inbox":
+        q = next((x for x in my_admin_messages("student", me_id) if x["id"] == m.get("related_id")), None)
+    about = (f"Help request: {h['title']}" if h else f"My message: {q['title']}" if q else
+             m.get("category") or "Message")
+    st.markdown(_kv([("Sent by", f"{name} ({role})"), ("Received", m["created_at"][:16]), ("About", about),
+                     ("Category", m.get("category") or "Message"),
+                     ("Your question sent", (str(h["created_on"])[:16] if h else q["created_at"][:16] if q else "—")),
+                     ("Status", "Read")]), unsafe_allow_html=True)
+    if h or q:  # what the student asked, then the answer: never mixed in one box
+        st.markdown("**Your question**")
+        st.markdown(f"<div class='vm-desc'>{html.escape(h['description'] if h else q['body'])}</div>",
                     unsafe_allow_html=True)
+        _answers_block([m], m.get("sender_role") or "admin")
     else:
-        st.markdown(_box("Message" if m.get("sender_role") == "teacher" else "Message from the Admin",
-                         f"{name} ({role})", m["created_at"][:16], m["body"], "a"), unsafe_allow_html=True)
-    st.caption("Replies are not enabled here. To ask something, use Help Request or “Write to the School "
-               "Administration”.")
+        st.markdown("**Message**")
+        st.markdown(f"<div class='vm-desc'>{html.escape(m['body'])}</div>", unsafe_allow_html=True)
+    st.caption("To ask something, use Help Request or “Write to the School Administration”.")
     if not m["is_read"]:
         mark_message_read(m["id"], "student", me_id)
 
@@ -795,12 +813,14 @@ def write_admin_dialog(me):
         send = b2.form_submit_button(":material/send: Send message", type="primary", use_container_width=True)
     if cancel:
         st.rerun()
-    if send:
+    if send and not st.session_state.get("wa_sent"):  # a double click never sends twice
         try:
+            st.session_state["wa_sent"] = True
             message_admin("student", me["_id"], title, body)
             st.session_state["st_admin_ok"] = "Message sent to the School Administration."
             st.rerun()
         except NotAllowed as problem:
+            st.session_state["wa_sent"] = False
             st.error(str(problem))
 
 
@@ -810,17 +830,16 @@ def messages_page(me, msgs):
         text = st.session_state.pop("st_admin_ok")
         st.toast(text, icon=":material/check_circle:")
         st.success(text)
-    if st.button(":material/edit: Write to the School Administration", key="st_admin_new"):
-        write_admin_dialog(me)
-    mine = my_admin_messages("student", me["_id"])
-    if mine:
-        with st.expander(f":material/outbox: My messages to the School Administration ({len(mine)})"):
-            for m in mine[:20]:
-                st.markdown(f"**{html.escape(m['title'])}** · <span class='vm-small'>{m['created_at'][:16]} · "
-                            f"{'read' if m['is_read'] else 'not read yet'}</span>", unsafe_allow_html=True)
     unread = sum(1 for m in msgs if not m["is_read"])
-    st.caption(f"Messages from your teachers and answers to your help requests · {plural(unread, 'unread message')}. "
-               "School announcements are in Notifications.")
+    a, b = st.columns([3, 1.4], vertical_alignment="center")
+    a.caption(f"Answers to your questions and messages from your teachers · {plural(unread, 'unread message')}. "
+              "School announcements are in Notifications.")
+    with b, st.container(key="vm_green_btn"):  # the same green button as Create Help Request
+        if st.button(":material/edit: Write to the School Administration", type="primary", use_container_width=True,
+                     key="st_admin_new"):
+            st.session_state["wa_sent"] = False
+            write_admin_dialog(me)
+    status_tabs([("All", len(msgs), "navy"), ("Unread", unread, "blue"), ("Read", len(msgs) - unread, "grey")])
     with st.container(border=True):
         f = st.columns([2, 1.6])
         q = f[0].text_input("Search", placeholder="Sender or subject…", key="sm_q")
@@ -831,14 +850,39 @@ def messages_page(me, msgs):
         rows = [m for m in rows if q.lower() in f"{m['title']} {_sender(m)[0]}".lower()]
     rows = [m for m in rows if show == "All Messages" or (show == "Unread" and not m["is_read"]) or
             (show == "Read" and m["is_read"]) or
-            (show == "Teacher Messages" and m.get("sender_role") == "teacher" and not m.get("related_type")) or
-            (show == "Replies" and m.get("related_type") in ("help", "inbox"))]
-    if not rows:
-        st.info("No messages yet." if not msgs else "No messages match these filters.")
-    helps = student_help_requests(me["_id"]) if rows else []
-    for m in rows[:60]:
-        name, role = _sender(m)
-        _inbox_row(m, "ms", _msg_label(m), f"{name} ({role})", lambda m=m: message_dialog(m, me["_id"], helps))
+            (show == "Teacher Messages" and _msg_label(m) == "Teacher message") or
+            (show == "Replies" and _msg_label(m).startswith("Reply"))]
+    helps = student_help_requests(me["_id"])
+    st.markdown(_h("clock", "History of messages"), unsafe_allow_html=True)
+    _table("stmsg", rows, ["Subject", "Type", "Sent by", "Received", "Status"],
+           lambda m: [_subject_cell(m), badge(_msg_label(m, helps).upper(), "blue"),
+                      _small(f"{_sender(m)[0]} ({_sender(m)[1]})"), _small(m["created_at"][:16]),
+                      _status_badge(m["is_read"])],
+           lambda m: message_dialog(m, me["_id"], helps),
+           "No messages yet." if not msgs else "No messages match these filters.")
+
+    mine = my_admin_messages("student", me["_id"])
+    st.markdown(_h("message", "Messages I sent to the School Administration"), unsafe_allow_html=True)
+    _table("stsent", mine, ["Subject", "Type", "Sent to", "Submitted", "Status"],
+           lambda m: [f"<b>{html.escape(m['title'])}</b><div class='vm-small'>"
+                      f"{html.escape(' '.join(m['body'].split())[:60])}{' ..' if len(m['body']) > 60 else ''}</div>",
+                      badge("MY QUESTION", "grey"), _small("School Administration"), _small(m["created_at"][:16]),
+                      badge("✓ READ BY ADMIN", "grey") if m["is_read"] else badge("● NOT READ YET", "blue")],
+           lambda m: sent_overview_dialog(m, msgs),
+           "You have not written to the School Administration yet.")
+
+
+@st.dialog("My message", width="large")
+def sent_overview_dialog(q, msgs):
+    """What the student wrote to the School Administration, and the Admin's answer if there is one."""
+    st.markdown(f"**{html.escape(q['title'])}** &nbsp;{badge('MY QUESTION', 'grey')}", unsafe_allow_html=True)
+    answers = [m for m in msgs if m.get("related_type") == "inbox" and m.get("related_id") == q["id"]]
+    st.markdown(_kv([("Sent to", "School Administration"), ("Submitted", q["created_at"][:16]),
+                     ("Status", "Read by the Admin" if q["is_read"] else "Not read yet"),
+                     ("Answered", answers[-1]["created_at"][:16] if answers else "—")]), unsafe_allow_html=True)
+    st.markdown("**Your question**")
+    st.markdown(f"<div class='vm-desc'>{html.escape(q['body'])}</div>", unsafe_allow_html=True)
+    _answers_block(answers, "admin")
 
 
 STUDENT_HELP_LABEL = {"new": "New", "in_progress": "In Progress", "waiting": "Waiting for Response",
@@ -898,19 +942,12 @@ def help_overview_dialog(h):
     st.markdown(f"**{html.escape(h['title'])}** &nbsp;{badge(*HELP_BADGE[h['status']])}",
                 unsafe_allow_html=True)
     st.markdown(_kv([("Sent to", h["sent_to"]), ("Category", h["category"]), ("Priority", h["priority"]),
-                     ("Submitted", str(h["created_on"])[:16]), ("Last updated", (h["updated_at"] or "—")[:16]),
+                     ("Submitted", str(h["created_on"])[:16]),
+                     ("Answered", h["responses"][-1]["created_at"][:16] if h["responses"] else "—"),
                      ("Status", STUDENT_HELP_LABEL[h["status"]])]), unsafe_allow_html=True)
-    st.markdown("**Description**")
-    st.markdown(f"<div style='white-space:pre-wrap;background:#F7F8FB;border:1px solid #E3E7EF;border-radius:12px;"
-                f"padding:12px 14px'>{html.escape(h['description'])}</div>", unsafe_allow_html=True)
-    st.markdown("**Answers**")
-    if not h["responses"]:
-        st.caption("No answer yet. You will get a notification when someone answers.")
-    for r in h["responses"]:
-        who = f"{r['sender'] or 'School Admin'} ({'Teacher' if r['sender_role'] == 'teacher' else 'School Administrator'})"
-        st.markdown(f"<div class='vm-msg unread'><div class='top'><span><b>{html.escape(who)}</b></span>"
-                    f"<span>{r['created_at'][:16]}</span></div><div class='pv' style='white-space:pre-wrap'>"
-                    f"{html.escape(r['body'])}</div></div>", unsafe_allow_html=True)
+    st.markdown("**Your question**")
+    st.markdown(f"<div class='vm-desc'>{html.escape(h['description'])}</div>", unsafe_allow_html=True)
+    _answers_block(h["responses"], h["to_role"])
     if h["status"] == "waiting":
         st.info("The school is waiting for your answer: use ✏️ Edit to add the missing information.")
 

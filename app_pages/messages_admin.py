@@ -68,10 +68,22 @@ def compose_dialog():
         c2.markdown("<div style='height:28px'></div>", unsafe_allow_html=True)
     c2.markdown(badge(plural(len(people), "recipient").upper(), "green" if people else "grey"), unsafe_allow_html=True)
     if st.session_state.get("sm_related"):
-        st.caption(":material/reply: This is a reply: the person sees their question and your answer side by side.")
+        st.caption(":material/reply: This is a reply: the person sees their question and your answer together.")
     c3, c4 = st.columns(2)
     cat = c3.selectbox("Message category *", MESSAGE_CATEGORIES, key="sm_cat")
     prio = c4.selectbox("Message priority", PRIORITIES, index=1, key="sm_prio")
+    rel = st.session_state.get("sm_related")
+    if rel and rel[0] == "help":
+        st.session_state.pop("sm_related", None)  # chosen again below while the category fits
+    if cat == "Help Request Response" and kind == "student" and people:
+        # link the answer to the student's help request, so the student sees question + answer together
+        from utils.notifications import help_requests
+        open_reqs = {h["id"]: f"{h['title'] or h['category']} · {str(h['created_on'])[:10]}"
+                     for h in help_requests("admin") if h["student_id"] == people[0][1]}
+        if open_reqs:
+            hid = st.selectbox("Answer to which help request? *", list(open_reqs), format_func=open_reqs.get,
+                               key="sm_help_pick")
+            st.session_state["sm_related"] = ("help", int(hid))
     title = st.text_input("Message subject *", max_chars=120, key="sm_title")
     body = st.text_area("Message content *", max_chars=2000, height=160, key="sm_body", placeholder="Write your message…")
     st.caption("🔒 Never write passwords or survey answers in a message. Only active accounts receive it.")
