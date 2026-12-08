@@ -726,7 +726,7 @@ def _status_badge(read, m=None):
         return badge("✕ DELETED", "grey")
     out = badge("✓ READ", "grey") if read else badge("● UNREAD", "blue")
     if m and m.get("edited_at"):
-        out += f"<div class='vm-small'>✎ Edited {str(m['edited_at'])[5:16]}</div>"
+        out += f"<div class='vm-small'>✎ Edited</div>"
     return out
 
 
@@ -894,7 +894,7 @@ def _sent_status(m):
         return badge("✕ CLOSED BY ADMIN", "grey")
     out = badge("✓ READ BY ADMIN", "grey") if m["is_read"] else badge("● NOT READ YET", "blue")
     if m.get("edited_at"):
-        out += f"<div class='vm-small'>✎ Edited {str(m['edited_at'])[5:16]}</div>"
+        out += f"<div class='vm-small'>✎ Edited</div>"
     return out
 
 
