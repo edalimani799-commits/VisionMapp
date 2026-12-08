@@ -25,9 +25,9 @@ from utils.notifications import message_admin, my_admin_messages
 from utils.notifications import HELP_CATEGORIES, PRIORITIES, ask_for_help, mark_all_read, mark_message_read, \
     messages_for, request_password, student_cancel_help, student_edit_help, student_teachers
 from utils.storage import AlreadySubmitted, NotAllowed, SurveyNotAvailable, load_data, school_info, session_ok, \
-    set_student_theme, student_theme, submit_survey, update_answers
+    check_answer_code, set_student_theme, student_theme, submit_survey, update_answers
 from utils.student_data import student_help_requests, student_password_requests, student_profile, student_surveys
-from utils.vault import make_key, read_code, save_code
+from utils.vault import make_key, save_code
 from utils.styles import BLUE, GREEN, NAVY, ORANGE, PURPLE, RED, _html, badge, menu_title, page_title, plural, \
     apply_dark_mode, dark_mode_button, stat_cards, status_tabs, svg_icon, topbar
 
@@ -35,7 +35,7 @@ PAGES = ["Dashboard", "My Surveys", "Notifications", "Messages", "Help Request",
 ICONS = {"Dashboard": ":material/dashboard:", "My Surveys": ":material/assignment:",
          "Survey History": ":material/history:", "Notifications": ":material/notifications:",
          "Messages": ":material/mail:", "Help Request": ":material/support:", "My Account": ":material/account_circle:"}
-STATE_BADGE = {"done": ("✓ SUCCESSFULLY DONE", "green"), "open": ("PENDING", "orange"),
+STATE_BADGE = {"done": ("✓ COMPLETED", "grey"), "open": ("PENDING", "orange"),
                "due_soon": ("⏰ DUE SOON", "purple"), "overdue": ("✗ NOT DONE · OVERDUE", "red")}
 HELP_BADGE = {"new": ("NEW", "purple"), "in_progress": ("IN PROGRESS", "orange"), "waiting": ("WAITING FOR RESPONSE", "blue"),
               "resolved": ("RESOLVED", "green"),
@@ -83,6 +83,14 @@ CSS = _html(f"""
 .vm-msg .pv {{ font-size:.86rem; color:#3B4457; margin-top:4px; }}
 .st-key-vm_green_btn button {{ background:{GREEN} !important; border-color:{GREEN} !important; color:#fff !important; }}
 .st-key-vm_green_btn button:hover {{ background:#1B8A3B !important; }}
+.vm-stq-grid {{ display:grid; grid-template-columns:repeat(2,1fr); gap:10px; margin:6px 0 10px 0; }}
+@media (max-width: 800px) {{ .vm-stq-grid {{ grid-template-columns:1fr; }} }}
+.vm-stq {{ display:flex; gap:10px; background:#fff; border-radius:14px; padding:12px 14px; border-top:4px solid var(--c);
+  box-shadow:0 2px 12px rgba(15,37,87,.07); }}
+.vm-stq > span {{ min-width:28px; height:28px; border-radius:9px; background:var(--c); color:#fff; font-weight:800;
+  display:inline-flex; align-items:center; justify-content:center; }}
+.vm-stq b {{ color:{NAVY}; font-size:.92rem; }}
+.vm-stq .o {{ font-size:.8rem; color:#5B6478; margin-top:3px; }}
 .vm-code {{ background:linear-gradient(135deg,{NAVY},{PURPLE}); color:#fff; border-radius:18px; padding:18px 20px;
   text-align:center; margin:8px 0; }}
 .vm-code .c {{ font-family:ui-monospace,Menlo,monospace; font-size:2rem; letter-spacing:4px; font-weight:800; }}
@@ -176,8 +184,9 @@ def student_login():
 
 
 # ---------- The survey form (new answers and changing answers) ----------
-def survey_form(survey, form_key, old=None):
-    """Shows the questions. Returns (answers, wants_help), "cancel", or None."""
+def survey_form(survey, form_key, old=None, edit=False):
+    """Shows the questions. Returns (answers, wants_help), "cancel", or None.
+    edit=True: a BLANK form that replaces earlier answers (8 Dec: earlier answers are never shown again)."""
     q_keys = [k for k in str(survey["questions"]).split(",") if k in QUESTION_BANK] or DEFAULT_QUESTIONS
     answers = {}
     with st.form(form_key):
@@ -208,13 +217,14 @@ def survey_form(survey, form_key, old=None):
                                             placeholder="Optional")
                 st.caption(f"⚠️ Do not write your name or personal information. Maximum {MAX_ANSWER_CHARS} characters.")
         wants_help = False
-        if old is None:
+        if old is None and not edit:
             st.divider()
             wants_help = st.checkbox(":material/support: I would like extra help. The school may contact me.")
             st.caption("Only if you tick this, your name is shared with the school (never your answers).")
         c1, c2 = st.columns(2)
         cancel = c1.form_submit_button("Cancel", use_container_width=True)
-        sent = c2.form_submit_button(":material/send: Submit survey" if old is None else ":material/save: Save changes",
+        sent = c2.form_submit_button(":material/send: Submit survey" if old is None and not edit
+                                     else ":material/save: Save new answers",
                                      type="primary", use_container_width=True)
     if cancel:
         return "cancel"
@@ -431,7 +441,7 @@ def _survey_cell(s, col):
     if col == "Submission Date":
         return f"<span style='font-size:.85rem'>{str(s['submitted_at'])[:16]}</span>"
     if col == "Completion Status":
-        return badge("✓ SUCCESSFULLY DONE", "green")
+        return badge("✓ COMPLETED", "grey")
     return badge(*OPEN_STATE[s["state"]])  # Status
 
 
@@ -445,13 +455,11 @@ def surveys_page(me, prof, surveys):
     page_title("My Surveys", "clipboard")
     if st.session_state.get("last_code"):
         _code_card()
-    a, b = st.columns([3, 1.3], vertical_alignment="center")
-    a.caption(f"Surveys sent to class {prof['class']}. Only surveys of your own class are shown.")
-    if b.button(":material/edit: Update my answers", use_container_width=True, key="upd_open",
-                help="Change the answers of a survey that is still open, with your answer code"):
-        update_answers_dialog()
+    st.caption(f"Surveys sent to class {prof['class']}. Only surveys of your own class are shown.")
     open_rows = [s for s in surveys if s["state"] != "done"]
     done_rows = [s for s in surveys if s["state"] == "done"]
+    stat_cards([(len(open_rows), "Open surveys", "orange", "clipboard", "waiting for your answer"),  # Admin style
+                (len(done_rows), "Completed surveys", "green", "check", "submitted")])
     tab = st.segmented_control("Surveys", ["Open Surveys", "Completed Surveys"], default="Open Surveys",
                                key="st_tab", label_visibility="collapsed",
                                format_func=lambda t: f"{t} ({len(open_rows) if t.startswith('Open') else len(done_rows)})")
@@ -482,7 +490,7 @@ def surveys_page(me, prof, surveys):
         rows = [s for s in rows if s["state"] == {"Pending": "open", "Not Done": "due_soon", "Overdue": "overdue"}[kind]]
     rows = _sort(rows, how)
     st.caption(f"Showing {plural(len(rows), 'survey')}.")
-    widths = [WIDTH[c] for c in cols] + [1.4 if is_open else 0.6]
+    widths = [WIDTH[c] for c in cols] + [1.4 if is_open else 1.0]
     with st.container(key=f"vm_thead_stsv_{tab[:4]}"):
         for col, head in zip(st.columns(widths), cols + ["Actions"]):
             col.markdown(f"**{head.upper()}**")
@@ -493,12 +501,17 @@ def surveys_page(me, prof, surveys):
             c = st.columns(widths, vertical_alignment="center")
             for i, col in enumerate(cols):
                 c[i].markdown(_survey_cell(s, col), unsafe_allow_html=True)
-            a = c[-1].columns(2 if is_open else 1)
+            a = c[-1].columns(2)
             if a[0].button(":material/visibility:", key=f"sov_{s['survey_id']}", help="Overview"):
                 if is_open:
                     survey_overview_dialog(s)
                 else:
-                    completed_overview_dialog(s, me["_id"])
+                    completed_overview_dialog(s)
+            if not is_open and a[1].button(":material/edit:", key=f"sed_{s['survey_id']}",
+                                           help="Edit with your answer code" if s["is_open"]
+                                           else "This survey is closed: answers can no longer be changed",
+                                           disabled=not s["is_open"]):
+                edit_answers_dialog(s)
             if is_open and s["is_open"] and a[1].button(":material/edit_note:", key=f"sop_{s['survey_id']}",
                                                          help="Open survey", type="primary"):
                 _go("My Surveys", student_survey=s["survey_id"])
@@ -551,90 +564,79 @@ def survey_detail(me, prof, surveys):
         _go("My Surveys")
 
 
-def _answers_for(code):
-    """The anonymous answers that belong to an answer code (or None)."""
-    responses = load_data(RESPONSES_FILE, RESPONSE_COLS)
-    found = responses[responses["code"] == code_hash(code)] if code else responses.iloc[0:0]
-    return None if found.empty else found.iloc[0]
-
-
-def _show_answers(s, old):
+def _question_cards(s):
+    """The survey's questions, read-only (the same card style as the Admin's question section). Never any answer."""
     q_keys = [k for k in str(s["questions"]).split(",") if k in QUESTION_BANK] or DEFAULT_QUESTIONS
+    colours = [PURPLE, BLUE, GREEN, ORANGE]
+    cards = []
     for n, key in enumerate(q_keys, start=1):
         q = QUESTION_BANK[key]
-        given = str(old.get(key, "") or "").strip()
-        shown = q.get("labels", {}).get(given, given) if given else "— (no answer)"
-        st.markdown(f"<div style='border:1px solid #E3E7EF;border-radius:12px;padding:10px 14px;margin-bottom:6px;"
-                    f"background:#FAFBFD'><div style='font-size:.72rem;color:{PURPLE};font-weight:800'>QUESTION {n}</div>"
-                    f"<b style='color:{NAVY}'>{html.escape(q['text'])}</b><div style='margin-top:4px;white-space:pre-wrap'>"
-                    f"✓ {html.escape(shown)}</div></div>", unsafe_allow_html=True)
+        opts = (" / ".join(q.get("labels", {}).get(o, o) for o in q["options"]) if q.get("options") else
+                {"scale": "1 – 5", "yesno": "Yes / No"}.get(q["type"], "Written answer"))
+        cards.append(f"<div class='vm-stq' style='--c:{colours[(n - 1) % 4]}'><span>{n}</span><div>"
+                     f"<b>{html.escape(q['text'])}</b><div class='o'>{html.escape(opts)}</div></div></div>")
+    st.markdown("<div class='vm-stq-grid'>" + "".join(cards) + "</div>", unsafe_allow_html=True)
 
 
-@st.dialog("My submitted survey", width="large")
-def completed_overview_dialog(s, me_id):
+@st.dialog("Survey overview", width="large")
+def completed_overview_dialog(s):
     st.markdown(f"**{html.escape(s['title'])}** &nbsp;{badge(*STATE_BADGE['done'])}", unsafe_allow_html=True)
-    st.markdown(_kv([("Survey name", s["title"]), ("Survey title", s["topic"] or "—"), ("Subject", s["subject"]),
-                     ("Created by", s["teacher"] or "School"), ("Submitted", str(s["submitted_at"])[:16]),
-                     ("Class", s["class"])]), unsafe_allow_html=True)
-    st.caption("🔒 Read-only. Only you can see your answers here; the school sees them without your name.")
-    code = read_code(me_id, s["survey_id"], st.session_state.get("student_vault_key", ""))
-    if not code:
-        st.info("Your answers for this survey are protected by your private answer code (surveys sent before 7 Dec, "
-                "or after the Admin gave you a new password). Enter the code to see them.")
-        code = st.text_input("Answer code", placeholder="e.g. 4F9-A1C", key=f"ro_code_{s['survey_id']}")
-    old = _answers_for(code) if code else None
-    if code and (old is None or old["survey_id"] != s["survey_id"]):
-        st.error("No answers of this survey were found for this code.")
-        return
-    if old is not None:
-        _show_answers(s, old)
+    st.markdown(_kv([("Survey", s["title"]), ("Subject", s["subject"]), ("Teacher", s["teacher"] or "School"),
+                     ("Submitted", str(s["submitted_at"])[:16]), ("Status", "Completed"),
+                     ("Deadline", nice(s["deadline"]))]), unsafe_allow_html=True)
+    st.markdown("**Questions** (read-only)")
+    _question_cards(s)
+    st.caption("🔒 Your answers are saved anonymously and are not shown here. While the survey is open you can "
+               "replace them with ✏️ Edit and your answer code.")
 
 
-@st.dialog("Update my answers", width="large")
-def update_answers_dialog():
-    st.caption("Enter the private answer code you received after submitting. You can change your answers while the "
-               "survey is still open.")
-    typed = st.text_input("Answer code", placeholder="e.g. 4F9-A1C", key="answer_code")
-    if not typed:
+@st.dialog("Edit my answers", width="large")
+def edit_answers_dialog(s):
+    """The existing answer-code flow, for one survey: the code is checked on the server before the form opens.
+    The form is blank: the new answers REPLACE the old ones, which are never shown."""
+    sid = s["survey_id"]
+    st.markdown(f"**{html.escape(s['title'])}** · {html.escape(s['subject'])}")
+    ok_key, tries_key = f"edit_ok_{sid}", "edit_code_tries"
+    if not st.session_state.get(ok_key):
+        st.caption("Enter the private answer code you received after submitting this survey.")
+        if st.session_state.get(tries_key, 0) >= 5:
+            st.error("Too many wrong codes. Please log out and log in again to try once more.")
+            return
+        with st.form(f"code_{sid}"):
+            typed = st.text_input("Answer code", placeholder="e.g. 4F9-A1C")
+            go = st.form_submit_button(":material/lock_open: Check code", type="primary")
+        if go:
+            try:
+                check_answer_code(code_hash(typed.strip().upper()), sid)  # verified on the server
+                st.session_state[ok_key] = code_hash(typed.strip().upper())
+                st.session_state[tries_key] = 0
+                st.rerun(scope="fragment")
+            except SurveyNotAvailable as problem:
+                st.session_state[tries_key] = st.session_state.get(tries_key, 0) + 1
+                st.error(str(problem))
         return
-    old = _answers_for(typed)
-    if old is None:
-        st.error("No answers found for this code. Please check it and try again.")
-        return
-    all_surveys = load_data(SURVEYS_FILE, SURVEY_COLS)
-    srow = all_surveys[all_surveys["survey_id"] == old["survey_id"]]
-    if srow.empty:
-        st.error("The survey for this code no longer exists.")
-        return
-    s = srow.iloc[0]
-    st.info(f"**{s['title']}** · {s['subject']} · answered on {old['timestamp']}")
-    now_s = datetime.now().strftime("%Y-%m-%d %H:%M")
-    if not (s["status"] == "published" and (not s["deadline"] or now_s <= s["deadline"])):
-        st.warning("🔒 This survey is closed, so your answers can no longer be changed. You can still see them in "
-                   "Completed Surveys (👁).")
-        return
-    st.caption(f"You can change your answers until {nice(s['deadline'])}.")
-    result = survey_form(s, "edit_answers", old)
+    st.success("Code checked. Answer the questions again: your new answers replace the old ones.")
+    st.caption(f"You can change your answers until {nice(s['deadline'])}. Your earlier answers are not shown.")
+    result = survey_form(s, f"edit_{sid}", edit=True)
     if result == "cancel":
-        st.session_state.pop("answer_code", None)
+        st.session_state.pop(ok_key, None)
         st.rerun()
     if isinstance(result, tuple):
         try:
-            update_answers(code_hash(typed), result[0])  # the SAME anonymous response is changed, no new one
+            update_answers(st.session_state[ok_key], result[0], survey_id=sid)  # checked again on the server
         except SurveyNotAvailable as problem:
             st.error(str(problem))
             return
-        st.session_state.pop("answer_code", None)
+        st.session_state.pop(ok_key, None)
         st.session_state["st_toast"] = "Your answers have been updated successfully. Thank you!"
-        st.session_state["student_page"] = "My Surveys"
-        st.rerun()  # closes the window and returns to My Surveys
+        st.rerun()
 
 
 def _code_card():
     code, title = st.session_state["last_code"]
     st.markdown(f"<div class='vm-code'><div>Your private answer code for “{html.escape(title)}”</div>"
                 f"<div class='c'>{html.escape(code)}</div><div style='font-size:.85rem;opacity:.9'>Take a photo or write "
-                "it down. With it you can change your answers while the survey is open (Update my answers). Your "
+                "it down. With it you can replace your answers while the survey is open (✏️ Edit in Completed Surveys). Your "
                 "answers are anonymous: the school does not know which answers are yours.</div></div>",
                 unsafe_allow_html=True)
     if st.button(":material/check_circle: I saved my code", type="primary", key="code_saved"):

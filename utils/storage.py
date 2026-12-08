@@ -394,16 +394,33 @@ def submit_survey(username, survey_id, answers, wants_help, code_hash):
         conn.close()
 
 
-def update_answers(code_hash, answers):
-    """Changes the answers that belong to a private answer code, only while the survey is open."""
+def check_answer_code(code_hash, survey_id):
+    """Server-side check before the Edit window opens (8 Dec): the code must belong to THIS survey and the survey must
+    still be open. Returns nothing; raises SurveyNotAvailable otherwise. The old answers are never returned."""
+    now_s = datetime.now().strftime("%Y-%m-%d %H:%M")
+    conn = get_conn()
+    try:
+        row = conn.execute("SELECT sv.status, sv.deadline FROM responses r JOIN surveys sv ON sv.id = r.survey_id "
+                           "WHERE r.code_hash = ? AND r.survey_id = ?", (code_hash, survey_id)).fetchone()
+    finally:
+        conn.close()
+    if row is None:
+        raise SurveyNotAvailable("This code does not belong to this survey. Please check it and try again.")
+    if row["status"] != "published" or (row["deadline"] and now_s > row["deadline"]):
+        raise SurveyNotAvailable("This survey is closed, so your answers can no longer be changed.")
+
+
+def update_answers(code_hash, answers, survey_id=None):
+    """Changes the answers that belong to a private answer code, only while the survey is open.
+    With survey_id the code must also belong to that survey (the Edit icon of one survey)."""
     now_s = datetime.now().strftime("%Y-%m-%d %H:%M")
     conn = get_conn()
     try:
         with conn:
             row = conn.execute(
-                "SELECT r.id, sv.status, sv.deadline FROM responses r JOIN surveys sv ON sv.id = r.survey_id "
+                "SELECT r.id, r.survey_id, sv.status, sv.deadline FROM responses r JOIN surveys sv ON sv.id = r.survey_id "
                 "WHERE r.code_hash = ?", (code_hash,)).fetchone()
-            if row is None:
+            if row is None or (survey_id is not None and row["survey_id"] != survey_id):
                 raise SurveyNotAvailable("No answers found for this code.")
             if row["status"] != "published" or (row["deadline"] and now_s > row["deadline"]):
                 raise SurveyNotAvailable("This survey is closed, so your answers can no longer be changed.")
