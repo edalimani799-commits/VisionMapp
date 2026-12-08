@@ -278,7 +278,7 @@ html, body, [data-testid="stApp"], [data-testid="stAppViewContainer"] { backgrou
 :is([data-testid="stMain"], div[role="dialog"]) :is(input, textarea)::placeholder { color:#6B7489 !important; opacity:1; }
 :is([data-testid="stMain"], div[role="dialog"]) :is(button, input, textarea, [role="tab"]):focus-visible {
   outline:3px solid #5B3CC4 !important; outline-offset:2px; }
-:is([data-testid="stMain"], div[role="dialog"]) :is(.vm-stat, .vm-welcome, .vm-step, .vm-code, .vm-hello, .vm-hero-ai, .vm-ab-hero, .vm-hero,
+:is([data-testid="stMain"], div[role="dialog"]) :is(.vm-stat, .vm-welcome, .vm-step, .vm-code, .vm-hero-ai, .vm-ab-hero, .vm-hero,
   .vm-pt-icon, .vm-avatar-sm, .vm-sv-av, .vm-uo-av, .vm-st-av, .vm-ins-i, .vm-as-h span, .vm-set-h span, .vm-ab-h span,
   .vm-st-h span, .vm-profile-card .av, [class*="st-key-vm_thead"], .vm-gridt th, .vm-logt th, .vm-table th, img, video) {
   filter: invert(1) hue-rotate(180deg); }
