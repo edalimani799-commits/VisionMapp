@@ -115,6 +115,9 @@ PRIVACY = [
                                                     "The Admin sees only its own messages and the ones written to the "
                                                     "School Administration. A help request deleted by a student "
                                                     "disappears for the Admin and the teacher too."),
+    ("check", "One question, one answer", "Each help request and each message to the School Administration gets "
+                                          "one answer, then it is Resolved. A student can edit or delete a request "
+                                          "only until the school opens it; a message only until it is read."),
     ("chart", "No teacher ranking", "Classes, subjects and surveys are compared. Teachers are never ranked against "
                                     "each other: the goal is to help, not to judge."),
     ("check", "Clearly marked demo data", "The competition prototype uses sample names (Student 1 Demo …) and "
