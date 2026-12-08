@@ -858,10 +858,11 @@ def messages_page(me, msgs):
                      key="st_admin_new"):
             st.session_state["wa_sent"] = False
             write_admin_dialog(me)
-    status_tabs([("All", len(msgs), "navy"), ("Unread", unread, "blue"), ("Read", len(msgs) - unread, "grey")])
     helps = student_help_requests(me["_id"])
     mine = my_admin_messages("student", me["_id"])
     threads = _threads(msgs, helps, mine)  # one row per question: all answers to it are in the same window
+    t_unread = sum(1 for t in threads if not t["is_read"])  # counted per conversation, like the table
+    status_tabs([("All", len(threads), "navy"), ("Unread", t_unread, "blue"), ("Read", len(threads) - t_unread, "grey")])
     # 8 Dec: the same three views as the Admin Messages: Inbox | History | Sent Messages
     inbox = [t for t in threads if not t["is_read"] or _today(t["created_at"])]
     mode = inbox_or_history("smv", len(inbox), len(threads),
