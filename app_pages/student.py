@@ -447,7 +447,7 @@ def _survey_cell(s, col):
     return badge(*OPEN_STATE[s["state"]])  # Status
 
 
-WIDTH = {"Survey Name": 2.0, "Survey Title": 1.4, "Subject": 1.1, "Created By": 1.2, "Class": 0.6,
+WIDTH = {"Survey Name": 2.6, "Survey Title": 1.4, "Subject": 1.1, "Created By": 1.2, "Class": 0.6,
          "Date Assigned": 1.0, "Deadline": 1.3, "Status": 1.5, "Submission Date": 1.3, "Completion Status": 1.6}
 
 
@@ -683,8 +683,8 @@ def notifications_page(me, notes):
             mark_message_read(m["id"], "student", me["_id"])
         st.session_state["st_toast"] = "All notifications are marked as read."
         st.rerun()
-    status_tabs([("All", len(notes), "navy"), ("Unread", len(unread), "orange"),
-                 ("Read", len(notes) - len(unread), "green")])
+    status_tabs([("All", len(notes), "navy"), ("Unread", len(unread), "blue"),
+                 ("Read", len(notes) - len(unread), "grey")])
     with st.container(border=True):
         f = st.columns([2.2, 1.2, 1.3])
         q = f[0].text_input("Search", placeholder="Subject or text…", key="nt_q")
@@ -853,12 +853,13 @@ def messages_page(me, msgs):
     st.markdown(_h("clock", "History of messages"), unsafe_allow_html=True)
     _table("stmsg", rows, ["Subject", "Type", "Sent by", "Received", "Status"],
            lambda m: [_subject_cell(m), badge(_msg_label(m, helps).upper(), "blue"),
-                      _small(f"{_sender(m)[0]} ({_sender(m)[1]})"), _small(m["created_at"][:16]),
+                      _small(_sender(m)[0]), _small(m["created_at"][:16]),
                       _status_badge(m["is_read"])],
            lambda m: message_dialog(m, me["_id"], helps),
            "No messages yet." if not msgs else "No messages match these filters.")
 
     mine = my_admin_messages("student", me["_id"])
+    st.markdown("<div style='height:22px'></div>", unsafe_allow_html=True)  # space between the two tables
     st.markdown(_h("message", "Messages I sent to the School Administration"), unsafe_allow_html=True)
     _table("stsent", mine, ["Subject", "Type", "Sent to", "Submitted", "Status"],
            lambda m: [f"<b>{html.escape(m['title'])}</b>",
