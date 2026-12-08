@@ -84,7 +84,7 @@ def status(survey_id):
     finally:
         conn.close()
     if done and done["data_hash"] == survey_data_hash(survey_id):
-        return "up_to_date", f"Up to date (last updated {done['created_at'][:16]})."
+        return "up_to_date", "Up to date: made from the newest answers."
     if survey_id in _errors:
         when, text = _errors[survey_id]
         return "error", f"The last automatic analysis failed ({when:%H:%M}): {text}"
