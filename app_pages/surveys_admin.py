@@ -1207,7 +1207,7 @@ def detail_view(sid):
                     c[3].markdown(f"<b style='color:{ORANGE if row['Not answered'] else '#6B7489'}'>{row['Not answered']}</b>",
                                   unsafe_allow_html=True)
                     c[4].markdown(_progress(row["Answered"], row["Students"]), unsafe_allow_html=True)
-        if r["status"] != "draft":
+        if r["state"] != "draft":
             st.caption(":material/lock: This survey was sent to students, so its questions and settings can no longer "
                        "be edited. Only Draft surveys can be edited.")
         st.markdown("**:material/help: Questions**")
