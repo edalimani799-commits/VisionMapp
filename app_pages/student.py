@@ -393,8 +393,8 @@ def dashboard_page(me, prof, surveys, notes, msgs):
 
 OPEN_STATE = {"open": ("PENDING", "orange"), "due_soon": ("✗ NOT DONE · CLOSES SOON", "purple"),
               "overdue": ("OVERDUE", "red")}
-OPEN_COLS = ["Survey Name", "Survey Title", "Subject", "Created By", "Class", "Date Assigned", "Deadline", "Status"]
-DONE_COLS = ["Survey Name", "Survey Title", "Subject", "Created By", "Submission Date", "Completion Status"]
+OPEN_COLS = ["Survey Name", "Subject", "Created By", "Class", "Date Assigned", "Deadline", "Status"]
+DONE_COLS = ["Survey Name", "Subject", "Created By", "Submission Date", "Completion Status"]
 SORTS = ["Newest", "Oldest", "Subject", "Deadline", "Survey Status"]
 
 
@@ -715,11 +715,8 @@ def _small(text):
 
 
 def _subject_cell(m):
-    """Bold subject (● when unread) and a short preview of the text that ends with '..'."""
-    body = " ".join(str(m["body"]).split())
-    preview = body[:60] + (" .." if len(body) > 60 else "")
-    return (("<b>● </b>" if not m["is_read"] else "") + f"<b>{html.escape(m['title'])}</b>"
-            f"<div class='vm-small'>{html.escape(preview)}</div>")
+    """Only the subject (● when unread). The text itself opens with the eye icon."""
+    return ("<b>● </b>" if not m["is_read"] else "") + f"<b>{html.escape(m['title'])}</b>"
 
 
 TABLE_W = [2.6, 1.4, 1.6, 1.15, 0.95, 0.7]
@@ -864,8 +861,7 @@ def messages_page(me, msgs):
     mine = my_admin_messages("student", me["_id"])
     st.markdown(_h("message", "Messages I sent to the School Administration"), unsafe_allow_html=True)
     _table("stsent", mine, ["Subject", "Type", "Sent to", "Submitted", "Status"],
-           lambda m: [f"<b>{html.escape(m['title'])}</b><div class='vm-small'>"
-                      f"{html.escape(' '.join(m['body'].split())[:60])}{' ..' if len(m['body']) > 60 else ''}</div>",
+           lambda m: [f"<b>{html.escape(m['title'])}</b>",
                       badge("MY QUESTION", "grey"), _small("School Administration"), _small(m["created_at"][:16]),
                       badge("✓ READ BY ADMIN", "grey") if m["is_read"] else badge("● NOT READ YET", "blue")],
            lambda m: sent_overview_dialog(m, msgs),
