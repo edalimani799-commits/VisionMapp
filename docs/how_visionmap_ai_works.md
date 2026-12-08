@@ -91,6 +91,6 @@ The Admin can filter these entries in **Access Logs**.
 - **Small classes.** The 5-response privacy rule means a small class may not get detailed results.
 - **AI quality.** The AI can make mistakes in wording. Because the numbers come from the app, a wrong AI sentence cannot change the statistics.
 - **No email.** Reports and messages are delivered inside the app, not by email.
-- **No PDF.** Teacher reports are read in the app; there is no PDF export.
+- **No PDF reports.** Teacher reports are read in the app. Admin tables (lists of students, requests, etc.) can still be exported as CSV or PDF.
 - **No integrations.** Integration with My Educare or e-Dnevnik is a future idea and needs official API access.
 - **Anonymity depends on the student.** If a student writes personal information in a free-text answer, the app cannot fully prevent it. Students are warned not to.
