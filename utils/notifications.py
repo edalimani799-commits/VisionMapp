@@ -660,7 +660,7 @@ def teacher_report_rows():
         "(SELECT GROUP_CONCAT(c.name, ', ') FROM survey_classes sc JOIN classes c ON c.id = sc.class_id "
         " WHERE sc.survey_id = s.id) AS classes, "
         "(SELECT COUNT(*) FROM responses r WHERE r.survey_id = s.id) AS responses, "
-        "a.id AS insight_id, a.created_at AS analysed_at, a.shared_at, a.shared_batch, "
+        "a.id AS insight_id, a.created_at AS analysed_at, a.shared_at, a.shared_batch, a.reviewed_at, "
         "(SELECT MAX(b.shared_at) FROM ai_insights b WHERE b.survey_id = s.id) AS last_shared, "
         "(SELECT MIN(m.is_read) FROM messages m WHERE m.batch_id = "
         " (SELECT b.shared_batch FROM ai_insights b WHERE b.survey_id = s.id AND b.shared_at IS NOT NULL "
@@ -676,14 +676,26 @@ def teacher_report_rows():
             r["state"] = "too_few"
         elif not r["insight_id"]:
             r["state"] = "not_analysed"
+        elif not r["shared_at"] and r["reviewed_at"]:
+            r["state"] = "reviewed"        # the Admin opened and read it, not sent yet
         elif not r["shared_at"]:
-            r["state"] = "ready"           # new (or newer) analysis, not sent yet
+            r["state"] = "ready"           # new (or newer) analysis, not read by the Admin yet
         elif r["read"]:
             r["state"] = "read"
         else:
             r["state"] = "sent"
         out.append(r)
     return out
+
+
+def mark_report_reviewed(insight_id):
+    """The Admin opened the AI report: its status becomes Reviewed (automatic, 8 Dec)."""
+    _require_host()
+
+    def action(conn):
+        conn.execute("UPDATE ai_insights SET reviewed_at = COALESCE(reviewed_at, ?) WHERE id = ?",
+                     (_now(), int(insight_id)))
+    _run(action)
 
 
 def send_teacher_report(survey_id, actor="host"):

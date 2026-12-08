@@ -1,7 +1,8 @@
 """
 VisionMap AI – Admin: Notification Center (7 Dec).
 
-Four workspaces, one at a time:  Password Requests | Help Requests | Surveys Activity | Send Messages
+Three workspaces, one at a time:  Teacher Reports | Help Requests | Password Requests
+(Surveys Activity was removed on 8 Dec; messages are in the Messages section.)
   - every number comes from the database (utils/notifications.py)
   - a new password is shown once to the Admin and is NEVER written into a message
   - help requests show the student's request only, never survey answers
@@ -18,24 +19,27 @@ from utils.exports import export_buttons, paginate
 from utils.notifications import (
     AI_REPORT, HELP_CATEGORIES, HELP_STATUSES, MESSAGE_CATEGORIES, send_teacher_report,
     teacher_report_rows, PRIORITIES, approve_password_request, batch_recipients,
-    help_requests, linked_answers, message_history, password_requests, pending_students, recipients, send_messages,
+    help_requests, linked_answers, mark_report_reviewed, message_history, password_requests, pending_students, recipients, send_messages,
     set_password_request_status, survey_activity, update_help_request,
 )
 from utils.storage import NotAllowed, all_accounts
 from utils.styles import BLUE, GREEN, NAVY, ORANGE, PURPLE, RED, _html, badge, page_title, plural, stat_cards, svg_icon
 
-PW_BADGE = {"pending": ("PENDING", "orange"), "approved": ("APPROVED", "blue"), "rejected": ("REJECTED", "red"),
-            "completed": ("COMPLETED", "green")}
-HELP_BADGE = {"new": ("NEW", "blue"), "in_progress": ("IN PROGRESS", "blue"), "waiting": ("WAITING FOR RESPONSE", "blue"),
-              "resolved": ("RESOLVED", "grey"), "closed": ("CLOSED", "grey")}  # same blue/grey as the people tables
+PW_BADGE = {"pending": ("● PENDING", "blue"), "approved": ("◐ APPROVED", "blue"), "rejected": ("✕ REJECTED", "grey"),
+            "completed": ("✓ COMPLETED", "grey")}  # blue = still open, grey = finished (text + sign, never colour only)
+HELP_BADGE = {"new": ("● NEW", "blue"), "in_progress": ("◐ IN PROGRESS", "blue"),
+              "waiting": ("⏳ WAITING FOR RESPONSE", "blue"), "resolved": ("✓ RESOLVED", "grey"),
+              "closed": ("✕ CLOSED", "grey")}  # same blue/grey as the people tables
 HELP_LABEL = {"new": "New", "in_progress": "In Progress", "waiting": "Waiting for Response", "resolved": "Resolved",
               "closed": "Closed"}
 PRIO_BADGE = {"High": "red", "Normal": "blue", "Low": "grey"}
 ROLE_BADGE = {"student": "blue", "teacher": "purple", "parent": "pink"}
 SURVEY_BADGE = {"published": ("ACTIVE", "green"), "closed": ("CLOSED", "grey"), "archived": ("ARCHIVED", "dark")}
-REPORT_BADGE = {"too_few": ("UNDER 5 RESPONSES", "grey"), "not_analysed": ("ANALYSIS PENDING", "grey"),
-                "ready": ("READY TO REVIEW", "blue"), "sent": ("SENT", "blue"), "read": ("READ BY TEACHER", "grey")}
-TABS = ["activity", "reports", "help", "pw"]  # 8 Dec order; messages moved to the Messages section
+REPORT_BADGE = {"too_few": ("UNDER 5 RESPONSES", "grey"), "not_analysed": ("⏳ ANALYSIS PENDING", "grey"),
+                "ready": ("● READY TO REVIEW", "blue"), "reviewed": ("👁 REVIEWED", "blue"),
+                "sent": ("➤ SENT", "blue"), "read": ("✓ READ BY TEACHER", "grey")}
+# 8 Dec: every status changes by itself: pending -> ready (AI done) -> reviewed (Admin opened it) -> sent -> read
+TABS = ["reports", "help", "pw"]  # Surveys Activity removed (8 Dec): participation is on the Dashboard and Analytics
 
 CSS = _html(f"""
 <style>
@@ -182,6 +186,7 @@ def pw_approve_dialog(r):
         with st.expander(":material/send: Tell the person (without the password)", expanded=True):
             _compose(people, name, "Your password was reset",
                      "Password Request Response", f"pwa_{r['id']}",
+                     after=lambda: set_password_request_status(r["id"], "completed"),  # told -> Completed
                      note="Suggested text: Your password was reset. Please collect your new password from the school "
                           "administrator.", related=("password", r["id"]))
         if st.button("Done", key=f"pw_done_{r['id']}", use_container_width=True):
@@ -298,6 +303,12 @@ def _password_panel():
 def help_dialog(h):
     _guard()
     # the same window layout as the Student panel: title + badge, facts, the question, the answers
+    if h["status"] == "new" and h.get("to_role") == "admin":  # 8 Dec: opened by the Admin = In Progress
+        try:
+            update_help_request(h["id"], "in_progress")
+            h["status"] = "in_progress"
+        except NotAllowed:
+            pass
     text, colour = HELP_BADGE[h["status"]]
     answers = linked_answers("help", h["id"])
     st.markdown(f"**{html.escape(h['title'] or h['category'])}** &nbsp;{badge(text, colour)}", unsafe_allow_html=True)
@@ -334,11 +345,12 @@ def help_dialog(h):
         except NotAllowed as problem:
             st.error(str(problem))
     with st.expander(":material/reply: Respond to the student", expanded=False):
-        st.caption("After sending, the status becomes the one chosen above (choose “In Progress” or “Resolved”).")
+        st.caption("After sending, the status becomes “Waiting for response” by itself (or stays Resolved / Closed "
+                   "if you chose that above).")
         _compose([("student", h["student_id"])], h["student"], f"About your help request ({h['category']})",
                  "Help Request Response", f"hmsg_{h['id']}",
-                 after=lambda: update_help_request(h["id"], status if status != h["status"] else "in_progress"
-                                                   if h["status"] == "new" else status, prio, notify=False),
+                 after=lambda: update_help_request(h["id"], "waiting" if status in ("new", "in_progress") else status,
+                                                   prio, notify=False),  # answered -> Waiting for the student
                  related=("help", h["id"]))
 
 
@@ -409,7 +421,9 @@ def _help_panel():
                 help_dialog(h)
             if a[1].button(":material/mail:", key=f"hm_{h['id']}", help="Send message"):
                 message_dialog([("student", h["student_id"])], h["student"], f"About your help request ({h['category']})",
-                               "Help Request Response", f"hmm_{h['id']}", related=("help", h["id"]))
+                               "Help Request Response", f"hmm_{h['id']}", related=("help", h["id"]),
+                               after=(lambda hid=h["id"]: update_help_request(hid, "waiting", notify=False))
+                               if h["status"] in ("new", "in_progress") and h["to_role"] == "admin" else None)
             if a[2].button(":material/task_alt:", key=f"hr_{h['id']}", help="Mark as resolved",
                            disabled=h["status"] in ("resolved", "closed")):
                 update_help_request(h["id"], "resolved")
@@ -423,194 +437,7 @@ def _help_panel():
 
 
 # =====================================================================
-#  3. SURVEYS ACTIVITY
-# =====================================================================
-def _alerts(df):
-    """Only alerts the data really supports (one alert per survey, not per class). Returns list of (kind, text)."""
-    out = []
-    now = datetime.now()
-    live = df[df["status"] == "published"]
-    soon = (now + timedelta(hours=48)).strftime("%Y-%m-%d %H:%M")
-    now_s = now.strftime("%Y-%m-%d %H:%M")
-    recent = (now - timedelta(days=2)).strftime("%Y-%m-%d")
-    for (sid, title), g in df.groupby(["survey_id", "title"], sort=False):
-        assigned, done = int(g["assigned"].sum()), int(g["completed"].sum())
-        pct = round(done / assigned * 100) if assigned else 0
-        name = html.escape(title)
-        full = g[(g["assigned"] > 0) & (g["completed"] >= g["assigned"])]["class"].tolist()
-        if assigned and done >= assigned:
-            out.append(("good", f"<b>{name}</b> reached 100% completion ({done}/{assigned})."))
-        elif full:
-            out.append(("good", f"<b>{name}</b>: class {', '.join(full)} reached 100% completion."))
-        live_g = g[g["status"] == "published"]
-        if len(live_g) and assigned >= 5 and pct < 40:
-            low = live_g.assign(p=live_g["completed"] / live_g["assigned"].where(live_g["assigned"] > 0))
-            worst = ", ".join(f"{r['class']} {r['completed']}/{r['assigned']}" for _, r in
-                              low.sort_values("p").head(3).iterrows())
-            out.append(("bad", f"<b>{name}</b> has a low completion rate: {pct}% ({done}/{assigned}). "
-                               f"Lowest: {html.escape(worst)}. Consider sending a reminder."))
-        firsts = g["first_at"].dropna()
-        if done == 1 and len(firsts) and str(firsts.min())[:10] >= recent:
-            out.append(("info", f"<b>{name}</b> received its first response."))
-        deadline = g["deadline"].iloc[0]
-        if len(live_g) and deadline and now_s <= deadline <= soon:
-            out.append(("warn", f"The deadline of <b>{name}</b> is {deadline} and "
-                                f"{plural(int(live_g['pending'].sum()), 'response')} are still missing."))
-    for cls, g in live.groupby("class"):
-        missing = int(g["pending"].sum())
-        if missing >= 10:
-            out.append(("warn", f"Class <b>{html.escape(cls)}</b> has {plural(missing, 'outstanding response')} "
-                                f"in {plural(g['survey_id'].nunique(), 'active survey')}."))
-    order = {"bad": 0, "warn": 1, "good": 2, "info": 3}
-    return sorted(out, key=lambda a: order[a[0]])
-
-
-@st.dialog("Survey activity", width="large")
-def activity_dialog(rows):
-    _guard()
-    r0 = rows.iloc[0]
-    st.markdown(f"**{html.escape(r0['title'])}** &nbsp;{badge(*SURVEY_BADGE.get(r0['status'], ('—', 'grey')))}",
-                unsafe_allow_html=True)
-    st.markdown(_kv([("Subject", r0["subject"]), ("Teacher", r0["teacher"]), ("Topic", r0["topic"]),
-                     ("Deadline", r0["deadline"] or "No deadline")]), unsafe_allow_html=True)
-    for _, r in rows.iterrows():
-        pct = round(r["completed"] / r["assigned"] * 100) if r["assigned"] else 0
-        a, b = st.columns([1, 3])
-        a.markdown(f"**Class {html.escape(r['class'])}**  \n{r['completed']} of {r['assigned']} answered")
-        b.markdown(_bar(pct), unsafe_allow_html=True)
-    st.caption("Assigned = active students of the class. Each student can submit a survey only once.")
-
-
-def _activity_panel():
-    df, days = survey_activity()
-    if df.empty:
-        st.info("No published surveys yet. Activity appears here after a survey is published.")
-        return
-    with st.container(border=True):
-        f = st.columns([2, 1.4, 1, 1.4])
-        q = f[0].text_input("Search survey", placeholder="Title or topic…", key="sa_q")
-        subj = f[1].selectbox("Subject", ["All"] + sorted(df["subject"].unique()), key="sa_subj")
-        cls = f[2].selectbox("Class", ["All"] + sorted(df["class"].unique()), key="sa_cls")
-        stat = f[3].selectbox("Survey status", ["Active & closed", "Active", "Closed", "Archived", "All"], key="sa_stat")
-    view = df.copy()
-    if q:
-        view = view[(view["title"] + " " + view["topic"]).str.contains(q, case=False, regex=False)]
-    if subj != "All":
-        view = view[view["subject"] == subj]
-    if cls != "All":
-        view = view[view["class"] == cls]
-    keep = {"Active & closed": ["published", "closed"], "Active": ["published"], "Closed": ["closed"],
-            "Archived": ["archived"], "All": ["published", "closed", "archived"]}[stat]
-    view = view[view["status"].isin(keep)]
-    if view.empty:
-        st.info("No surveys match these filters.")
-        return
-
-    assigned, done, pending = int(view["assigned"].sum()), int(view["completed"].sum()), int(view["pending"].sum())
-    rate = round(done / assigned * 100) if assigned else 0
-    stat_cards([(view["survey_id"].nunique(), "Total surveys", "navy", "clipboard"),
-                (assigned, "Assigned students", "blue", "users", "per survey and class"),
-                (done, "Total responses", "green", "check"), (f"{rate}%", "Completion rate", "purple", "chart"),
-                (pending, "Pending responses", "orange", "clock")])
-
-    st.caption("Assigned = active students of the class. Each student can submit a survey only once.")
-
-
-def _activity_panel():
-    df, days = survey_activity()
-    if df.empty:
-        st.info("No published surveys yet. Activity appears here after a survey is published.")
-        return
-    with st.container(border=True):
-        f = st.columns([2, 1.4, 1, 1.4])
-        q = f[0].text_input("Search survey", placeholder="Title or topic…", key="sa_q")
-        subj = f[1].selectbox("Subject", ["All"] + sorted(df["subject"].unique()), key="sa_subj")
-        cls = f[2].selectbox("Class", ["All"] + sorted(df["class"].unique()), key="sa_cls")
-        stat = f[3].selectbox("Survey status", ["Active & closed", "Active", "Closed", "Archived", "All"], key="sa_stat")
-    view = df.copy()
-    if q:
-        view = view[(view["title"] + " " + view["topic"]).str.contains(q, case=False, regex=False)]
-    if subj != "All":
-        view = view[view["subject"] == subj]
-    if cls != "All":
-        view = view[view["class"] == cls]
-    keep = {"Active & closed": ["published", "closed"], "Active": ["published"], "Closed": ["closed"],
-            "Archived": ["archived"], "All": ["published", "closed", "archived"]}[stat]
-    view = view[view["status"].isin(keep)]
-    if view.empty:
-        st.info("No surveys match these filters.")
-        return
-
-    assigned, done, pending = int(view["assigned"].sum()), int(view["completed"].sum()), int(view["pending"].sum())
-    rate = round(done / assigned * 100) if assigned else 0
-    stat_cards([(view["survey_id"].nunique(), "Total surveys", "navy", "clipboard"),
-                (assigned, "Assigned students", "blue", "users", "per survey and class"),
-                (done, "Total responses", "green", "check"), (f"{rate}%", "Completion rate", "purple", "chart"),
-                (pending, "Pending responses", "orange", "clock")])
-
-    by_survey = view.groupby(["survey_id", "title", "subject", "status"], as_index=False)[["assigned", "completed"]].sum()
-    by_survey["pct"] = (by_survey["completed"] / by_survey["assigned"].where(by_survey["assigned"] > 0) * 100) \
-        .fillna(0).round().astype(int)
-    by_class = view.groupby("class", as_index=False)[["assigned", "completed"]].sum()
-    by_class["pct"] = (by_class["completed"] / by_class["assigned"].where(by_class["assigned"] > 0) * 100) \
-        .fillna(0).round().astype(int)
-
-    st.caption("Assigned = active students of each class the survey was sent to. Archived surveys (by default) and "
-               "students who are no longer active are not counted, so totals can differ a little from Analytics, "
-               "which counts every saved answer in a date period.")
-
-    # ---- alerts (the manual AI button was removed on 8 Dec: surveys are analysed automatically) ----
-    st.markdown(f"#### {svg_icon('bell', 18, ORANGE)} Activity alerts", unsafe_allow_html=True)
-    alerts = _alerts(view)
-    if not alerts:
-        st.success("Nothing needs your attention right now.")
-    icons = {"good": "check", "bad": "alert", "warn": "clock", "info": "bell"}
-    colours = {"good": GREEN, "bad": RED, "warn": ORANGE, "info": BLUE}
-    for kind, text in alerts[:8]:
-        st.markdown(f"<div class='vm-nc-alert {kind}'>{svg_icon(icons[kind], 18, colours[kind])}<div>{text}</div>"
-                    "</div>", unsafe_allow_html=True)
-    if len(alerts) > 8:
-        st.caption(f"+ {len(alerts) - 8} more alerts. Use the filters to narrow them down.")
-
-    # ---- table ----
-    st.markdown("#### Survey activity table")
-    view = view.copy()
-    view["pct"] = (view["completed"] / view["assigned"].where(view["assigned"] > 0) * 100).fillna(0).round().astype(int)
-    export_buttons(pd.DataFrame({
-        "Survey": view["title"], "Topic": view["topic"], "Subject": view["subject"], "Class": view["class"],
-        "Assigned": view["assigned"], "Completed": view["completed"], "Pending": view["pending"],
-        "Completion %": view["pct"], "Status": view["status"].str.title()}), "Survey activity", "nc_sa")
-    page = paginate(view, "nc_sa")
-    w = [2.3, 1.2, 0.7, 0.9, 0.95, 0.85, 1.4, 1.0, 1.2]
-    _head("nc_sa", w, ["Survey", "Subject", "Class", "Assigned", "Completed", "Pending", "Completion", "Status",
-                       "Actions"])
-    for i, r in page.iterrows():
-        with st.container(key=f"vm_row_ncsa_{r['survey_id']}_{r['class']}"):
-            c = st.columns(w, vertical_alignment="center")
-            c[0].markdown(f"<b>{html.escape(r['title'])}</b>", unsafe_allow_html=True)  # title only
-            c[1].markdown(f"<span style='font-size:.85rem'>{html.escape(r['subject'])}</span>", unsafe_allow_html=True)
-            c[2].markdown(badge(r["class"], "blue"), unsafe_allow_html=True)
-            c[3].markdown(f"**{r['assigned']}**")
-            c[4].markdown(f"<b style='color:{GREEN}'>{r['completed']}</b>", unsafe_allow_html=True)
-            c[5].markdown(f"<b style='color:{ORANGE if r['pending'] else '#6B7489'}'>{r['pending']}</b>",
-                          unsafe_allow_html=True)
-            c[6].markdown(_bar(r["pct"]), unsafe_allow_html=True)
-            c[7].markdown(badge(*SURVEY_BADGE.get(r["status"], (r["status"].upper(), "grey"))), unsafe_allow_html=True)
-            a = c[8].columns(2)
-            if a[0].button(":material/visibility:", key=f"sav_{i}", help="Overview (all classes)"):
-                activity_dialog(df[df["survey_id"] == r["survey_id"]])
-            can_remind = r["status"] == "published" and r["pending"] > 0
-            if a[1].button(":material/mail:", key=f"sar_{i}", help="Send message (reminder to students "
-                           "who have not answered)", disabled=not can_remind):
-                people = pending_students(r["survey_id"], r["class"])
-                message_dialog(people, f"Class {r['class']} – students who have not answered",
-                               f"Reminder: {r['title']}", "Survey Reminder", f"sarm_{i}",
-                               note="Only students who have not submitted this survey yet get the reminder. "
-                                    "Their answers stay anonymous.")
-
-
-# =====================================================================
-#  4. TEACHER REPORTS: AI analysis -> the Admin reviews it -> sent to that survey's teacher only
+#  3. TEACHER REPORTS: AI analysis -> the Admin reviews it -> sent to that survey's teacher only
 # =====================================================================
 @st.dialog("AI report preview", width="large")
 def report_preview_dialog(r):
@@ -625,6 +452,8 @@ def report_preview_dialog(r):
     if not info:
         st.info("No AI analysis yet.")
         return
+    if r["insight_id"] and r["state"] == "ready":
+        mark_report_reviewed(r["insight_id"])  # status becomes "Reviewed" by itself
     st.markdown(SURVEY_CSS, unsafe_allow_html=True)  # the coloured insight cards
     _insight_cards(info["text"])
     st.caption("🔒 Built only from anonymous, grouped answers. The numbers are calculated by the app; the AI only "
@@ -660,7 +489,8 @@ def _reports_panel():
         rows[col] = rows[col].fillna("").astype(str)
     rows["insight_id"] = rows["insight_id"].fillna(0).astype(int)
     n = rows["state"].value_counts().to_dict()
-    stat_cards([(n.get("ready", 0), "Ready to review", "purple", "sparkles", "AI analysis not sent yet"),
+    stat_cards([(n.get("ready", 0) + n.get("reviewed", 0), "Ready to review", "purple", "sparkles",
+                 f"{n.get('reviewed', 0)} reviewed, not sent yet"),
                 (n.get("not_analysed", 0), "Analysis pending", "orange", "clock", "made automatically"),
                 (n.get("sent", 0), "Sent", "blue", "send", "waiting to be read"),
                 (n.get("read", 0), "Read by teacher", "green", "check")])
@@ -672,8 +502,8 @@ def _reports_panel():
         q = f[0].text_input("Search survey", placeholder="Title or topic…", key="tr_q")
         teacher = f[1].selectbox("Teacher", ["All"] + sorted(t for t in rows["teacher"].unique() if t), key="tr_t")
         subj = f[2].selectbox("Subject", ["All"] + sorted(rows["subject"].unique()), key="tr_s")
-        states = {"All": None, "Ready to review": "ready", "Analysis pending": "not_analysed", "Sent": "sent",
-                  "Read by teacher": "read", "Under 5 responses": "too_few"}
+        states = {"All": None, "Analysis pending": "not_analysed", "Ready to review": "ready", "Reviewed": "reviewed",
+                  "Sent": "sent", "Read by teacher": "read", "Under 5 responses": "too_few"}
         state = f[3].selectbox("Report status", list(states), key="tr_state")
     view = rows.copy()
     if q:
@@ -684,7 +514,7 @@ def _reports_panel():
         view = view[view["subject"] == subj]
     if states[state]:
         view = view[view["state"] == states[state]]
-    order = {"ready": 0, "not_analysed": 1, "sent": 2, "read": 3, "too_few": 4}
+    order = {"ready": 0, "reviewed": 1, "not_analysed": 2, "sent": 3, "read": 4, "too_few": 5}
     view = view.assign(o=view["state"].map(order)).sort_values(["o", "created_at"], ascending=[True, False])
     export_buttons(pd.DataFrame({
         "Survey": view["title"], "Teacher": view["teacher"], "Subject": view["subject"], "Classes": view["classes"],
@@ -720,7 +550,7 @@ def _reports_panel():
 
 
 # =====================================================================
-#  4. SEND MESSAGES
+#  Recipient types (used by the Messages section)
 # =====================================================================
 RECIPIENT_TYPES = {"One student": "student", "One teacher": "teacher", "One parent": "parent",
                    "A whole class (students)": "class", "Parents of a class": "class_parents",
@@ -747,13 +577,11 @@ def notifications_section():
     ready = sum(1 for r in teacher_report_rows() if r["state"] == "ready")
     names = {"pw": f":material/key: Password Requests{f' ({pw_pending})' if pw_pending else ''}",
              "help": f":material/support: Help Requests{f' ({help_new})' if help_new else ''}",
-             "activity": ":material/monitoring: Surveys Activity",
              "reports": f":material/auto_awesome: Teacher Reports{f' ({ready})' if ready else ''}"}
     if st.session_state.get("nc_tab_pick") not in TABS:
-        st.session_state["nc_tab_pick"] = "activity"
+        st.session_state["nc_tab_pick"] = "reports"
     with st.container(key="nc_tab"):
         tab = st.segmented_control("Notification Center", TABS, format_func=names.get,
                                    key="nc_tab_pick", label_visibility="collapsed")
     st.write("")
-    {"pw": _password_panel, "help": _help_panel, "activity": _activity_panel,
-     "reports": _reports_panel}[tab or "activity"]()
+    {"pw": _password_panel, "help": _help_panel, "reports": _reports_panel}[tab or "reports"]()
