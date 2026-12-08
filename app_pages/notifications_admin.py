@@ -284,7 +284,9 @@ def _password_panel():
                 pw_reject_dialog(r)
             if a[3].button(":material/mail:", key=f"pwm_{r['id']}", help="Send message", disabled=not alive):
                 message_dialog([(r["role"], r["person_id"])], r["name"], "About your password request",
-                               "Password Request Response", f"pwmsg_{r['id']}")
+                               "Password Request Response", f"pwmsg_{r['id']}",
+                               after=(lambda rid=r["id"]: set_password_request_status(rid, "completed"))
+                               if r["status"] == "approved" else None)  # told about the new password -> Completed
             if a[4].button(":material/task_alt:", key=f"pwc_{r['id']}", help="Mark as completed",
                            disabled=r["status"] != "approved"):
                 try:
