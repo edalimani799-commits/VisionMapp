@@ -332,8 +332,10 @@ def help_dialog(h):
             pass
     text, colour = HELP_BADGE[h["status"]]
     answers = linked_answers("help", h["id"])
-    st.markdown(f"**{html.escape(h['title'] or h['category'])}** &nbsp;{badge(text, colour)}", unsafe_allow_html=True)
     edited = h.get("edited_at") and str(h["edited_at"]) not in ("", "nan", "None")
+    st.markdown(f"**{html.escape(h['title'] or h['category'])}** &nbsp;{badge(text, colour)}"
+                + (f" &nbsp;{badge('✎ EDITED BY THE STUDENT', 'grey')}" if edited else ""),
+                unsafe_allow_html=True)  # 8 Dec: the Edited mark lives in the window, not in the table
     st.markdown(_kv([("Student", f"{h['student']} · {h['class']}"), ("Sent to", h.get("sent_to", "")),
                      ("Category", h["category"]), ("Priority", h["priority"]),
                      ("Submitted", str(h["created_on"])[:16]),
@@ -356,16 +358,8 @@ def help_dialog(h):
             st.rerun()
         except NotAllowed as problem:
             st.error(str(problem))
-    if is_answered("help", h["id"]):  # 8 Dec: one question -> one answer, no chatting
-        st.caption("✓ This request has already been answered. Each request gets one answer; the student can send "
-                   "a new request for a new question.")
-    elif h["status"] == "closed":
-        st.caption("This request is closed.")
-    else:
-        with st.expander(":material/reply: Respond to the student", expanded=False):
-            st.caption("You can answer once. After sending, the status becomes “Resolved” by itself.")
-            _compose([("student", h["student_id"])], h["student"], f"About your help request ({h['category']})",
-                     "Help Request Response", f"hmsg_{h['id']}", related=("help", h["id"]))
+    st.caption("✓ Answered: each request gets one answer." if is_answered("help", h["id"]) else
+               "To answer, use the ✉ icon in the table (one answer per request; the status then becomes Resolved).")
 
 
 def _help_panel():
@@ -426,10 +420,7 @@ def _help_panel():
                           unsafe_allow_html=True)  # the text itself opens with the eye icon
             c[4].markdown(f"<span style='font-size:.85rem'>{h['created_on']}</span>", unsafe_allow_html=True)
             c[5].markdown(badge(h["priority"].upper(), PRIO_BADGE[h["priority"]]), unsafe_allow_html=True)
-            c[6].markdown(badge(*HELP_BADGE[h["status"]])
-                          + (f"<div class='vm-small'>✎ Edited</div>"
-                             if h.get("edited_at") and str(h["edited_at"]) not in ("", "nan", "None") else ""),
-                          unsafe_allow_html=True)
+            c[6].markdown(badge(*HELP_BADGE[h["status"]]), unsafe_allow_html=True)  # Edited: shown in the window
             a = c[7].columns(4)
             if a[0].button(":material/visibility:", key=f"hv_{h['id']}", help="View the request / update status"):
                 help_dialog(h)
