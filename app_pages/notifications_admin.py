@@ -78,6 +78,25 @@ CSS = _html(f"""
 """)
 
 
+def question_and_answers(question, corner, answers, empty="No answer yet."):
+    """The same chat-style window part in every panel: the question with its status in the top-right corner,
+    then every answer oldest first; "Edited" / "Read" at the bottom of each box (like WhatsApp)."""
+    st.markdown(f"<div class='vm-desc vm-qbox'><span class='vm-corner'>{corner}</span>{html.escape(question)}</div>",
+                unsafe_allow_html=True)
+    answers = sorted([a for a in answers if not str(a.get("title", "")).startswith("Status update:")],
+                     key=lambda a: a["created_at"])
+    st.markdown("**Answers**")
+    if not answers:
+        st.caption(empty)
+    for r in answers:
+        who = f"{r.get('sender') or 'School Admin'} ({'Teacher' if r.get('sender_role') == 'teacher' else 'School Administrator'})"
+        foot = " · ".join(x for x in [f"✎ Edited {str(r['edited_at'])[11:16]}" if r.get("edited_at") else "",
+                                      "✓ Read" if r.get("is_read") else "Not read yet"] if x)
+        st.markdown(f"<div class='vm-msg unread'><div class='top'><span><b>{html.escape(who)}</b></span>"
+                    f"<span>{r['created_at'][:16]}</span></div><div class='pv' style='white-space:pre-wrap'>"
+                    f"{html.escape(r['body'])}</div><div class='ft'>{foot}</div></div>", unsafe_allow_html=True)
+
+
 def _guard():
     if not st.session_state.get("host_ok"):
         st.error("Only the Admin can open this page.")
@@ -321,16 +340,7 @@ def help_dialog(h):
                      ("Edited by the student", str(h["edited_at"])[:16] if edited else "—")]),
                 unsafe_allow_html=True)
     st.markdown("**Student's question**")
-    st.markdown(f"<div class='vm-desc'>{html.escape(h['description'] or 'No description provided.')}</div>",
-                unsafe_allow_html=True)
-    st.markdown("**Answers**")
-    if not answers:
-        st.caption("No answer yet.")
-    for r in answers:
-        who = f"{r['sender'] or 'School Admin'} ({'Teacher' if r['sender_role'] == 'teacher' else 'School Administrator'})"
-        st.markdown(f"<div class='vm-msg unread'><div class='top'><span><b>{html.escape(who)}</b></span>"
-                    f"<span>Answered {r['created_at'][:16]}</span></div><div class='pv' style='white-space:pre-wrap'>"
-                    f"{html.escape(r['body'])}</div></div>", unsafe_allow_html=True)
+    question_and_answers(h["description"] or "No description provided.", badge(text, colour), answers)
     st.caption("🔒 Only the request is shown here. The student's survey answers stay anonymous.")
     st.divider()
     st.markdown("**Update status**")

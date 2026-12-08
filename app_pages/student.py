@@ -21,6 +21,7 @@ from utils.config import (
     DEFAULT_QUESTIONS, MAX_ANSWER_CHARS, QUESTION_BANK, RESPONSE_COLS, RESPONSES_FILE, STUDENTS_FILE, STUDENT_COLS,
     SUBJECTS, SURVEYS_FILE, SURVEY_COLS,
 )
+from utils.notifications import DELETED_NOTE
 from utils.notifications import delete_admin_message, edit_admin_message, message_admin, my_admin_messages
 from utils.notifications import HELP_CATEGORIES, PRIORITIES, ask_for_help, mark_all_read, mark_message_read, \
     messages_for, request_password, student_cancel_help, student_edit_help, student_teachers
@@ -781,45 +782,34 @@ def _msg_label(m, helps=()):
     return "Teacher message" if m.get("sender_role") == "teacher" else "Message · Admin"
 
 
-def _answers_block(answers, side):
-    """The answers, in the same cards as the Help Request window."""
-    st.markdown("**Answers**")
+def _is_status_note(m):
+    """The short automatic 'Status update' messages: shown as a badge in the corner, never as an answer card."""
+    return str(m.get("title", "")).startswith("Status update:")
+
+
+def _question_box(text, corner=""):
+    """The student's question, with the current status in the top-right corner of the box (like a chat app)."""
+    st.markdown(f"<div class='vm-desc vm-qbox'><span class='vm-corner'>{corner}</span>{html.escape(text)}</div>",
+                unsafe_allow_html=True)
+
+
+def _answers_block(answers, side, heading="Answers"):
+    """All answers to one question, oldest at the top and newest at the bottom (like WhatsApp).
+    'Edited' is written at the bottom of the box, not inside the text."""
+    answers = sorted([a for a in answers if not _is_status_note(a)], key=lambda a: a["created_at"])
+    st.markdown(f"**{heading}**")
     if not answers:
         who = "your teacher" if side == "teacher" else "the School Administration"
         st.caption(f"No answer yet. You will get a message when {who} answers.")
     for r in answers:
         who = f"{r.get('sender') or 'School Admin'} ({'Teacher' if r.get('sender_role') == 'teacher' else 'School Administrator'})"
+        gone = bool(r.get("deleted"))
+        body = DELETED_NOTE if gone else r["body"]
+        foot = ("✕ Deleted" if gone else f"✎ Edited {str(r['edited_at'])[11:16]}" if r.get("edited_at") else "")
         st.markdown(f"<div class='vm-msg unread'><div class='top'><span><b>{html.escape(who)}</b></span>"
-                    f"<span>Answered {r['created_at'][:16]}</span></div><div class='pv' style='white-space:pre-wrap'>"
-                    f"{html.escape(r['body'])}</div></div>", unsafe_allow_html=True)
-
-
-@st.dialog("Message", width="large")
-def message_dialog(m, me_id, helps):
-    name, role = _sender(m)
-    label = _msg_label(m, helps)
-    st.markdown(f"**{html.escape(m['title'])}** &nbsp;{badge(label.upper(), 'blue')}", unsafe_allow_html=True)
-    h = _related_help(m, helps)
-    q = None
-    if m.get("related_type") == "inbox":
-        q = next((x for x in my_admin_messages("student", me_id) if x["id"] == m.get("related_id")), None)
-    about = (f"Help request: {h['title']}" if h else f"My message: {q['title']}" if q else
-             m.get("category") or "Message")
-    st.markdown(_kv([("Sent by", f"{name} ({role})"), ("Received", m["created_at"][:16]), ("About", about),
-                     ("Category", m.get("category") or "Message"),
-                     ("Your question sent", (str(h["created_on"])[:16] if h else q["created_at"][:16] if q else "—")),
-                     ("Status", "Read")]), unsafe_allow_html=True)
-    if h or q:  # what the student asked, then the answer: never mixed in one box
-        st.markdown("**Your question**")
-        st.markdown(f"<div class='vm-desc'>{html.escape(h['description'] if h else q['body'])}</div>",
+                    f"<span>{r['created_at'][:16]}</span></div><div class='pv' style='white-space:pre-wrap'>"
+                    f"{html.escape(body)}</div>" + (f"<div class='ft'>{foot}</div>" if foot else "") + "</div>",
                     unsafe_allow_html=True)
-        _answers_block([m], m.get("sender_role") or "admin")
-    else:
-        st.markdown("**Message**")
-        st.markdown(f"<div class='vm-desc'>{html.escape(m['body'])}</div>", unsafe_allow_html=True)
-    st.caption("To ask something, use Help Request or “Write to the School Administration”.")
-    if not m["is_read"]:
-        mark_message_read(m["id"], "student", me_id)
 
 
 @st.dialog("Write to the School Administration", width="large")
@@ -866,19 +856,19 @@ def messages_page(me, msgs):
         q = f[0].text_input("Search", placeholder="Sender or subject…", key="sm_q")
         show = f[1].selectbox("Show", ["All Messages", "Unread", "Read", "Replies", "Teacher Messages"],
                               key="sm_show")
-    rows = msgs
-    if q:
-        rows = [m for m in rows if q.lower() in f"{m['title']} {_sender(m)[0]}".lower()]
-    rows = [m for m in rows if show == "All Messages" or (show == "Unread" and not m["is_read"]) or
-            (show == "Read" and m["is_read"]) or
-            (show == "Teacher Messages" and _msg_label(m) == "Teacher message") or
-            (show == "Replies" and _msg_label(m).startswith("Reply"))]
     helps = student_help_requests(me["_id"])
+    mine = my_admin_messages("student", me["_id"])
+    rows = _threads(msgs, helps, mine)  # one row per question: all answers to it are in the same window
+    if q:
+        rows = [t for t in rows if q.lower() in f"{t['title']} {t['sender']}".lower()]
+    rows = [t for t in rows if show == "All Messages" or (show == "Unread" and not t["is_read"]) or
+            (show == "Read" and t["is_read"]) or
+            (show == "Teacher Messages" and t["label"] == "Teacher message") or
+            (show == "Replies" and t["label"].startswith("Reply"))]
     with st.container(border=True):  # each table in its own framed panel (like the Admin Inbox)
         st.markdown(_h("clock", "History of messages"), unsafe_allow_html=True)
         _msg_table(me, rows, msgs, helps)
 
-    mine = my_admin_messages("student", me["_id"])
     with st.container(border=True):
         st.markdown(_h("message", "Messages I sent to the School Administration"), unsafe_allow_html=True)
         st.caption("You can change or delete a message only until the School Administration has read it.")
@@ -943,13 +933,69 @@ def delete_sent_dialog(me, m):
             st.error(str(problem))
 
 
+def _threads(msgs, helps, mine):
+    """Groups the messages like a chat app: every answer to the same question (help request or message to the
+    School Administration) is one row; other messages stay one row each. Newest conversation first."""
+    groups = {}
+    for m in msgs:
+        h = _related_help(m, helps)
+        if h:
+            key, title, extra = f"h{h['id']}", h["title"], {"help": h}
+        elif m.get("related_type") == "inbox":
+            q = next((x for x in mine if x["id"] == m.get("related_id")), None)
+            key, title, extra = f"i{m.get('related_id')}", (q["title"] if q else m["title"]), {"q": q}
+        else:
+            key, title, extra = f"m{m['id']}", m["title"], {}
+        t = groups.setdefault(key, {"id": key, "title": title, "msgs": [], **extra})
+        t["msgs"].append(m)
+    out = []
+    for t in groups.values():
+        t["msgs"].sort(key=lambda m: m["created_at"])
+        real = [m for m in t["msgs"] if not _is_status_note(m)] or t["msgs"]
+        last = real[-1]
+        name, role = _sender(last)
+        t.update(created_at=max(m["created_at"] for m in t["msgs"]), is_read=all(m["is_read"] for m in t["msgs"]),
+                 sender=name, role=role, body=last["body"], edited_at=next((m["edited_at"] for m in real
+                                                                             if m.get("edited_at")), None),
+                 deleted=all(m.get("deleted") for m in real),
+                 label=_msg_label(last, helps) if not (t.get("help") or t.get("q")) else
+                 ("Reply · Teacher" if last.get("sender_role") == "teacher" else "Reply · Admin"))
+        out.append(t)
+    return sorted(out, key=lambda t: t["created_at"], reverse=True)
+
+
 def _msg_table(me, rows, msgs, helps):
     _table("stmsg", rows, ["Subject", "Type", "Sent by", "Received", "Status"],
-           lambda m: [_subject_cell(m), badge(_msg_label(m, helps).upper(), "blue"),
-                      _small(_sender(m)[0]), _small(m["created_at"][:16]),
-                      _status_badge(m["is_read"], m)],
-           lambda m: message_dialog(m, me["_id"], helps),
+           lambda t: [_subject_cell(t), badge(t["label"].upper(), "blue"), _small(t["sender"]),
+                      _small(t["created_at"][:16]), _status_badge(t["is_read"], t)],
+           lambda t: thread_dialog(t, me["_id"]),
            "No messages yet." if not msgs else "No messages match these filters.")
+
+
+@st.dialog("Message", width="large")
+def thread_dialog(t, me_id):
+    """One conversation: the student's question (status in the corner) and every answer, oldest first."""
+    h, q = t.get("help"), t.get("q")
+    st.markdown(f"**{html.escape(t['title'])}** &nbsp;{badge(t['label'].upper(), 'blue')}", unsafe_allow_html=True)
+    real = [m for m in t["msgs"] if not _is_status_note(m)]
+    about = (f"Help request · {h['category']}" if h else "My message to the School Administration" if q else
+             t["msgs"][-1].get("category") or "Message")
+    st.markdown(_kv([("Sent by", f"{t['sender']} ({t['role']})"), ("Last message", t["created_at"][:16]),
+                     ("About", about), ("Answers", len(real) if (h or q) else "—")]), unsafe_allow_html=True)
+    if h:
+        st.markdown("**Your question**")
+        _question_box(h["description"], badge(*HELP_BADGE[h["status"]]))
+        _answers_block(t["msgs"], h["to_role"])
+    elif q:
+        st.markdown("**Your question**")
+        _question_box(q["body"], _sent_status(q).split("<div")[0])
+        _answers_block(t["msgs"], "admin")
+    else:
+        _answers_block(t["msgs"], t["msgs"][-1].get("sender_role") or "admin", heading="Message")
+    st.caption("To ask something, use Help Request or “Write to the School Administration”.")
+    for m in t["msgs"]:
+        if not m["is_read"]:
+            mark_message_read(m["id"], "student", me_id)
 
 
 @st.dialog("My message", width="large")
@@ -962,7 +1008,7 @@ def sent_overview_dialog(q, msgs):
                       "Read by the Admin" if q["is_read"] else "Not read yet"),
                      ("Answered", answers[-1]["created_at"][:16] if answers else "—")]), unsafe_allow_html=True)
     st.markdown("**Your question**")
-    st.markdown(f"<div class='vm-desc'>{html.escape(q['body'])}</div>", unsafe_allow_html=True)
+    _question_box(q["body"], _sent_status(q).split("<div")[0])
     _answers_block(answers, "admin")
 
 
@@ -1024,10 +1070,11 @@ def help_overview_dialog(h):
                 unsafe_allow_html=True)
     st.markdown(_kv([("Sent to", h["sent_to"]), ("Category", h["category"]), ("Priority", h["priority"]),
                      ("Submitted", str(h["created_on"])[:16]),
-                     ("Answered", h["responses"][-1]["created_at"][:16] if h["responses"] else "—"),
+                     ("Answered", next((a["created_at"][:16] for a in reversed(h["responses"])
+                                        if not _is_status_note(a)), "—")),
                      ("Status", STUDENT_HELP_LABEL[h["status"]])]), unsafe_allow_html=True)
     st.markdown("**Your question**")
-    st.markdown(f"<div class='vm-desc'>{html.escape(h['description'])}</div>", unsafe_allow_html=True)
+    _question_box(h["description"], badge(*HELP_BADGE[h["status"]]))
     _answers_block(h["responses"], h["to_role"])
     if h["status"] == "waiting":
         st.info("The school is waiting for your answer: use ✏️ Edit to add the missing information.")

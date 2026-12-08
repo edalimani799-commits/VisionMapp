@@ -545,7 +545,8 @@ def linked_answers(kind, item_id):
     conn = get_conn()
     try:
         return [dict(r) for r in conn.execute(
-            "SELECT id, title, body, created_at, sender, sender_role, deleted FROM messages WHERE related_type = ? "
+            "SELECT id, title, body, created_at, sender, sender_role, deleted, edited_at, is_read FROM messages "
+            "WHERE related_type = ? "
             "AND related_id = ? AND deleted = 0 ORDER BY id", (kind, int(item_id)))]
     finally:
         conn.close()

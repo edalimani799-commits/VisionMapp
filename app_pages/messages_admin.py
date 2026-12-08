@@ -13,7 +13,8 @@ import secrets
 import pandas as pd
 import streamlit as st
 
-from app_pages.notifications_admin import CSS, PRIO_BADGE, RECIPIENT_TYPES, ROLE_BADGE, _guard, _head, _kv
+from app_pages.notifications_admin import (CSS, PRIO_BADGE, RECIPIENT_TYPES, ROLE_BADGE, _guard, _head, _kv,
+                                           question_and_answers)
 from utils.config import CLASSES
 from utils.exports import export_buttons, paginate
 from utils.notifications import (
@@ -178,14 +179,8 @@ def view_inbox_dialog(m):
                      ("Status", "Read"), ("Answered", answers[-1]["created_at"][:16] if answers else "—")]),
                 unsafe_allow_html=True)
     st.markdown(f"**{'Student' if m['from_role'] == 'student' else 'Teacher'}'s message**")
-    st.markdown(f"<div class='vm-desc'>{html.escape(m['body'])}</div>", unsafe_allow_html=True)
-    st.markdown("**Answers**")
-    if not answers:
-        st.caption("No answer yet. Use the ✉ icon in the table to answer.")
-    for r in answers:
-        st.markdown(f"<div class='vm-msg unread'><div class='top'><span><b>School Admin (School Administrator)</b>"
-                    f"</span><span>Answered {r['created_at'][:16]}</span></div><div class='pv' "
-                    f"style='white-space:pre-wrap'>{html.escape(r['body'])}</div></div>", unsafe_allow_html=True)
+    question_and_answers(m["body"], badge("✓ READ", "grey"), answers,
+                         empty="No answer yet. Use the ✉ icon in the table to answer.")
 
 
 def _answer(m):

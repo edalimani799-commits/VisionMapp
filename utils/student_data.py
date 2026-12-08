@@ -80,13 +80,15 @@ def student_help_requests(student_id):
             r["sent_to"] = f"Teacher: {r['teacher']}" if r["to_role"] == "teacher" else "School Administrator"
             r["title"] = r["title"] or r["category"]
             r["responses"] = [dict(m) for m in conn.execute(
-                "SELECT id, title, body, created_at, sender, sender_role FROM messages WHERE to_role = 'student' "
+                "SELECT id, title, body, created_at, sender, sender_role, edited_at, deleted, category FROM messages "
+                "WHERE to_role = 'student' "
                 "AND to_id = ? AND related_type = 'help' AND related_id = ? ORDER BY id", (int(student_id), r["id"]))]
             r["response"] = r["responses"][-1] if r["responses"] else None
             out.append(r)
         # 8 Dec: older answers were sent as "Help Request Response" without a link to the request.
         # Such an answer belongs to the newest request to the same side (Admin) made before the answer.
-        loose = conn.execute("SELECT id, title, body, created_at, sender, sender_role FROM messages "
+        loose = conn.execute("SELECT id, title, body, created_at, sender, sender_role, edited_at, deleted, category "
+                             "FROM messages "
                              "WHERE to_role = 'student' AND to_id = ? AND category = 'Help Request Response' "
                              "AND related_type IS NULL ORDER BY id", (int(student_id),)).fetchall()
         for m in loose:

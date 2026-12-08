@@ -150,6 +150,9 @@ def apply_styles():
     .vm-msg .top {{ display:flex; justify-content:space-between; gap:8px; flex-wrap:wrap; font-size:.78rem; color:#6B7488; }}
     .vm-msg b {{ color:var(--vm-navy); }}
     .vm-msg .pv {{ font-size:.86rem; color:#3B4457; margin-top:4px; }}
+    .vm-msg .ft {{ text-align:right; font-size:.72rem; color:#6B7488; margin-top:6px; font-style:italic; }}
+    .vm-qbox {{ position:relative; padding-top:30px !important; }}
+    .vm-qbox .vm-corner {{ position:absolute; top:8px; right:10px; font-style:normal; }}
 
     /* ---------- tables made of Streamlit rows (they can hold buttons) ---------- */
     [class*="st-key-vm_thead"] {{ background:var(--vm-navy); border-radius:10px 10px 0 0; padding:10px 14px 2px 14px; margin-bottom:-14px; }}
