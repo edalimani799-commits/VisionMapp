@@ -699,6 +699,16 @@ def update_survey(survey_id, title, topic, classes, questions, deadline, actor="
     _run(action)
 
 
+def survey_is_active(survey_id):
+    """True while students can answer the survey (published and the deadline has not passed)."""
+    conn = get_conn()
+    try:
+        sv = _survey(conn, survey_id)
+        return survey_state(sv) == "open"
+    finally:
+        conn.close()
+
+
 def delete_survey(survey_id, actor="host"):
     """Permanently deletes an ARCHIVED survey with its responses, reports and AI analyses."""
     require_host()

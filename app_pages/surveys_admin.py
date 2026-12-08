@@ -36,8 +36,8 @@ from utils.storage import (
     bank_question_used, class_sizes, class_subject_teachers, close_survey, completions_by_survey_class,
     delete_autosave, delete_survey, duplicate_survey, latest_insights, load_data, log_answers_view, publish_survey,
     reopen_survey, restore_survey, save_bank_question, save_data, save_insight, set_bank_question_active,
-    set_setting, set_survey_owner, survey_delete_summary, survey_response_counts, survey_responses, survey_state,
-    update_survey,
+    set_setting, set_survey_owner, survey_delete_summary, survey_is_active, survey_response_counts, survey_responses,
+    survey_state, update_survey,
 )
 from utils.styles import plural, BLUE, GREEN, NAVY, ORANGE, PINK, PURPLE, RED, _html, badge, page_title, stat_cards, svg_icon, \
     status_tabs
@@ -397,7 +397,9 @@ def delete_dialog(r):
         st.rerun()
     if c2.button("Delete permanently", type="primary", use_container_width=True, disabled=not ok, key=f"delyes_{sid}"):
         def both():
-            if r["state"] not in ("archived", "draft"):
+            if survey_is_active(sid):  # checked on the server again
+                raise NotAllowed("This survey is active and students may be answering it. Close it first.")
+            if r["state"] != "archived":
                 archive_survey(sid)
             delete_survey(sid)
         if st.session_state.get("sv_id") == sid:
@@ -515,7 +517,10 @@ def _row_actions(r, cell):
     if a[4].button(":material/edit:", key=f"sv_ed_{sid}", help=why, disabled=not can_edit):
         _open_builder(r)
         st.rerun()
-    if a[5].button(":material/delete:", key=f"sv_de_{sid}", help="Delete permanently"):
+    live = state == "open"  # 8 Dec: students may be answering right now
+    if a[5].button(":material/delete:", key=f"sv_de_{sid}", disabled=live,
+                   help="Locked: this survey is active and students may be answering it. Close it first, then you "
+                        "can delete it." if live else "Delete permanently"):
         delete_dialog(r)
 
 
@@ -1207,7 +1212,10 @@ def detail_view(sid):
                     c[3].markdown(f"<b style='color:{ORANGE if row['Not answered'] else '#6B7489'}'>{row['Not answered']}</b>",
                                   unsafe_allow_html=True)
                     c[4].markdown(_progress(row["Answered"], row["Students"]), unsafe_allow_html=True)
-        if r["state"] != "draft":
+        if r["state"] == "open":
+            st.warning(":material/lock: This survey is active: students may be answering it right now, so it cannot "
+                       "be edited or deleted. Close it first if it must be removed.")
+        elif r["state"] != "draft":
             st.caption(":material/lock: This survey was sent to students, so its questions and settings can no longer "
                        "be edited. Only Draft surveys can be edited.")
         st.markdown("**:material/help: Questions**")
