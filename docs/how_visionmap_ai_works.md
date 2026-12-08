@@ -107,6 +107,8 @@ student sends a new request. There is no "Waiting for response" status any more.
 - Messages has three tabs: Inbox, Inbox History (all messages received) and Sent Messages.
 - The **Student panel** works the same way: Notifications, Messages (Inbox · History · Sent Messages) and Help Request
   each have Inbox and History, with the same Period and Sort by menus.
+- The **Teacher panel** too: Notifications, Messages (Inbox · History · Sent Messages) and Help Requests. A teacher can
+  change or delete a message to students only until a student has read it.
 
 **Teacher reports and password requests** change status by themselves:
 
