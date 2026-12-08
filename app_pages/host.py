@@ -6,7 +6,7 @@ import plotly.graph_objects as go
 import hmac
 import time
 from utils.database import ACADEMIC_YEAR, get_conn
-from utils.styles import BRAND, apply_dark_mode, school_name, plural, badge, menu_title, page_title, stat_cards, status_tabs, topbar, welcome_banner
+from utils.styles import BRAND, apply_dark_mode, dark_mode_button, school_name, plural, badge, menu_title, page_title, stat_cards, status_tabs, topbar, welcome_banner
 
 from reports import show_reports, teacher_pdf
 from utils.mailer import MailUnavailable, mail_ready, send_report, valid_email
@@ -278,8 +278,7 @@ def host_page():
     from utils import auto_ai
     auto_ai.kick()  # analyses out-of-date surveys in the background (only when the answers changed)
     dark = get_setting("admin_theme", "light") == "dark"   # the Admin's choice is saved in the database
-    st.sidebar.markdown("<br>", unsafe_allow_html=True)
-    if st.sidebar.button("Light mode" if dark else "Dark mode", key="admin_dark_btn"):  # same style as Log out
+    if dark_mode_button(dark, "admin_dark_btn"):  # shared with the Student panel, same style as Log out
         set_setting("admin_theme", "light" if dark else "dark")
         st.rerun()
     if dark:

@@ -265,12 +265,20 @@ def status_tabs(steps):
 # strongly coloured (number cards, banners, table headers, avatars, pictures) are inverted a second time, so they
 # look exactly as in light mode. The same rule covers pop-up windows, drop-down lists and charts, so no page can
 # keep dark text on a dark background. The sidebar is already dark and stays as it is.
+# ONE dark mode for every panel (Admin, Student; 8 Dec). The light page is turned dark with a 93 % inversion:
+# white #FFFFFF becomes #121212 (background), dark text #172033 becomes about #E6E8EC (text), so normal text keeps far
+# more than 4.5:1 contrast. Coloured blocks (cards, badges in headers, pictures) are inverted back so their colours stay.
 _DARK_CSS = """
 <style>
+:root { color-scheme: dark; --vm-dark-bg:#121212; --vm-dark-text:#EDEDED; }
+html, body, [data-testid="stApp"], [data-testid="stAppViewContainer"] { background:var(--vm-dark-bg) !important; }
 [data-testid="stMain"], [data-testid="stHeader"], div[role="dialog"], [data-baseweb="popover"], [data-testid="stToast"] {
-  filter: invert(1) hue-rotate(180deg); }
+  filter: invert(.93) hue-rotate(180deg); }
 [data-testid="stMain"] { background:#FFFFFF; }
-:is([data-testid="stMain"], div[role="dialog"]) :is(.vm-stat, .vm-welcome, .vm-step, .vm-code, .vm-ab-hero, .vm-hero,
+:is([data-testid="stMain"], div[role="dialog"]) :is(input, textarea)::placeholder { color:#6B7489 !important; opacity:1; }
+:is([data-testid="stMain"], div[role="dialog"]) :is(button, input, textarea, [role="tab"]):focus-visible {
+  outline:3px solid #5B3CC4 !important; outline-offset:2px; }
+:is([data-testid="stMain"], div[role="dialog"]) :is(.vm-stat, .vm-welcome, .vm-step, .vm-code, .vm-hello, .vm-hero-ai, .vm-ab-hero, .vm-hero,
   .vm-pt-icon, .vm-avatar-sm, .vm-sv-av, .vm-uo-av, .vm-st-av, .vm-ins-i, .vm-as-h span, .vm-set-h span, .vm-ab-h span,
   .vm-st-h span, .vm-profile-card .av, [class*="st-key-vm_thead"], .vm-gridt th, .vm-logt th, .vm-table th, img, video) {
   filter: invert(1) hue-rotate(180deg); }
@@ -280,6 +288,12 @@ _DARK_CSS = """
 
 def apply_dark_mode():
     st.markdown(_DARK_CSS, unsafe_allow_html=True)
+
+
+def dark_mode_button(dark, key):
+    """The same Dark mode / Light mode button in every panel, placed and styled like Log out. True when clicked."""
+    st.sidebar.markdown("<br>", unsafe_allow_html=True)
+    return st.sidebar.button("☀ Light mode" if dark else "☾ Dark mode", key=key)
 
 
 def filter_tabs(key, steps, default=None):

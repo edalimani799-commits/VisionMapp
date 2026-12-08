@@ -413,6 +413,26 @@ def update_answers(code_hash, answers):
         conn.close()
 
 
+def student_theme(student_id):
+    """'light' or 'dark': the student's own choice."""
+    conn = get_conn()
+    try:
+        row = conn.execute("SELECT theme FROM students WHERE id = ?", (int(student_id),)).fetchone()
+        return (row["theme"] if row else "light") or "light"
+    finally:
+        conn.close()
+
+
+def set_student_theme(student_id, theme):
+    """Saves the logged-in student's own Light / Dark mode choice (the panel passes the student's own id)."""
+    if theme not in ("light", "dark"):
+        raise NotAllowed("Unknown theme.")
+
+    def action(conn):
+        conn.execute("UPDATE students SET theme = ? WHERE id = ?", (theme, int(student_id)))
+    _run(action)
+
+
 def session_ok(row, saved_version):
     """A login stays valid only while the account is active and the password was not changed."""
     return row.get("active", "yes") != "no" and str(row.get("session_version", "")) == str(saved_version)

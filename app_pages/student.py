@@ -25,11 +25,11 @@ from utils.notifications import message_admin, my_admin_messages
 from utils.notifications import HELP_CATEGORIES, PRIORITIES, ask_for_help, mark_all_read, mark_message_read, \
     messages_for, request_password, student_cancel_help, student_edit_help, student_teachers
 from utils.storage import AlreadySubmitted, NotAllowed, SurveyNotAvailable, load_data, school_info, session_ok, \
-    submit_survey, update_answers
+    set_student_theme, student_theme, submit_survey, update_answers
 from utils.student_data import student_help_requests, student_password_requests, student_profile, student_surveys
 from utils.vault import make_key, read_code, save_code
 from utils.styles import BLUE, GREEN, NAVY, ORANGE, PURPLE, RED, _html, badge, menu_title, page_title, plural, \
-    stat_cards, status_tabs, svg_icon, topbar
+    apply_dark_mode, dark_mode_button, stat_cards, status_tabs, svg_icon, topbar
 
 PAGES = ["Dashboard", "My Surveys", "Notifications", "Messages", "Help Request", "My Account"]
 ICONS = {"Dashboard": ":material/dashboard:", "My Surveys": ":material/assignment:",
@@ -1077,6 +1077,12 @@ def student_page():
     notes = [m for m in everything if is_announcement(m)]        # school announcements → Notifications
     msgs = [m for m in everything if not is_announcement(m)]     # teachers + help request answers → Messages
     page = student_menu(sum(1 for m in notes if not m["is_read"]), sum(1 for m in msgs if not m["is_read"]))
+    dark = student_theme(me["_id"]) == "dark"  # each student's own choice, saved in the database
+    if dark_mode_button(dark, "student_dark_btn"):  # the same button as in the Admin panel, styled like Log out
+        set_student_theme(me["_id"], "light" if dark else "dark")
+        st.rerun()
+    if dark:
+        apply_dark_mode()
     topbar(page, f"{prof['first_name']} {prof['last_name']}")
     if page == "Dashboard":
         cards = [{"when": m["created_at"][:16], "title": m["title"], "text": m["body"][:110],
