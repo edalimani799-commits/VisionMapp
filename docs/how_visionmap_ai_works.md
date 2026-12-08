@@ -52,6 +52,34 @@ Passwords are stored as salted **PBKDF2** hashes.
   - the messages students and teachers write to the School Administration (Messages → Inbox).
 - A help request deleted by a student also disappears for the Admin and the teacher.
 
+## 3b. Editing and deleting: who sees what
+
+**Help requests**
+
+| Action | What the other side sees |
+|---|---|
+| A student edits a request (only while New, In progress or Waiting) | The Admin or teacher sees **"✎ Edited"** and the time. The New counter does not go up. |
+| A student deletes a request (only while New, In progress or Waiting) | It disappears for the Admin and the teacher. |
+| Resolved / Closed request | Locked: nobody edits or deletes it. It stays in the history. |
+| The Admin or teacher changes the status | The student gets a short message linked to the request: "Your help request … is now Resolved." |
+
+**Messages from the Admin**
+
+| Action | What students, teachers and parents see |
+|---|---|
+| The Admin edits a message | It becomes **unread** again and is marked **"✎ Edited"**. |
+| The Admin deletes a message | The text disappears. They only see: "This message was deleted by the School Administration." |
+
+**Messages to the School Administration**
+
+| Action | Result |
+|---|---|
+| The writer edits or deletes it | Only until the Admin has read it. The Admin sees **"✎ Edited"**. |
+| The Admin deletes it from the Inbox | The writer sees it as **"Closed by the School Administration"**. |
+
+- All these rules are checked on the server.
+- Important changes are written to the Access Logs, without the message text.
+
 ## 4. Automatic AI analysis
 
 - **The app computes every number. The AI never invents data;** it only explains numbers it is given.
