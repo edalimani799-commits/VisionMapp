@@ -64,11 +64,11 @@ Passwords are stored as salted **PBKDF2** hashes.
 | The student edits it (only while New) | The Admin or teacher sees **"✎ Edited"**. The New counter does not go up. |
 | A student deletes a request (only while New) | It disappears for the Admin and the teacher. |
 | In Progress / Resolved / Closed request | Locked: the student cannot edit or delete it. It stays in the history. |
+| The Admin or teacher changes the status | The student gets a short message linked to the request: "Your help request … is now Resolved." |
 
 **One question, one answer** (like My Educare): each help request and each message to the School Administration gets
 **one** answer. After that the answer icon is locked (the server refuses a second answer). For a new question the
 student sends a new request. There is no "Waiting for response" status any more.
-| The Admin or teacher changes the status | The student gets a short message linked to the request: "Your help request … is now Resolved." |
 
 **Messages from the Admin**
 
