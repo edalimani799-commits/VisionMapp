@@ -67,6 +67,8 @@ def compose_dialog():
         people, label = recipients(kind)
         c2.markdown("<div style='height:28px'></div>", unsafe_allow_html=True)
     c2.markdown(badge(plural(len(people), "recipient").upper(), "green" if people else "grey"), unsafe_allow_html=True)
+    if st.session_state.get("sm_related"):
+        st.caption(":material/reply: This is a reply: the person sees their question and your answer side by side.")
     c3, c4 = st.columns(2)
     cat = c3.selectbox("Message category *", MESSAGE_CATEGORIES, key="sm_cat")
     prio = c4.selectbox("Message priority", PRIORITIES, index=1, key="sm_prio")
@@ -83,7 +85,8 @@ def compose_dialog():
         if used:
             return
         try:
-            n = send_messages(people, label, title, body, cat, prio)
+            related = st.session_state.get("sm_related")  # ("inbox", id): the student sees question + reply together
+            n = send_messages(people, label, title, body, cat, prio, related=related)
             st.session_state.setdefault("sm_used", set()).add(nonce)
             _clear_compose()
             _done(f"Message sent to {plural(n, 'person')} ({label}).")
@@ -92,7 +95,7 @@ def compose_dialog():
 
 
 def _clear_compose():
-    for k in ("sm_title", "sm_body", "sm_pick", "sm_sel", "sm_nonce"):
+    for k in ("sm_title", "sm_body", "sm_pick", "sm_sel", "sm_nonce", "sm_related"):
         st.session_state.pop(k, None)
 
 
@@ -162,6 +165,7 @@ def view_inbox_dialog(m):
         st.session_state["sm_type"] = "One student" if m["from_role"] == "student" else "One teacher"
         st.session_state["sm_pick"] = int(m["from_id"])
         st.session_state["sm_title"] = f"Re: {m['title']}"[:120]
+        st.session_state["sm_related"] = ("inbox", int(m["id"]))
         st.session_state["msg_open_compose"] = True
         st.rerun()
 
