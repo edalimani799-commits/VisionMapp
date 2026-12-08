@@ -373,7 +373,8 @@ def write_admin_dialog(my_row):
 @st.dialog("Message", width="large")
 def conversation_dialog(tid, q):
     """My question to the school + the answer(s): the same layout as the Admin and Student windows."""
-    answers = teacher_admin_answers(tid, q["id"])
+    qid = q.get("qid", q["id"])  # in the Sent table "id" is the row key, "qid" the real message number
+    answers = teacher_admin_answers(tid, qid)
     corner = badge("↩ ANSWERED", "grey") if answers else badge("✓ READ BY ADMIN", "grey") if q["is_read"] \
         else badge("● NOT READ YET", "blue")
     st.markdown(f"**{html.escape(q['title'])}** &nbsp;{corner}"
@@ -419,7 +420,7 @@ def edit_sent_dialog(tid, m):
     if b2.button(":material/save: Save changes", type="primary", use_container_width=True, key=f"tes_s_{m['batch']}"):
         try:
             if m.get("kind") == "admin":
-                edit_admin_message("teacher", tid, m["id"], title, body)
+                edit_admin_message("teacher", tid, m["qid"], title, body)
             else:
                 teacher_edit_message(tid, m["batch"], title, body)  # checked again on the server
             st.session_state["teacher_msg"] = "Your message was updated."
@@ -438,7 +439,7 @@ def delete_sent_dialog(tid, m):
     if b2.button(":material/delete: Delete", type="primary", use_container_width=True, key=f"tds_d_{m['batch']}"):
         try:
             if m.get("kind") == "admin":
-                delete_admin_message("teacher", tid, m["id"])
+                delete_admin_message("teacher", tid, m["qid"])
             else:
                 teacher_delete_message(tid, m["batch"])
             st.session_state["teacher_msg"] = "Your message was deleted."
@@ -451,7 +452,7 @@ def _sent_rows(tid):
     """My messages to students and my messages to the School Administration, in one list."""
     rows = [{**m, "kind": "students", "to": m["batch_label"] or "Students"} for m in teacher_sent_messages(tid)]
     for q in my_admin_messages("teacher", tid):
-        rows.append({**q, "kind": "admin", "batch": f"a{q['id']}", "to": "School Administration",
+        rows.append({**q, "kind": "admin", "qid": q["id"], "batch": f"a{q['id']}", "to": "School Administration",
                      "batch_label": "School Administration", "sent": 1, "read": int(q["is_read"] or 0),
                      "deleted": 1 if q.get("deleted") == 2 else 0, "category": "Message to the school"})
     return rows
