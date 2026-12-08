@@ -68,7 +68,7 @@ FLOW = [
     (BLUE, "Share the link", "Students open it on their phone, for example from the class WhatsApp group."),
     (GREEN, "Answer anonymously", "Students answer. Their answers are saved without their name."),
     (ORANGE, "The app calculates", "Percentages and charts are calculated by the app from the real answers."),
-    (PINK, "The AI explains", "Automatically, about 2 minutes after new answers (and once more when the survey closes), "
+    (PINK, "The AI explains", "Automatically, about every minute while new answers arrive (and once more when the survey closes), "
                               "the AI explains the grouped results: what was understood, what was difficult, ideas."),
     (PURPLE, "The Admin reviews", "The Admin reads the AI report and sends it (Notifications → Teacher Reports)."),
     (BLUE, "The teacher acts", "Only that survey's teacher reads the report inside the app and writes an action plan."),
@@ -124,7 +124,7 @@ PRIVACY = [
 AI_RULES = [
     ("Numbers come from the app", "Every percentage and count is calculated from the database. The AI only explains them."),
     ("Grouped data only", "The AI receives statistics and anonymous written comments of at least 5 responses, never names."),
-    ("Automatic, but never twice", "Analyses run by themselves when new answers have settled. The same answers are "
+    ("Automatic, but never twice", "Analyses run by themselves about every minute while answers arrive. The same answers are "
                                     "never analysed twice, and each analysis shows when it was last updated."),
     ("A human decides", "AI reports reach a teacher only after the Admin has read and sent them. Teachers read them "
                         "in the app (no PDF, no email)."),

@@ -1404,7 +1404,7 @@ def _ai_panel(r, answered, insight, button=True):
         st.caption(f"{insight['model']} · The numbers come from the app; the AI only explains them and can make "
                    "mistakes. Teachers only see an analysis after you send it: Notifications → Teacher Reports.")
     elif button:
-        st.caption("The first analysis is made automatically once the answers have settled.")
+        st.caption("The first analysis is made automatically within about a minute.")
 
 
 def _school_facts():
