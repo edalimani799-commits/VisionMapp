@@ -8,8 +8,6 @@ import time
 from utils.database import ACADEMIC_YEAR, get_conn
 from utils.styles import BRAND, apply_dark_mode, dark_mode_button, school_name, plural, badge, menu_title, page_title, stat_cards, status_tabs, topbar, welcome_banner
 
-from reports import show_reports, teacher_pdf
-from utils.mailer import MailUnavailable, mail_ready, send_report, valid_email
 from utils.auth import hash_password, new_password
 from utils.config import (
     CLASSES, COMPLETION_COLS, COMPLETIONS_FILE, DEFAULT_QUESTIONS,
@@ -22,7 +20,7 @@ from utils.storage import (
     load_demo_data, publish_survey, reopen_survey, restore_survey, save_data, survey_response_counts,
     latest_insights, save_insight, survey_responses, survey_state, update_survey,
     delete_person, deletion_history, deletion_summary, recent_actions, remove_history_name, reset_password,
-    set_teacher_classes, teacher_classes, update_student, log_report_sent,
+    set_teacher_classes, teacher_classes, update_student,
     all_parents, link_parent, parent_link_counts, parents_of, unlink_parent, use_generic_demo_names,
     add_assignment, assignment_counts, assignments_of, remove_assignment,
     academic_year_text, delete_class, load_classes, save_class,
@@ -198,55 +196,6 @@ def history_tab():
             "Action": ACTION_NAMES.get(a["action"], a["action"]),
             "Details": a["details"] or "",
         } for a in actions]), hide_index=True)
-
-
-def teacher_reports():
-    """R1/R2: the Host reviews a teacher's PDF report and sends it to that teacher only."""
-    st.subheader("📧 Teacher reports")
-    st.caption("Each report only contains the anonymous results of that teacher's own classes. "
-               "It is sent only to the email address saved for that teacher.")
-    teachers = load_data(TEACHERS_FILE, TEACHER_COLS)
-    teachers = teachers[teachers["active"] != "no"]
-    if teachers.empty:
-        st.info("No active teachers.")
-        return
-    labels = (teachers["first_name"] + " " + teachers["last_name"] + " (" + teachers["subject"] + ")").tolist()
-    pick = st.selectbox("Teacher", labels, key="report_teacher")
-    t = teachers.iloc[labels.index(pick)]
-    name = f"{t['first_name']} {t['last_name']}"
-
-    responses = load_data(RESPONSES_FILE, RESPONSE_COLS)
-    data = responses[(responses["teacher"] == name) & (responses["class"].isin(teacher_classes(t["_id"])))].copy()
-    if len(data) < 5:
-        st.info("🔒 Fewer than 5 responses for this teacher. No report yet (this protects student privacy).")
-        return
-    data["clarity"] = pd.to_numeric(data["clarity"], errors="coerce")
-    surveys = load_data(SURVEYS_FILE, SURVEY_COLS)
-    saved = latest_insights()
-    insights = [(s["title"], saved[s["survey_id"]]) for _, s in surveys[surveys["teacher"] == name].iloc[::-1].iterrows()
-                if s["survey_id"] in saved]
-    pdf = teacher_pdf(name, t["subject"], "All my classes", data, insights)
-    filename = f"VisionMapAI_{t['last_name']}.pdf".replace(" ", "_")
-
-    st.download_button(":material/download: Download to review", pdf, file_name=filename, mime="application/pdf",
-                       key=f"review_{t['_id']}")
-    st.markdown(f"**Recipient:** {t['email'] or '– no email saved –'}  \n"
-                f"**Contents:** {len(data)} anonymous responses, {len(insights)} AI insight(s)")
-    if not valid_email(t["email"]):
-        st.warning("This teacher has no valid email address. Add it in the Teachers tab.")
-        return
-    if not mail_ready():
-        st.info("📧 Email is not set up yet. Add SMTP_EMAIL and SMTP_APP_PASSWORD to secrets.toml to send reports.")
-        return
-    reviewed = st.checkbox("I have reviewed this report", key=f"reviewed_{t['_id']}")
-    if st.button(f":material/mail: Send to {name}", key=f"send_{t['_id']}", disabled=not reviewed):
-        try:
-            with st.spinner("Sending..."):
-                send_report(t["email"], name, pdf, filename)
-            log_report_sent(t["_id"])
-            st.success(f"✅ The report was sent to {name}.")
-        except MailUnavailable as problem:
-            st.error(f"📧 {problem}")
 
 
 def school_counts():
@@ -1573,15 +1522,6 @@ def classes_section():
 # Notifications (Admin) are in app_pages/notifications_admin.py (Notification Center, 7 Dec)
 
 
-def reports_section():
-    page_title("Reports", "📊")
-    st.caption("School-wide results for each subject, and the teacher reports. For class comparison, trends and "
-               "participation, open Analytics.")
-    show_reports()
-    st.divider()
-    teacher_reports()
-
-
 def history_section():
     history_tab()
 
@@ -1700,13 +1640,13 @@ MENU = {
     "ACCOUNT": ["My Account", "Settings", "About"],
 }
 ICONS = {"Dashboard": ":material/dashboard:", "Analytics": ":material/insights:", "AI Insights": ":material/auto_awesome:",
-         "Reports": ":material/description:", "Students": ":material/school:", "Parents": ":material/family_restroom:",
+         "Students": ":material/school:", "Parents": ":material/family_restroom:",
          "Teachers": ":material/person:", "Classes": ":material/meeting_room:", "Surveys": ":material/assignment:",
          "Notifications": ":material/notifications:", "Messages": ":material/forum:", "Archive": ":material/inventory_2:",
          "Access Logs": ":material/shield:", "My Account": ":material/account_circle:", "About": ":material/info:",
          "Settings": ":material/settings:"}
 SECTIONS = {
-    "Dashboard": dashboard_section, "Analytics": analytics_section, "AI Insights": ai_insights_section, "Reports": reports_section, "Students": students_section,
+    "Dashboard": dashboard_section, "Analytics": analytics_section, "AI Insights": ai_insights_section, "Students": students_section,
     "Parents": parents_section, "Classes": classes_section, "Notifications": notifications_section,
     "Messages": messages_section,
     "Teachers": teachers_section, "Surveys": surveys_section, "Archive": history_section,
