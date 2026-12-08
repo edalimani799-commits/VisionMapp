@@ -19,7 +19,7 @@ from utils.exports import export_buttons, paginate
 from utils.notifications import (
     AI_REPORT, HELP_CATEGORIES, HELP_STATUSES, MESSAGE_CATEGORIES, send_teacher_report,
     teacher_report_rows, PRIORITIES, approve_password_request, batch_recipients,
-    help_requests, linked_answers, mark_report_reviewed, message_history, password_requests, pending_students, recipients, send_messages,
+    help_requests, is_answered, linked_answers, mark_report_reviewed, message_history, password_requests, pending_students, recipients, send_messages,
     set_password_request_status, survey_activity, update_help_request,
 )
 from utils.storage import NotAllowed, all_accounts
@@ -28,9 +28,9 @@ from utils.styles import BLUE, GREEN, NAVY, ORANGE, PURPLE, RED, _html, badge, p
 PW_BADGE = {"pending": ("● PENDING", "blue"), "approved": ("◐ APPROVED", "blue"), "rejected": ("✕ REJECTED", "grey"),
             "completed": ("✓ COMPLETED", "grey")}  # blue = still open, grey = finished (text + sign, never colour only)
 HELP_BADGE = {"new": ("● NEW", "blue"), "in_progress": ("◐ IN PROGRESS", "blue"),
-              "waiting": ("⏳ WAITING", "blue"), "resolved": ("✓ RESOLVED", "grey"),
+              "resolved": ("✓ RESOLVED", "grey"),
               "closed": ("✕ CLOSED", "grey")}  # same blue/grey as the people tables
-HELP_LABEL = {"new": "New", "in_progress": "In Progress", "waiting": "Waiting for Response", "resolved": "Resolved",
+HELP_LABEL = {"new": "New", "in_progress": "In Progress", "resolved": "Resolved",
               "closed": "Closed"}
 PRIO_BADGE = {"High": "red", "Normal": "blue", "Low": "grey"}
 ROLE_BADGE = {"student": "blue", "teacher": "purple", "parent": "pink"}
@@ -356,14 +356,16 @@ def help_dialog(h):
             st.rerun()
         except NotAllowed as problem:
             st.error(str(problem))
-    with st.expander(":material/reply: Respond to the student", expanded=False):
-        st.caption("After sending, the status becomes “Waiting for response” by itself (or stays Resolved / Closed "
-                   "if you chose that above).")
-        _compose([("student", h["student_id"])], h["student"], f"About your help request ({h['category']})",
-                 "Help Request Response", f"hmsg_{h['id']}",
-                 after=lambda: update_help_request(h["id"], "waiting" if status in ("new", "in_progress") else status,
-                                                   prio, notify=False),  # answered -> Waiting for the student
-                 related=("help", h["id"]))
+    if is_answered("help", h["id"]):  # 8 Dec: one question -> one answer, no chatting
+        st.caption("✓ This request has already been answered. Each request gets one answer; the student can send "
+                   "a new request for a new question.")
+    elif h["status"] == "closed":
+        st.caption("This request is closed.")
+    else:
+        with st.expander(":material/reply: Respond to the student", expanded=False):
+            st.caption("You can answer once. After sending, the status becomes “Resolved” by itself.")
+            _compose([("student", h["student_id"])], h["student"], f"About your help request ({h['category']})",
+                     "Help Request Response", f"hmsg_{h['id']}", related=("help", h["id"]))
 
 
 def _help_panel():
@@ -431,11 +433,13 @@ def _help_panel():
             a = c[7].columns(4)
             if a[0].button(":material/visibility:", key=f"hv_{h['id']}", help="View the request / update status"):
                 help_dialog(h)
-            if a[1].button(":material/mail:", key=f"hm_{h['id']}", help="Send message"):
+            done = is_answered("help", h["id"])
+            if a[1].button(":material/mail:", key=f"hm_{h['id']}",
+                           help="Already answered (one answer per request)" if done else
+                           "Closed" if h["status"] == "closed" else "Answer the student",
+                           disabled=done or h["status"] == "closed"):
                 message_dialog([("student", h["student_id"])], h["student"], f"About your help request ({h['category']})",
-                               "Help Request Response", f"hmm_{h['id']}", related=("help", h["id"]),
-                               after=(lambda hid=h["id"]: update_help_request(hid, "waiting", notify=False))
-                               if h["status"] in ("new", "in_progress") and h["to_role"] == "admin" else None)
+                               "Help Request Response", f"hmm_{h['id']}", related=("help", h["id"]))
             if a[2].button(":material/task_alt:", key=f"hr_{h['id']}", help="Mark as resolved",
                            disabled=h["status"] in ("resolved", "closed")):
                 update_help_request(h["id"], "resolved")

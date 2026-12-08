@@ -39,7 +39,7 @@ ICONS = {"Dashboard": ":material/dashboard:", "My Surveys": ":material/assignmen
 STATE_BADGE = {"done": ("✓ COMPLETED", "grey"), "open": ("PENDING", "orange"),
                "due_soon": ("⏰ DUE SOON", "purple"), "overdue": ("✗ NOT DONE · OVERDUE", "red")}
 HELP_BADGE = {"new": ("● NEW", "blue"), "in_progress": ("◐ IN PROGRESS", "blue"),
-              "waiting": ("⏳ WAITING FOR YOU", "blue"), "resolved": ("✓ RESOLVED", "grey"),
+              "resolved": ("✓ RESOLVED", "grey"),
               "closed": ("✕ CLOSED", "grey")}  # Admin style: blue = open, grey = finished, always with text + sign
 SUBJECT_COLOURS = [PURPLE, BLUE, GREEN, ORANGE, "#E0338A", NAVY]
 
@@ -1014,8 +1014,8 @@ def sent_overview_dialog(q, msgs):
     _answers_block(answers, "admin")
 
 
-STUDENT_HELP_LABEL = {"new": "New", "in_progress": "In Progress", "waiting": "Waiting for Response",
-                      "resolved": "Resolved", "closed": "Closed"}
+STUDENT_HELP_LABEL = {"new": "New", "in_progress": "In Progress", "resolved": "Resolved", "closed": "Closed"}
+# 8 Dec: one question, one answer (like My Educare): no "Waiting for response" step any more
 PRIO_COLOUR = {"High": "red", "Normal": "blue", "Low": "grey"}
 
 
@@ -1078,8 +1078,9 @@ def help_overview_dialog(h):
     st.markdown("**Your question**")
     _question_box(h["description"], badge(*HELP_BADGE[h["status"]]))
     _answers_block(h["responses"], h["to_role"])
-    if h["status"] == "waiting":
-        st.info("The school is waiting for your answer: use ✏️ Edit to add the missing information.")
+    if h["status"] != "new":
+        st.caption("🔒 The school has opened this request, so it can no longer be edited or deleted. "
+                   "Need something else? Send a new help request.")
 
 
 @st.dialog("Edit help request", width="large")
@@ -1132,7 +1133,7 @@ def help_page(me, prof):
     st.markdown(_h("clock", "History of help requests"), unsafe_allow_html=True)
     count = lambda k: sum(1 for h in reqs if h["status"] == k)
     status_tabs([("All", len(reqs), "navy"), ("New", count("new"), "blue"), ("In Progress", count("in_progress"), "orange"),
-                 ("Waiting", count("waiting"), "purple"), ("Resolved", count("resolved"), "green"),
+                 ("Resolved", count("resolved"), "green"),
                  ("Closed", count("closed"), "grey")])
     with st.container(border=True):
         f = st.columns([2.2, 1.5, 1.2])
@@ -1170,15 +1171,15 @@ def help_page(me, prof):
             a = c[7].columns(3)
             if a[0].button(":material/visibility:", key=f"hov_{h['id']}", help="Overview"):
                 help_overview_dialog(h)
-            locked = h["status"] in ("resolved", "closed")  # finished requests stay as history (server checks too)
-            why = f"Locked: the request is {STUDENT_HELP_LABEL[h['status']]}" if locked else None
+            locked = h["status"] != "new"  # 8 Dec: only until the school opens it (the server checks too)
+            why = "Locked: the school has already opened this request" if locked else None
             if a[1].button(":material/edit:", key=f"hed_{h['id']}", help=why or "Edit", disabled=locked):
                 edit_help_dialog(me, h)
             if a[2].button(":material/delete:", key=f"hdl_{h['id']}", help=why or "Delete", disabled=locked):
                 cancel_help_dialog(me, h)
     st.caption("💬 = the request has an answer. Open 👁 to read it; answers also arrive in Messages. "
-               "You can edit or delete a request while it is New, In Progress or Waiting; Resolved and Closed "
-               "requests stay in your history.")
+               "You can edit or delete a request only while it is New (the school has not opened it yet). "
+               "Each request gets one answer; for a new question, send a new request.")
 
 
 @st.dialog("Request a new password")

@@ -32,7 +32,7 @@ def request_password(role, username):
 
 
 PW_STATUSES = ["pending", "approved", "rejected", "completed"]
-HELP_STATUSES = ["new", "in_progress", "waiting", "resolved", "closed"]
+HELP_STATUSES = ["new", "in_progress", "resolved", "closed"]  # 8 Dec: no "waiting" - one question, one answer
 HELP_CATEGORIES = ["Academic Support", "Technical Problem", "Account Problem", "General Assistance", "Other"]
 PRIORITIES = ["Low", "Normal", "High"]
 MESSAGE_CATEGORIES = ["General Announcement", "Password Request Response", "Help Request Response",
@@ -207,9 +207,9 @@ def student_edit_help(student_id, request_id, title, category, priority, descrip
                            (int(request_id), int(student_id))).fetchone()
         if row is None:
             raise NotAllowed("This request cannot be found.")
-        if row["status"] in ("resolved", "closed"):
-            raise NotAllowed("A resolved or closed request cannot be changed.")
-        status = "in_progress" if row["status"] == "waiting" else row["status"]  # the student has answered
+        if row["status"] != "new":  # 8 Dec: only until the school opens it
+            raise NotAllowed(HELP_LOCKED_TEXT)
+        status = row["status"]
         conn.execute("UPDATE help_requests SET title = ?, category = ?, priority = ?, description = ?, status = ?, "
                      "updated_at = ?, edited_at = ? WHERE id = ? AND student_id = ?",
                      (title or category, category, priority, description, status, _now(), _now(), int(request_id),
@@ -217,7 +217,9 @@ def student_edit_help(student_id, request_id, title, category, priority, descrip
     _run(action)
 
 
-HELP_LOCKED = ("resolved", "closed")  # no edit and no delete by the student in these states
+HELP_LOCKED = ("in_progress", "resolved", "closed")  # 8 Dec: edit/delete only while New (nobody opened it yet)
+HELP_LOCKED_TEXT = ("The school has already opened this request, so it cannot be changed or deleted any more. "
+                    "It stays in your history.")
 
 
 def student_cancel_help(student_id, request_id):
@@ -227,8 +229,8 @@ def student_cancel_help(student_id, request_id):
                            (int(request_id), int(student_id))).fetchone()
         if row is None:
             raise NotAllowed("This request cannot be found.")
-        if row["status"] in HELP_LOCKED:  # 8 Dec: finished requests stay as history for everyone
-            raise NotAllowed("A resolved or closed request cannot be deleted. It stays in your history.")
+        if row["status"] in HELP_LOCKED:  # 8 Dec: opened or finished requests stay as history for everyone
+            raise NotAllowed(HELP_LOCKED_TEXT)
         conn.execute("UPDATE help_requests SET cancelled = 1, status = 'closed', updated_at = ? "
                      "WHERE id = ? AND student_id = ?", (_now(), int(request_id), int(student_id)))
     _run(action)
@@ -263,7 +265,7 @@ def update_help_request(request_id, status=None, priority=None, actor="host", te
                 sender = ((t["n"] if t else "Teacher"), "teacher", int(teacher_id))
             else:
                 sender = ("School Admin", "admin", None)
-            label = {"new": "New", "in_progress": "In Progress", "waiting": "Waiting for your answer",
+            label = {"new": "New", "in_progress": "In Progress",
                      "resolved": "Resolved", "closed": "Closed"}[status]
             conn.execute("INSERT INTO messages (to_role, to_id, title, body, category, priority, related_type, "
                          "related_id, sender, sender_role, sender_id) VALUES ('student', ?, ?, ?, "
@@ -345,15 +347,35 @@ def send_messages(to, label, title, body, category="General Announcement", prior
 
     def action(conn):
         rel_type, rel_id = related or (None, None)  # e.g. ("help", 12): the answer to help request 12
+        if rel_type in ("help", "inbox"):  # 8 Dec: one question -> ONE answer (like My Educare), no chatting
+            if answered(conn, rel_type, rel_id):
+                raise NotAllowed("This question has already been answered. Only one answer is allowed.")
         name, s_role, s_id = sender or ("School Admin", "admin", None)  # a teacher: ("Ana Demo", "teacher", 4)
         conn.executemany("INSERT INTO messages (to_role, to_id, title, body, category, priority, batch_id, batch_label, "
                          "related_type, related_id, sender, sender_role, sender_id) "
                          "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                          [(r, i, title, body, category, priority, batch, label, rel_type, rel_id, name, s_role, s_id)
                           for r, i in to])
+        if rel_type == "help":  # answered -> Resolved by itself (Closed stays Closed)
+            conn.execute("UPDATE help_requests SET status = 'resolved', updated_at = ? "
+                         "WHERE id = ? AND status IN ('new', 'in_progress')", (_now(), int(rel_id)))
         log_action(conn, actor, "send_message", "batch", batch, f"{len(to)} recipients")  # the text is not logged
     _run(action)
     return len(to)
+
+
+def answered(conn, kind, item_id):
+    """True when the school already wrote an answer to this help request / message (status notes do not count)."""
+    return conn.execute("SELECT 1 FROM messages WHERE related_type = ? AND related_id = ? AND deleted = 0 "
+                        "AND title NOT LIKE 'Status update:%' LIMIT 1", (kind, int(item_id))).fetchone() is not None
+
+
+def is_answered(kind, item_id):
+    conn = get_conn()
+    try:
+        return answered(conn, kind, item_id)
+    finally:
+        conn.close()
 
 
 def send_message(to_role, to_id, title, body, actor="host", category="General Announcement", priority="Normal"):

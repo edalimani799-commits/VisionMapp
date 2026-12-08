@@ -7,7 +7,7 @@ import streamlit as st
 from app_pages.common import forgot_password_box, messages_box
 from utils.notifications import message_admin, my_admin_messages
 from utils.notifications import HELP_STATUSES, TEACHER_MESSAGE_CATEGORIES, help_requests, latest_shared_insights, \
-    send_messages, teacher_send_message, update_help_request
+    is_answered, send_messages, teacher_send_message, update_help_request
 from utils.styles import plural, topbar, welcome_banner
 
 from reports import ai_conclusion, class_breakdown, mind_map, smart_summary
@@ -318,7 +318,7 @@ def plan_history(my_row):
 
 
 # ---------------- Help requests sent to this teacher (7 Dec) ----------------
-HELP_LABEL = {"new": "New", "in_progress": "In Progress", "waiting": "Waiting for Response", "resolved": "Resolved",
+HELP_LABEL = {"new": "New", "in_progress": "In Progress", "resolved": "Resolved",
               "closed": "Closed"}
 HELP_COLOUR = {"new": "🟣", "in_progress": "🟠", "waiting": "🔵", "resolved": "🟢", "closed": "⚪"}
 
@@ -326,6 +326,12 @@ HELP_COLOUR = {"new": "🟣", "in_progress": "🟠", "waiting": "🔵", "resolve
 @st.dialog("Help request", width="large")
 def teacher_help_dialog(h, my_row):
     me = f"{my_row['first_name']} {my_row['last_name']}"
+    if h["status"] == "new":  # 8 Dec: opened by the teacher = In Progress (the student can no longer edit it)
+        try:
+            update_help_request(h["id"], "in_progress", actor=f"teacher:{my_row['_id']}", teacher_id=my_row["_id"])
+            h["status"] = "in_progress"
+        except NotAllowed:
+            pass
     st.markdown(f"**{h['title'] or h['category']}** · {h['student']} · Class {h['class']}")
     st.caption(f"{h['category']} · {h['priority']} priority · sent {h['created_on']} · "
                f"status: {HELP_LABEL[h['status']]}")
@@ -342,6 +348,9 @@ def teacher_help_dialog(h, my_row):
             st.rerun()
         except NotAllowed as problem:
             st.error(str(problem))
+    if is_answered("help", h["id"]) or h["status"] == "closed":  # 8 Dec: one question -> one answer
+        st.caption("✓ This request has already been answered (or is closed). Each request gets one answer.")
+        return
     st.markdown("**Respond to the student**")
     body = st.text_area("Your answer", max_chars=2000, key=f"thb_{h['id']}",
                         placeholder="e.g. Come to room 12 on Monday after the 4th lesson, we will practise together.")
@@ -351,9 +360,7 @@ def teacher_help_dialog(h, my_row):
                           f"About your help request: {h['title'] or h['category']}", body, "Help Request Response",
                           actor=f"teacher:{my_row['_id']}", related=("help", h["id"]),
                           sender=(me, "teacher", int(my_row["_id"])))
-            new = status if status != h["status"] else ("in_progress" if h["status"] == "new" else h["status"])
-            update_help_request(h["id"], new, actor=f"teacher:{my_row['_id']}", teacher_id=my_row["_id"],
-                                notify=False)  # the written answer is the message
+            # the answer makes the request Resolved by itself (one answer per request)
             st.session_state["teacher_msg"] = f"Your answer was sent to {h['student']}."
             st.rerun()
         except NotAllowed as problem:

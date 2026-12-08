@@ -18,7 +18,7 @@ from app_pages.notifications_admin import (CSS, PRIO_BADGE, RECIPIENT_TYPES, ROL
 from utils.config import CLASSES
 from utils.exports import export_buttons, paginate
 from utils.notifications import (
-    AI_REPORT, MESSAGE_CATEGORIES, PRIORITIES, admin_inbox, linked_answers, batch_recipients, delete_inbox_message,
+    AI_REPORT, MESSAGE_CATEGORIES, PRIORITIES, admin_inbox, is_answered, linked_answers, batch_recipients, delete_inbox_message,
     delete_message_batch, edit_message_batch, message_history, recipients, send_messages, set_inbox_read,
 )
 from utils.storage import NotAllowed, all_accounts
@@ -252,14 +252,17 @@ def _inbox_panel():
             c[3].markdown(("<b>● </b>" if not m["is_read"] else "") +
                           f"<span style='font-size:.88rem'>{html.escape(m['title'])}</span>", unsafe_allow_html=True)
             c[4].markdown(f"<span style='font-size:.84rem'>{m['created_at'][:16]}</span>", unsafe_allow_html=True)
-            c[5].markdown((badge("● UNREAD", "blue") if not m["is_read"] else badge("✓ READ", "grey"))
+            done = is_answered("inbox", m["id"])  # 8 Dec: one question -> one answer
+            c[5].markdown((badge("● UNREAD", "blue") if not m["is_read"] else
+                           badge("↩ ANSWERED", "grey") if done else badge("✓ READ", "grey"))
                           + (f"<div class='vm-small'>✎ Edited</div>"
                              if m.get("edited_at") and str(m["edited_at"]) not in ("nan", "None", "") else ""),
                           unsafe_allow_html=True)
             a = c[6].columns(3)
             if a[0].button(":material/visibility:", key=f"ib_v_{m['id']}", help="View"):
                 view_inbox_dialog(m)
-            if a[1].button(":material/mail:", key=f"ib_t_{m['id']}", help="Send message (answer)"):
+            if a[1].button(":material/mail:", key=f"ib_t_{m['id']}", disabled=done,
+                           help="Already answered (one answer per message)" if done else "Answer (only once)"):
                 _answer(m)
             if a[2].button(":material/delete:", key=f"ib_d_{m['id']}", help="Delete"):
                 delete_inbox_dialog(m)

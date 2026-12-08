@@ -419,6 +419,8 @@ def init_db(path=DB_PATH):
                              "LIMIT 1", (m["to_id"], m["created_at"][:16])).fetchone()
             if h:
                 conn.execute("UPDATE messages SET related_type = 'help', related_id = ? WHERE id = ?", (h["id"], m["id"]))
+        # 8 Dec: one question -> one answer, so "Waiting for response" is gone: answered requests are Resolved
+        conn.execute("UPDATE help_requests SET status = 'resolved' WHERE status = 'waiting'")
         # 8 Dec: each student keeps their own Light / Dark mode choice
         if "theme" not in [r["name"] for r in conn.execute("PRAGMA table_info(students)")]:
             conn.execute("ALTER TABLE students ADD COLUMN theme TEXT NOT NULL DEFAULT 'light'")

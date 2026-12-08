@@ -196,6 +196,27 @@ gone = [m for m in N.messages_for("student", a["id"]) if m["title"] == "Message 
 check("Admin deletes an unread message: the student sees only a note", N.DELETED_NOTE, lambda: gone["body"])
 st.session_state["host_ok"] = False
 
+# ---------- One question -> one answer (8 Dec) ----------
+N.ask_for_help(a["id"], N.HELP_CATEGORIES[0], "One answer", "", "Normal", "One answer test", "admin")
+h3 = student_help_requests(a["id"])[0]
+st.session_state["host_ok"] = True
+N.update_help_request(h3["id"], "in_progress")  # the Admin opened it
+st.session_state["host_ok"] = False
+check("Opened (In Progress) request: student cannot edit", "refused",
+      lambda: N.student_edit_help(a["id"], h3["id"], "x", N.HELP_CATEGORIES[0], "Normal", "y"))
+check("Opened (In Progress) request: student cannot delete", "refused", lambda: N.student_cancel_help(a["id"], h3["id"]))
+st.session_state["host_ok"] = True
+N.send_messages([("student", a["id"])], "A", "About your help request", "Here is the answer.",
+                "Help Request Response", related=("help", h3["id"]))
+check("After the answer the request is Resolved by itself", "resolved",
+      lambda: next(x["status"] for x in N.help_requests("admin") if x["id"] == h3["id"]))
+check("A second answer to the same request is refused", "refused",
+      lambda: N.send_messages([("student", a["id"])], "A", "Again", "Second answer", "Help Request Response",
+                              related=("help", h3["id"])))
+check("A second answer to the same message is refused", "refused",
+      lambda: N.send_messages([("student", a["id"])], "A", "Again", "Second answer", related=("inbox", qid)))
+st.session_state["host_ok"] = False
+
 # ---------- Dark mode preference ----------
 S.set_student_theme(a["id"], "dark")
 check("Dark mode choice is saved for this student", "dark", lambda: S.student_theme(a["id"]))
