@@ -18,7 +18,7 @@ from utils.exports import export_buttons, paginate
 from utils.notifications import (
     AI_REPORT, HELP_CATEGORIES, HELP_STATUSES, MESSAGE_CATEGORIES, send_teacher_report,
     teacher_report_rows, PRIORITIES, approve_password_request, batch_recipients,
-    help_requests, message_history, password_requests, pending_students, recipients, send_messages,
+    help_requests, linked_answers, message_history, password_requests, pending_students, recipients, send_messages,
     set_password_request_status, survey_activity, update_help_request,
 )
 from utils.storage import NotAllowed, all_accounts
@@ -297,18 +297,27 @@ def _password_panel():
 @st.dialog("Help request", width="large")
 def help_dialog(h):
     _guard()
+    # the same window layout as the Student panel: title + badge, facts, the question, the answers
     text, colour = HELP_BADGE[h["status"]]
-    st.markdown(f"**{html.escape(h['student'])}** &nbsp;{badge(text, colour)} "
-                f"{badge(h['priority'].upper() + ' PRIORITY', PRIO_BADGE[h['priority']])}", unsafe_allow_html=True)
-    st.markdown(_kv([("Class", h["class"]), ("Sent to", h.get("sent_to", "")),
-                     ("Category", h["category"]), ("Subject", h["subject"]), ("Submitted", h["created_on"]),
-                     ("Priority", h["priority"])]),
+    answers = linked_answers("help", h["id"])
+    st.markdown(f"**{html.escape(h['title'] or h['category'])}** &nbsp;{badge(text, colour)}", unsafe_allow_html=True)
+    edited = h.get("edited_at") and str(h["edited_at"]) not in ("", "nan", "None")
+    st.markdown(_kv([("Student", f"{h['student']} · {h['class']}"), ("Sent to", h.get("sent_to", "")),
+                     ("Category", h["category"]), ("Priority", h["priority"]),
+                     ("Submitted", str(h["created_on"])[:16]),
+                     ("Edited by the student", str(h["edited_at"])[:16] if edited else "—")]),
                 unsafe_allow_html=True)
-    if h.get("title"):
-        st.markdown(f"**{html.escape(h['title'])}**")
-    st.markdown("**Full request**")
-    st.markdown(f"<div class='vm-nc-full'>{html.escape(h['description'] or 'No description.')}</div>",
+    st.markdown("**Student's question**")
+    st.markdown(f"<div class='vm-desc'>{html.escape(h['description'] or 'No description provided.')}</div>",
                 unsafe_allow_html=True)
+    st.markdown("**Answers**")
+    if not answers:
+        st.caption("No answer yet.")
+    for r in answers:
+        who = f"{r['sender'] or 'School Admin'} ({'Teacher' if r['sender_role'] == 'teacher' else 'School Administrator'})"
+        st.markdown(f"<div class='vm-msg unread'><div class='top'><span><b>{html.escape(who)}</b></span>"
+                    f"<span>Answered {r['created_at'][:16]}</span></div><div class='pv' style='white-space:pre-wrap'>"
+                    f"{html.escape(r['body'])}</div></div>", unsafe_allow_html=True)
     st.caption("🔒 Only the request is shown here. The student's survey answers stay anonymous.")
     st.divider()
     st.markdown("**Update status**")
@@ -392,7 +401,7 @@ def _help_panel():
             c[4].markdown(f"<span style='font-size:.85rem'>{h['created_on']}</span>", unsafe_allow_html=True)
             c[5].markdown(badge(h["priority"].upper(), PRIO_BADGE[h["priority"]]), unsafe_allow_html=True)
             c[6].markdown(badge(*HELP_BADGE[h["status"]])
-                          + (f"<div class='vm-small'>✎ Edited {str(h['edited_at'])[5:16]}</div>"
+                          + (f"<div class='vm-small'>✎ Edited</div>"
                              if h.get("edited_at") and str(h["edited_at"]) not in ("", "nan", "None") else ""),
                           unsafe_allow_html=True)
             a = c[7].columns(4)

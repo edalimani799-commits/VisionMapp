@@ -17,7 +17,7 @@ from app_pages.notifications_admin import CSS, PRIO_BADGE, RECIPIENT_TYPES, ROLE
 from utils.config import CLASSES
 from utils.exports import export_buttons, paginate
 from utils.notifications import (
-    AI_REPORT, MESSAGE_CATEGORIES, PRIORITIES, admin_inbox, batch_recipients, delete_inbox_message,
+    AI_REPORT, MESSAGE_CATEGORIES, PRIORITIES, admin_inbox, linked_answers, batch_recipients, delete_inbox_message,
     delete_message_batch, edit_message_batch, message_history, recipients, send_messages, set_inbox_read,
 )
 from utils.storage import NotAllowed, all_accounts
@@ -118,7 +118,8 @@ def view_sent_dialog(m):
                 f"{badge(m['priority'].upper(), PRIO_BADGE.get(m['priority'], 'blue'))}", unsafe_allow_html=True)
     st.markdown(_kv([("To", m["batch_label"]), ("Sent", m["created_at"][:16]),
                      ("Delivered", m["sent"]), ("Read", int(m["read"] or 0))]), unsafe_allow_html=True)
-    st.markdown(f"<div class='vm-nc-full'>{html.escape(m['body'])}</div>", unsafe_allow_html=True)
+    st.markdown("**Message**")
+    st.markdown(f"<div class='vm-desc'>{html.escape(m['body'])}</div>", unsafe_allow_html=True)
     people = pd.DataFrame(batch_recipients(m["batch"]))
     if not people.empty:
         people["Status"] = people["read"].map(lambda r: "Read" if r else "Not read yet")
@@ -171,9 +172,21 @@ def view_inbox_dialog(m):
         set_inbox_read(m["id"], True)
     st.markdown(f"**{html.escape(m['title'])}** &nbsp;{badge(m['from_role'].upper(), ROLE_BADGE[m['from_role']])}",
                 unsafe_allow_html=True)
+    answers = linked_answers("inbox", m["id"])
+    edited = m.get("edited_at") and str(m["edited_at"]) not in ("", "nan", "None")
     st.markdown(_kv([("From", m["name"]), ("Class", m["cls"] or "—"), ("Received", m["created_at"][:16]),
-                     ("Status", "Read")]), unsafe_allow_html=True)
-    st.markdown(f"<div class='vm-nc-full'>{html.escape(m['body'])}</div>", unsafe_allow_html=True)
+                     ("Edited by the writer", str(m["edited_at"])[:16] if edited else "—"),
+                     ("Status", "Read"), ("Answered", answers[-1]["created_at"][:16] if answers else "—")]),
+                unsafe_allow_html=True)
+    st.markdown(f"**{'Student' if m['from_role'] == 'student' else 'Teacher'}'s message**")
+    st.markdown(f"<div class='vm-desc'>{html.escape(m['body'])}</div>", unsafe_allow_html=True)
+    st.markdown("**Answers**")
+    if not answers:
+        st.caption("No answer yet.")
+    for r in answers:
+        st.markdown(f"<div class='vm-msg unread'><div class='top'><span><b>School Admin (School Administrator)</b>"
+                    f"</span><span>Answered {r['created_at'][:16]}</span></div><div class='pv' "
+                    f"style='white-space:pre-wrap'>{html.escape(r['body'])}</div></div>", unsafe_allow_html=True)
     if st.button(":material/reply: Answer", type="primary", key=f"ib_r_{m['id']}"):
         st.session_state["sm_type"] = "One student" if m["from_role"] == "student" else "One teacher"
         st.session_state["sm_pick"] = int(m["from_id"])
@@ -241,7 +254,7 @@ def _inbox_panel():
                           f"<span style='font-size:.88rem'>{html.escape(m['title'])}</span>", unsafe_allow_html=True)
             c[4].markdown(f"<span style='font-size:.84rem'>{m['created_at'][:16]}</span>", unsafe_allow_html=True)
             c[5].markdown((badge("● UNREAD", "blue") if not m["is_read"] else badge("✓ READ", "grey"))
-                          + (f"<div class='vm-small'>✎ Edited {str(m['edited_at'])[5:16]}</div>"
+                          + (f"<div class='vm-small'>✎ Edited</div>"
                              if m.get("edited_at") and str(m["edited_at"]) not in ("nan", "None", "") else ""),
                           unsafe_allow_html=True)
             a = c[6].columns(3)
@@ -297,7 +310,7 @@ def _history_panel():
             gone = bool(m["deleted"])
             c[5].markdown(badge("✕ DELETED", "grey") if gone else
                           f"<span class='vm-small'>{int(m['read'] or 0)}/{m['sent']} read</span>"
-                          + (f"<div class='vm-small'>✎ Edited {m['edited_at'][5:16]}</div>" if m["edited_at"] else ""),
+                          + (f"<div class='vm-small'>✎ Edited</div>" if m["edited_at"] else ""),
                           unsafe_allow_html=True)
             a = c[6].columns(3)
             if a[0].button(":material/visibility:", key=f"mh_v_{m['batch']}", help="View"):

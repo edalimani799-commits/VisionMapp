@@ -142,6 +142,15 @@ def apply_styles():
     .vm-pill.grey {{ background:#EEF0F4; color:#5C6577; }} .vm-pill.blue {{ background:#E2F1FB; color:#1B7DB0; }}
     .vm-pill.orange {{ background:#FDF1DE; color:#B86E00; }} .vm-pill.purple {{ background:#EFE7FD; color:#5B2DB8; }}
 
+    /* ---------- windows: question box + answer cards, the same in every panel (8 Dec) ---------- */
+    .vm-desc {{ white-space:pre-wrap; background:#F7F8FB; border:1px solid #E3E7EF; border-radius:12px; padding:12px 14px;
+      margin-bottom:10px; color:#172033; }}
+    .vm-msg {{ border:1px solid #E3E7EF; border-radius:14px; padding:12px 14px; background:#fff; margin-bottom:6px; }}
+    .vm-msg.unread {{ border-left:4px solid var(--vm-purple, #6C3FD1); background:#FBF9FF; }}
+    .vm-msg .top {{ display:flex; justify-content:space-between; gap:8px; flex-wrap:wrap; font-size:.78rem; color:#6B7488; }}
+    .vm-msg b {{ color:var(--vm-navy); }}
+    .vm-msg .pv {{ font-size:.86rem; color:#3B4457; margin-top:4px; }}
+
     /* ---------- tables made of Streamlit rows (they can hold buttons) ---------- */
     [class*="st-key-vm_thead"] {{ background:var(--vm-navy); border-radius:10px 10px 0 0; padding:10px 14px 2px 14px; margin-bottom:-14px; }}
     [class*="st-key-vm_thead"] p {{ color:#FFFFFF !important; font-size:0.74rem; letter-spacing:0.6px; }}

@@ -529,6 +529,18 @@ def delete_admin_message(role, person_id, message_id):
     _run(action)
 
 
+def linked_answers(kind, item_id):
+    """Answers the school sent for one help request ("help") or one message to the Admin ("inbox"). Admin only."""
+    _require_host()
+    conn = get_conn()
+    try:
+        return [dict(r) for r in conn.execute(
+            "SELECT id, title, body, created_at, sender, sender_role, deleted FROM messages WHERE related_type = ? "
+            "AND related_id = ? AND deleted = 0 ORDER BY id", (kind, int(item_id)))]
+    finally:
+        conn.close()
+
+
 def set_inbox_read(message_id, read=True):
     _require_host()
 
