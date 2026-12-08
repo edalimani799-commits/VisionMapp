@@ -29,6 +29,11 @@ Passwords are stored as salted **PBKDF2** hashes.
    - The standard question *"Did you understand today's lesson?"* is always question 1.
 2. **Active (published).** Students in the chosen classes answer until the deadline.
    - After the **first response**, the questions are locked so results never mix.
+   - **After submitting, a student never sees their answers again** and cannot submit twice.
+   - **One deliberate exception:** while the survey is still open, a student can *replace* their answers.
+     - They press ✏️ Edit and type the private answer code they got after submitting.
+     - The server checks that the code belongs to this survey and that the survey is open.
+     - The form opens **empty**, so old answers are never shown. The new answers replace the old ones in the same anonymous row.
 3. **Closed.** No new answers are accepted. The final AI analysis is made automatically.
 4. **Reopen.** This needs a new deadline in the future. Students who already answered cannot answer again.
 5. **Archived → Restore** (back to Draft) **or Permanent delete.**
