@@ -124,6 +124,41 @@ def _head(key, widths, names):
             col.markdown(f"**{name.upper()}**")
 
 
+# ---- 8 Dec: the same Inbox | History logic in every section ----
+PERIODS = ["Today", "This week", "This month", "All time"]
+ORDERS = ["Newest first", "Oldest first"]
+
+
+def is_today(dates):
+    return dates.astype(str).str[:10] == date.today().isoformat()
+
+
+def inbox_or_history(key, n_inbox, n_all, inbox_label="Inbox", history_label="History"):
+    """Inbox = what came in today + what still waits for you. History = everything, with Period and Sort."""
+    if st.session_state.get(f"{key}_view") not in ("inbox", "history"):
+        st.session_state[f"{key}_view"] = "inbox"
+    names = {"inbox": f":material/inbox: {inbox_label} ({n_inbox})",
+             "history": f":material/history: {history_label} ({n_all})"}
+    with st.container(key=f"vm_ihsw_{key}"):
+        view = st.segmented_control("Show", list(names), format_func=names.get, key=f"{key}_view",
+                                    label_visibility="collapsed")
+    return view or "inbox"
+
+
+def history_filters(c1, c2, key):
+    return (c1.selectbox("Period", PERIODS, index=3, key=f"{key}_period"),
+            c2.selectbox("Sort by", ORDERS, key=f"{key}_order"))
+
+
+def apply_history(view, col, period, order):
+    """Keeps the rows of the chosen period (by the date in `col`) and sorts them by that date."""
+    start = {"Today": date.today(), "This week": date.today() - timedelta(days=date.today().weekday()),
+             "This month": date.today().replace(day=1)}.get(period)
+    if start is not None and len(view):
+        view = view[view[col].astype(str).str[:10] >= start.isoformat()]
+    return view.sort_values(col, ascending=order == "Oldest first", key=lambda x: x.astype(str))
+
+
 def _bar(pct):
     colour = GREEN if pct >= 75 else ORANGE if pct >= 40 else RED
     return (f"<b>{pct}%</b><div class='vm-nc-bar'><span style='width:{min(pct, 100)}%;background:{colour}'></span>"
@@ -250,24 +285,27 @@ def _password_panel():
     stat_cards([(len(reqs), "Total requests", "navy", "key"), (n.get("pending", 0), "Pending", "orange", "clock"),
                 (n.get("approved", 0), "Approved", "blue", "check"),
                 (n.get("completed", 0), "Completed", "green", "check", f"{n.get('rejected', 0)} rejected")])
+    # Inbox: today's requests + the ones that still need you (Pending, or Approved but the person not told yet)
+    waiting = reqs["status"].isin(["pending", "approved"]) | is_today(reqs["created_at"]) if len(reqs) else []
+    mode = inbox_or_history("pw", int(sum(waiting)) if len(reqs) else 0, len(reqs))
     with st.container(border=True):
-        f = st.columns([2.2, 1.2, 1.3, 1.8])
+        f = st.columns([2.2, 1.2, 1.3, 1.3] if mode == "history" else [2.2, 1.2, 2.6])
         q = f[0].text_input("Search", placeholder="Name or username…", key="pw_q")
         role = f[1].selectbox("Role", ["All", "Student", "Teacher", "Parent"], key="pw_role")
-        status = f[2].selectbox("Status", ["All", "Pending", "Approved", "Rejected", "Completed"], key="pw_status")
-        days = f[3].date_input("Request date", value=(), key="pw_days")
-    view = reqs.copy()
+        if mode == "history":
+            period, order = history_filters(f[2], f[3], "pw")
+    view = reqs[waiting] if mode == "inbox" and len(reqs) else reqs.copy()
     if q and len(view):
         view = view[(view["name"] + " " + view["username"]).str.contains(q, case=False, regex=False)]
     if role != "All":
         view = view[view["role"] == role.lower()]
-    if status != "All":
-        view = view[view["status"] == status.lower()]
-    if isinstance(days, (tuple, list)) and len(days) == 2 and len(view):
-        d = pd.to_datetime(view["created_at"].str[:10]).dt.date
-        view = view[(d >= days[0]) & (d <= days[1])]
+    if mode == "history":
+        view = apply_history(view, "created_at", period, order)
     if reqs.empty:
         st.info("No password requests yet. They appear here when someone presses “Forgot your password?”.")
+        return
+    if mode == "inbox" and view.empty:
+        st.success("Nothing waits for you here. Older requests are in History.")
         return
     export_buttons(pd.DataFrame({
         "Name": view["name"], "Role": view["role"].str.title(),
@@ -376,18 +414,22 @@ def _help_panel():
     stat_cards([(len(mine), "Requests to the Admin", "navy", "help"), (n.get("new", 0), "New requests", "purple", "bell"),
                 (n.get("in_progress", 0), "In progress", "orange", "clock"),
                 (n.get("resolved", 0), "Resolved", "green", "check", f"{n.get('closed', 0)} closed")])
+    # Inbox: today's requests + the ones still open (New, In Progress). History: everything.
+    waiting = (helps["status"].isin(["new", "in_progress"]) | is_today(helps["created_on"])) if len(helps) else []
+    mode = inbox_or_history("hr", int(sum(waiting)) if len(helps) else 0, len(helps))
     with st.container(border=True):
-        f = st.columns([2, 0.9, 1.5, 1.4, 1.6])
+        f = st.columns([2, 0.9, 1.5, 1.6, 1.2, 1.2] if mode == "history" else [2, 0.9, 1.5, 1.6])
         q = f[0].text_input("Search", placeholder="Student or text…", key="hr_q")
-        to = f[4].selectbox("Sent to", ["School Administrator", "Teachers", "Everyone"], key="hr_to",
+        to = f[3].selectbox("Sent to", ["School Administrator", "Teachers", "Everyone"], key="hr_to",
                             help="Requests sent to a teacher are answered in the Teacher panel. You can follow them here.")
         cls = f[1].selectbox("Class", ["All"] + CLASSES, key="hr_cls")
         cat = f[2].selectbox("Category", ["All"] + HELP_CATEGORIES, key="hr_cat")
-        status = f[3].selectbox("Status", ["All"] + [HELP_LABEL[s] for s in HELP_STATUSES], key="hr_status")
+        if mode == "history":
+            period, order = history_filters(f[4], f[5], "hr")
     if helps.empty:
         st.info("No help requests yet. Students can ask for help in their panel or after a survey.")
         return
-    view = helps.copy()
+    view = helps[waiting].copy() if mode == "inbox" else helps.copy()
     if to != "Everyone":
         view = view[view["to_role"] == ("admin" if to == "School Administrator" else "teacher")]
     if q:
@@ -397,8 +439,8 @@ def _help_panel():
         view = view[view["class"] == cls]
     if cat != "All":
         view = view[view["category"] == cat]
-    if status != "All":
-        view = view[view["status"] == {v: k for k, v in HELP_LABEL.items()}[status]]
+    if mode == "history":
+        view = apply_history(view, "created_on", period, order)
     export_buttons(pd.DataFrame({
         "Student": view["student"], "Class": view["class"], "Category": view["category"],
         "Submitted": view["created_on"], "Priority": view["priority"], "Sent to": view["sent_to"],
@@ -506,25 +548,34 @@ def _reports_panel():
     st.caption("How it works: students answer → the AI analyses the anonymous results → you review the report → "
                "you send it → the teacher reads it and writes an action plan. Each report goes only to the teacher "
                "of that survey.")
+    # the date of the last thing that happened to the report: sent, else analysed, else survey created
+    rows["when"] = [str(x or y or z) for x, y, z in zip(rows["last_shared"].fillna("").astype(str)
+                                                       if "last_shared" in rows else rows["shared_at"],
+                                                       rows["analysed_at"], rows["created_at"].astype(str))]
+    # Inbox: reports that wait for you (Ready to review / Reviewed) + everything that happened today
+    waiting = rows["state"].isin(["ready", "reviewed"]) | is_today(rows["when"])
+    mode = inbox_or_history("tr", int(waiting.sum()), len(rows))
     with st.container(border=True):
-        f = st.columns([2, 1.4, 1.3, 1.6])
+        f = st.columns([2, 1.4, 1.3, 1.2, 1.2] if mode == "history" else [2, 1.4, 1.3])
         q = f[0].text_input("Search survey", placeholder="Title or topic…", key="tr_q")
         teacher = f[1].selectbox("Teacher", ["All"] + sorted(t for t in rows["teacher"].unique() if t), key="tr_t")
         subj = f[2].selectbox("Subject", ["All"] + sorted(rows["subject"].unique()), key="tr_s")
-        states = {"All": None, "Analysis pending": "not_analysed", "Ready to review": "ready", "Reviewed": "reviewed",
-                  "Sent to teacher": "sent", "Read by teacher": "read", "Under 5 responses": "too_few"}
-        state = f[3].selectbox("Report status", list(states), key="tr_state")
-    view = rows.copy()
+        if mode == "history":
+            period, sort = history_filters(f[3], f[4], "tr")
+    view = rows[waiting].copy() if mode == "inbox" else rows.copy()
     if q:
         view = view[(view["title"] + " " + view["topic"]).str.contains(q, case=False, regex=False)]
     if teacher != "All":
         view = view[view["teacher"] == teacher]
     if subj != "All":
         view = view[view["subject"] == subj]
-    if states[state]:
-        view = view[view["state"] == states[state]]
-    order = {"ready": 0, "reviewed": 1, "not_analysed": 2, "sent": 3, "read": 4, "too_few": 5}
-    view = view.assign(o=view["state"].map(order)).sort_values(["o", "created_at"], ascending=[True, False])
+    if mode == "history":
+        view = apply_history(view, "when", period, sort)
+    else:
+        order = {"ready": 0, "reviewed": 1, "not_analysed": 2, "sent": 3, "read": 4, "too_few": 5}
+        view = view.assign(o=view["state"].map(order)).sort_values(["o", "created_at"], ascending=[True, False])
+    if mode == "inbox" and view.empty:
+        st.success("Nothing waits for you here. Older reports are in History.")
     export_buttons(pd.DataFrame({
         "Survey": view["title"], "Teacher": view["teacher"], "Subject": view["subject"], "Classes": view["classes"],
         "Responses": view["responses"], "Report status": view["state"].map(lambda s: REPORT_BADGE[s][0].title())}), "Teacher reports", "nc_tr")

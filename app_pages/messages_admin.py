@@ -14,7 +14,7 @@ import pandas as pd
 import streamlit as st
 
 from app_pages.notifications_admin import (CSS, PRIO_BADGE, RECIPIENT_TYPES, ROLE_BADGE, _guard, _head, _kv,
-                                           question_and_answers)
+                                           apply_history, history_filters, is_today, question_and_answers)
 from utils.config import CLASSES
 from utils.exports import export_buttons, paginate
 from utils.notifications import (
@@ -212,7 +212,8 @@ def delete_inbox_dialog(m):
 # =====================================================================
 #  PANELS
 # =====================================================================
-def _inbox_panel():
+def _inbox_panel(mode="inbox"):
+    """mode "inbox": today's messages + unread ones. mode "history": every message received (Period + Sort)."""
     rows = pd.DataFrame(admin_inbox(), columns=["id", "from_role", "from_id", "title", "body", "created_at", "is_read",
                                                 "read_at", "deleted", "edited_at", "name", "cls"])
     unread = int((rows["is_read"] == 0).sum()) if len(rows) else 0
@@ -220,26 +221,30 @@ def _inbox_panel():
                 (int((rows["from_role"] == "student").sum()) if len(rows) else 0, "From students", "blue", "users"),
                 (int((rows["from_role"] == "teacher").sum()) if len(rows) else 0, "From teachers", "green", "teacher")])
     with st.container(border=True):
-        f = st.columns([2, 1, 1, 1])
-        q = f[0].text_input("Search", placeholder="Name or subject…", key="ib_q")
-        role = f[1].selectbox("Role", ["All", "Student", "Teacher"], key="ib_role")
-        cls = f[2].selectbox("Class", ["All"] + CLASSES, key="ib_cls")
-        status = f[3].selectbox("Status", ["All", "Unread", "Read"], key="ib_status")
+        f = st.columns([2, 1, 1, 1.2, 1.2] if mode == "history" else [2, 1, 1])
+        q = f[0].text_input("Search", placeholder="Name or subject…", key=f"ib_q_{mode}")
+        role = f[1].selectbox("Role", ["All", "Student", "Teacher"], key=f"ib_role_{mode}")
+        cls = f[2].selectbox("Class", ["All"] + CLASSES, key=f"ib_cls_{mode}")
+        if mode == "history":
+            period, order = history_filters(f[3], f[4], "ibh")
     if rows.empty:
         st.info("No messages yet. Students and teachers can write to the School Administration in their panel.")
         return
-    view = rows
+    view = rows[(rows["is_read"] == 0) | is_today(rows["created_at"])] if mode == "inbox" else rows
+    if mode == "inbox" and view.empty:
+        st.success("No new messages today. Older messages are in Inbox History.")
+        return
     if q:
         view = view[(view["name"] + " " + view["title"]).str.contains(q, case=False, regex=False)]
     if role != "All":
         view = view[view["from_role"] == role.lower()]
     if cls != "All":
         view = view[view["cls"] == cls]
-    if status != "All":
-        view = view[view["is_read"] == (1 if status == "Read" else 0)]
-    page = paginate(view, "msg_ib")
+    if mode == "history":
+        view = apply_history(view, "created_at", period, order)
+    page = paginate(view, f"msg_ib_{mode}")
     w = [1.8, 0.9, 0.7, 2.4, 1.2, 0.9, 1.3]
-    _head("msg_ib", w, ["From", "Role", "Class", "Subject", "Received", "Status", "Actions"])
+    _head(f"msg_ib_{mode}", w, ["From", "Role", "Class", "Subject", "Received", "Status", "Actions"])
     if page.empty:
         st.info("No messages match these filters.")
     for _, m in page.iterrows():
@@ -275,10 +280,11 @@ def _history_panel():
     hist["deleted"] = hist["deleted"].fillna(0).astype(int)
     hist["edited_at"] = hist["edited_at"].fillna("").astype(str)
     with st.container(border=True):
-        h = st.columns([2.4, 1.5, 1.3], vertical_alignment="bottom")
+        h = st.columns([2.2, 1.4, 1.1, 1.1, 1.4], vertical_alignment="bottom")
         q = h[0].text_input("Search messages", placeholder="Subject or recipient…", key="mh_q")
         hc = h[1].selectbox("Category", ["All"] + MESSAGE_CATEGORIES + [AI_REPORT], key="mh_cat")
-        if h[2].button(":material/add: Create new message", type="primary", use_container_width=True, key="mh_new"):
+        period, order = history_filters(h[2], h[3], "mh")
+        if h[4].button(":material/add: Create new message", type="primary", use_container_width=True, key="mh_new"):
             _clear_compose()
             compose_dialog()
     if hist.empty:
@@ -288,6 +294,7 @@ def _history_panel():
         hist = hist[(hist["title"] + " " + hist["batch_label"]).str.contains(q, case=False, regex=False)]
     if hc != "All":
         hist = hist[hist["category"] == hc]
+    hist = apply_history(hist, "created_at", period, order)
     hist["role_txt"] = hist["roles"].map(lambda r: ", ".join(sorted({x.title() for x in str(r).split(",")})))
     export_buttons(pd.DataFrame({"Recipient": hist["batch_label"], "Role": hist["role_txt"], "Subject": hist["title"],
                                  "Category": hist["category"], "Date sent": hist["created_at"].str[:16],
@@ -343,7 +350,8 @@ def messages_section():
         st.toast(text, icon=":material/check_circle:")
         st.success(text)
     n = unread_inbox()
-    names = {"inbox": f":material/inbox: Inbox{f' ({n})' if n else ''}", "history": ":material/history: Message history"}
+    names = {"inbox": f":material/inbox: Inbox{f' ({n})' if n else ''}",
+             "inbox_history": ":material/history: Inbox History", "history": ":material/send: Sent Messages"}
     if st.session_state.get("msg_tab") not in names:
         st.session_state["msg_tab"] = "inbox"
     with st.container(key="nc_tab"):
@@ -353,4 +361,7 @@ def messages_section():
     if st.session_state.pop("msg_open_compose", False):  # "Answer" in an inbox message
         st.session_state.pop("sm_nonce", None)
         compose_dialog()
-    (_history_panel if tab == "history" else _inbox_panel)()
+    if tab == "history":
+        _history_panel()
+    else:
+        _inbox_panel("history" if tab == "inbox_history" else "inbox")

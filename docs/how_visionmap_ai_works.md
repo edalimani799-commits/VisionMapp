@@ -89,6 +89,14 @@ student sends a new request. There is no "Waiting for response" status any more.
 - All these rules are checked on the server.
 - Important changes are written to the Access Logs, without the message text.
 
+**Inbox and History (Admin).** Teacher Reports, Help Requests, Password Requests and Messages all work the same way:
+
+- **Inbox** shows what came in today and everything that still waits for the Admin (for example New help requests,
+  Pending password requests, reports Ready to review, unread messages).
+- **History** shows everything, with a **Period** filter (Today, This week, This month, All time) and **Sort by**
+  (Newest first / Oldest first).
+- Messages has three tabs: Inbox, Inbox History (all messages received) and Sent Messages.
+
 **Teacher reports and password requests** change status by themselves:
 
 - **Teacher reports:** Analysis pending → Ready to review (AI finished) → Reviewed (the Admin opened it) → Sent → Read by teacher.
