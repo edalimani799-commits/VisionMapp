@@ -272,13 +272,13 @@ _DARK_CSS = """
 <style>
 :root { color-scheme: dark; --vm-dark-bg:#121212; --vm-dark-text:#EDEDED; }
 html, body, [data-testid="stApp"], [data-testid="stAppViewContainer"] { background:var(--vm-dark-bg) !important; }
-[data-testid="stMain"], [data-testid="stHeader"], [data-testid="stDialog"] dialog, [data-baseweb="popover"], [data-testid="stToast"] {
+[data-testid="stMain"], [data-testid="stHeader"], [data-testid="stDialog"] > div, [data-baseweb="popover"], [data-testid="stToast"] {
   filter: invert(.93) hue-rotate(180deg); }
 [data-testid="stMain"] { background:#FFFFFF; }
-:is([data-testid="stMain"], [data-testid="stDialog"] dialog) :is(input, textarea)::placeholder { color:#6B7489 !important; opacity:1; }
-:is([data-testid="stMain"], [data-testid="stDialog"] dialog) :is(button, input, textarea, [role="tab"]):focus-visible {
+:is([data-testid="stMain"], [data-testid="stDialog"] > div) :is(input, textarea)::placeholder { color:#6B7489 !important; opacity:1; }
+:is([data-testid="stMain"], [data-testid="stDialog"] > div) :is(button, input, textarea, [role="tab"]):focus-visible {
   outline:3px solid #5B3CC4 !important; outline-offset:2px; }
-:is([data-testid="stMain"], [data-testid="stDialog"] dialog) :is(.vm-stat, .vm-welcome, .vm-step, .vm-code, .vm-hero-ai, .vm-ab-hero, .vm-hero,
+:is([data-testid="stMain"], [data-testid="stDialog"] > div) :is(.vm-stat, .vm-welcome, .vm-step, .vm-code, .vm-hero-ai, .vm-ab-hero, .vm-hero,
   .vm-pt-icon, .vm-avatar-sm, .vm-sv-av, .vm-uo-av, .vm-st-av, .vm-ins-i, .vm-as-h span, .vm-set-h span, .vm-ab-h span,
   .vm-st-h span, .vm-profile-card .av, [class*="st-key-vm_thead"], .vm-gridt th, .vm-logt th, .vm-table th, img, video) {
   filter: invert(1) hue-rotate(180deg); }
