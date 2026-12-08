@@ -94,9 +94,9 @@ CSS = _html(f"""
 [class*="st-key-vm_row_sv"] [data-testid="stColumn"]:last-child [data-testid="stHorizontalBlock"] {{ gap:4px !important;
   flex-wrap:nowrap !important; }}
 [class*="st-key-vm_row_sv"] [data-testid="stColumn"]:last-child [data-testid="stColumn"] {{ min-width:0 !important;
-  flex:1 1 0 !important; }}
-[class*="st-key-vm_row_sv"] [data-testid="stColumn"]:last-child button {{ width:100%; min-width:0; padding:4px 0 !important;
-  min-height:34px; }}
+  flex:0 0 auto !important; width:auto !important; }}
+[class*="st-key-vm_row_sv"] [data-testid="stColumn"]:last-child button {{ width:34px !important; min-width:34px !important;
+  height:34px; min-height:34px; padding:0 !important; }}
 .vm-bar {{ height:7px; background:#E6E9F0; border-radius:6px; overflow:hidden; margin-top:3px; }}
 .vm-bar span {{ display:block; height:100%; background:{GREEN}; border-radius:6px; }}
 .vm-small {{ font-size:.8rem; color:#6B7489; }}
