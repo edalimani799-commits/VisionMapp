@@ -182,15 +182,18 @@ check("Admin deletes it: the student sees Closed", "2",
 st.session_state["host_ok"] = True
 N.send_messages([("student", a["id"])], "A", "Rule msg", "Original")
 bt = N.message_history()[0]["batch"]
+check("Admin edits a message nobody has read yet", "edited",
+      lambda: N.edit_message_batch(bt, "Rule msg", "Changed") or
+      ("edited" if [m for m in N.messages_for("student", a["id"]) if m["title"] == "Rule msg"][0]["edited_at"] else "?"))
 first = [m for m in N.messages_for("student", a["id"]) if m["title"] == "Rule msg"][0]
 N.mark_message_read(first["id"], "student", a["id"])
-N.edit_message_batch(bt, "Rule msg", "Changed")
-again = [m for m in N.messages_for("student", a["id"]) if m["id"] == first["id"]][0]
-check("Admin edits: unread again and marked edited", "unread + edited",
-      lambda: "unread + edited" if (not again["is_read"] and again["edited_at"]) else str(again))
-N.delete_message_batch(bt)
-gone = [m for m in N.messages_for("student", a["id"]) if m["id"] == first["id"]][0]
-check("Admin deletes: the student sees only a note", N.DELETED_NOTE, lambda: gone["body"])
+check("After the student read it: Admin cannot edit", "refused", lambda: N.edit_message_batch(bt, "x", "y"))
+check("After the student read it: Admin cannot delete", "refused", lambda: N.delete_message_batch(bt))
+N.send_messages([("student", a["id"])], "A", "Rule msg 2", "Will be deleted")
+bt2 = N.message_history()[0]["batch"]
+N.delete_message_batch(bt2)
+gone = [m for m in N.messages_for("student", a["id"]) if m["title"] == "Message deleted"][0]
+check("Admin deletes an unread message: the student sees only a note", N.DELETED_NOTE, lambda: gone["body"])
 st.session_state["host_ok"] = False
 
 # ---------- Dark mode preference ----------

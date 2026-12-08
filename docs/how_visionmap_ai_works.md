@@ -28,7 +28,7 @@ Passwords are stored as salted **PBKDF2** hashes.
    - A survey has at most 10 questions.
    - The standard question *"Did you understand today's lesson?"* is always question 1.
 2. **Active (published).** Students in the chosen classes answer until the deadline.
-   - After the **first response**, the questions are locked so results never mix.
+   - **Only Draft surveys can be edited.** Once a survey is sent, its questions and settings are locked, so results never mix.
    - **After submitting, a student never sees their answers again** and cannot submit twice.
    - **One deliberate exception:** while the survey is still open, a student can *replace* their answers.
      - They press ✏️ Edit and type the private answer code they got after submitting.
@@ -58,7 +58,10 @@ Passwords are stored as salted **PBKDF2** hashes.
 
 | Action | What the other side sees |
 |---|---|
-| A student edits a request (only while New, In progress or Waiting) | The Admin or teacher sees **"✎ Edited"** and the time. The New counter does not go up. |
+| A student sends a request | **New** |
+| The Admin opens it | **In Progress** (automatically) |
+| The Admin answers it | **Waiting for response** (automatically) |
+| The student edits it (only while New, In progress or Waiting) | The Admin or teacher sees **"✎ Edited"**. The New counter does not go up. |
 | A student deletes a request (only while New, In progress or Waiting) | It disappears for the Admin and the teacher. |
 | Resolved / Closed request | Locked: nobody edits or deletes it. It stays in the history. |
 | The Admin or teacher changes the status | The student gets a short message linked to the request: "Your help request … is now Resolved." |
@@ -67,8 +70,9 @@ Passwords are stored as salted **PBKDF2** hashes.
 
 | Action | What students, teachers and parents see |
 |---|---|
-| The Admin edits a message | It becomes **unread** again and is marked **"✎ Edited"**. |
-| The Admin deletes a message | The text disappears. They only see: "This message was deleted by the School Administration." |
+| The Admin edits a message (only until someone has read it) | It is marked **"✎ Edited"**. |
+| The Admin deletes a message (only until someone has read it) | The text disappears. They only see: "This message was deleted by the School Administration." |
+| Someone has already read it | Locked: it can no longer be edited or deleted. |
 
 **Messages to the School Administration**
 
@@ -80,13 +84,18 @@ Passwords are stored as salted **PBKDF2** hashes.
 - All these rules are checked on the server.
 - Important changes are written to the Access Logs, without the message text.
 
+**Teacher reports and password requests** change status by themselves:
+
+- **Teacher reports:** Analysis pending → Ready to review (AI finished) → Reviewed (the Admin opened it) → Sent → Read by teacher.
+- **Password requests:** Pending → Approved (new password made) → Completed (the person was told) or Rejected.
+
 ## 4. Automatic AI analysis
 
 - **The app computes every number. The AI never invents data;** it only explains numbers it is given.
 - A survey is analysed automatically when **all** of these are true:
   - it has at least 5 responses,
   - its answers changed since the last analysis (a fingerprint of the answers works as a cache, so the same data is never analysed twice),
-  - about **2 minutes** have passed since the last answer, so a class answering together gives one analysis.
+  - the last analysis is at least **1 minute** old: while students are answering, the analysis is refreshed about every minute.
 - When a survey closes, a final analysis is made the same way.
 - The survey page shows **"Last updated"** and a status: up to date, waiting, analysing or error.
 - The Admin reviews each analysis and sends it to **only that survey's teacher**. The teacher reads it inside the app.

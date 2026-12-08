@@ -130,8 +130,7 @@ def view_sent_dialog(m):
 @st.dialog("Edit message", width="large")
 def edit_sent_dialog(m):
     _guard()
-    st.caption(f"To {m['batch_label']} · the change appears for every recipient: the message becomes unread again "
-               "and is marked “Edited”.")
+    st.caption(f"To {m['batch_label']} · possible only until someone reads it. Recipients see it marked “Edited”.")
     with st.form(f"me_{m['batch']}"):
         title = st.text_input("Message subject *", value=m["title"], max_chars=120)
         body = st.text_area("Message content *", value=m["body"], max_chars=2000, height=160)
@@ -182,18 +181,23 @@ def view_inbox_dialog(m):
     st.markdown(f"<div class='vm-desc'>{html.escape(m['body'])}</div>", unsafe_allow_html=True)
     st.markdown("**Answers**")
     if not answers:
-        st.caption("No answer yet.")
+        st.caption("No answer yet. Use the ✉ icon in the table to answer.")
     for r in answers:
         st.markdown(f"<div class='vm-msg unread'><div class='top'><span><b>School Admin (School Administrator)</b>"
                     f"</span><span>Answered {r['created_at'][:16]}</span></div><div class='pv' "
                     f"style='white-space:pre-wrap'>{html.escape(r['body'])}</div></div>", unsafe_allow_html=True)
-    if st.button(":material/reply: Answer", type="primary", key=f"ib_r_{m['id']}"):
-        st.session_state["sm_type"] = "One student" if m["from_role"] == "student" else "One teacher"
-        st.session_state["sm_pick"] = int(m["from_id"])
-        st.session_state["sm_title"] = f"Re: {m['title']}"[:120]
-        st.session_state["sm_related"] = ("inbox", int(m["id"]))
-        st.session_state["msg_open_compose"] = True
-        st.rerun()
+
+
+def _answer(m):
+    """✉ in the Inbox: the message window, already filled in and linked to this question."""
+    _clear_compose()
+    st.session_state["sm_type"] = "One student" if m["from_role"] == "student" else "One teacher"
+    st.session_state["sm_pick"] = int(m["from_id"])
+    st.session_state["sm_title"] = f"Re: {m['title']}"[:120]
+    st.session_state["sm_related"] = ("inbox", int(m["id"]))
+    if not m["is_read"]:
+        set_inbox_read(m["id"], True)  # answering means it was read
+    compose_dialog()
 
 
 @st.dialog("Delete message")
@@ -260,10 +264,8 @@ def _inbox_panel():
             a = c[6].columns(3)
             if a[0].button(":material/visibility:", key=f"ib_v_{m['id']}", help="View"):
                 view_inbox_dialog(m)
-            if a[1].button(":material/mark_email_unread:" if m["is_read"] else ":material/mark_email_read:",
-                           key=f"ib_t_{m['id']}", help="Mark as unread" if m["is_read"] else "Mark as read"):
-                set_inbox_read(m["id"], not m["is_read"])
-                st.rerun()
+            if a[1].button(":material/mail:", key=f"ib_t_{m['id']}", help="Send message (answer)"):
+                _answer(m)
             if a[2].button(":material/delete:", key=f"ib_d_{m['id']}", help="Delete"):
                 delete_inbox_dialog(m)
 
@@ -308,6 +310,8 @@ def _history_panel():
             c[3].markdown(f"<span style='font-size:.82rem'>{html.escape(m['category'])}</span>", unsafe_allow_html=True)
             c[4].markdown(f"<span style='font-size:.84rem'>{m['created_at'][:16]}</span>", unsafe_allow_html=True)
             gone = bool(m["deleted"])
+            seen = int(m["read"] or 0) > 0  # 8 Dec: once someone has read it, it cannot be changed or deleted
+            why = ("Deleted" if gone else f"Locked: already read by {int(m['read'])}" if seen else None)
             c[5].markdown(badge("✕ DELETED", "grey") if gone else
                           f"<span class='vm-small'>{int(m['read'] or 0)}/{m['sent']} read</span>"
                           + (f"<div class='vm-small'>✎ Edited</div>" if m["edited_at"] else ""),
@@ -315,12 +319,11 @@ def _history_panel():
             a = c[6].columns(3)
             if a[0].button(":material/visibility:", key=f"mh_v_{m['batch']}", help="View"):
                 view_sent_dialog(m)
-            if a[1].button(":material/edit:", key=f"mh_e_{m['batch']}", disabled=gone,
-                           help="Deleted messages cannot be changed" if gone else
-                           "Edit (recipients see it as unread and edited)"):
+            if a[1].button(":material/edit:", key=f"mh_e_{m['batch']}", disabled=gone or seen,
+                           help=why or "Edit (possible until someone reads it)"):
                 edit_sent_dialog(m)
-            if a[2].button(":material/delete:", key=f"mh_d_{m['batch']}", disabled=gone,
-                           help="Already deleted" if gone else "Delete (recipients see a short note)"):
+            if a[2].button(":material/delete:", key=f"mh_d_{m['batch']}", disabled=gone or seen,
+                           help=why or "Delete (possible until someone reads it)"):
                 delete_sent_dialog(m)
 
 

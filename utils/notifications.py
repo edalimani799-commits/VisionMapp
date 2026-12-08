@@ -403,6 +403,14 @@ def _batch_where(batch):
     return "batch_id = ?", (batch,)
 
 
+def _check_unread(conn, where, args):
+    """8 Dec rule: a message can be changed or deleted only until someone has read it."""
+    n = conn.execute(f"SELECT COALESCE(SUM(is_read), 0) FROM messages WHERE {where}", args).fetchone()[0]
+    if n:
+        raise NotAllowed(f"This message was already read by {n} "
+                         f"{'person' if n == 1 else 'people'}, so it can no longer be changed or deleted.")
+
+
 def edit_message_batch(batch, title, body):
     """The Admin corrects a message it sent (all its copies). Teacher messages cannot be changed here."""
     _require_host()
@@ -414,9 +422,10 @@ def edit_message_batch(batch, title, body):
     where, args = _batch_where(batch)
 
     def action(conn):
-        cur = conn.execute(f"UPDATE messages SET title = ?, body = ?, edited_at = ?, is_read = 0, read_at = NULL "
+        _check_unread(conn, where, args)
+        cur = conn.execute(f"UPDATE messages SET title = ?, body = ?, edited_at = ? "
                            f"WHERE {where} AND sender_role = 'admin' AND deleted = 0",
-                           (title, body, _now()) + args)  # unread again + "EDITED" for every recipient
+                           (title, body, _now()) + args)  # recipients see "EDITED"
         if cur.rowcount == 0:
             raise NotAllowed("This message cannot be found.")
         log_action(conn, "host", "edit_message", "batch", batch, f"{cur.rowcount} copies")
@@ -429,6 +438,7 @@ def delete_message_batch(batch):
     where, args = _batch_where(batch)
 
     def action(conn):
+        _check_unread(conn, where, args)
         cur = conn.execute(f"UPDATE messages SET deleted = 1, edited_at = ? WHERE {where} AND sender_role = 'admin' "
                            "AND deleted = 0", (_now(),) + args)  # recipients see "deleted by the School Administration"
         if cur.rowcount == 0:
