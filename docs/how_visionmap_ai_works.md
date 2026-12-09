@@ -119,7 +119,8 @@ student sends a new request. There is no "Waiting for response" status any more.
 
 - **Classes and grade levels are compared, never teachers.** Analytics shows a class comparison (1A, 1B …) and a **grade level comparison** (1st–4th grade, e.g. 1st grade = 1A + 1B). Both use the same standard question and the same three answers. Groups under 5 responses are hidden.
 - **There is no combined teacher score and no teacher ranking.**
-- **Teacher action plans** are seen by the teacher who wrote them and by the Admin. Parents see a plan only if the Admin marks it **"Visible to parents"**, and only for their child's class.
+- **Teacher action plans** are written for an AI report the Admin sent to that teacher (Notifications → 🎯), for the teacher's own survey only, and go to the **School Administration** (Admin: Messages → Inbox, "ACTION PLAN"). Like a message, the teacher can edit or delete a plan only until the Admin has read it. Parents see a plan only if the Admin marks it **"Visible to parents"**, and only for their child's class.
+- **Teacher panel:** My Surveys shows only Active and Closed surveys (never Draft or Archived), sortable by every column. The Dashboard has an **AI summary** card: based only on numbers the app calculated for the same standard question, with the number of responses, no score or ranking; under 5 responses it says "not enough responses"; if the AI is off, the rest of the dashboard still works. A teacher can **Close** a help request that is In Progress or Resolved (the student is told; written to the log without text).
 - **Dark mode:** one Dark / Light mode button in every panel (Admin, Teacher, Student). Each person's choice is saved.
 
 ## 4. Automatic AI analysis

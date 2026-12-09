@@ -597,6 +597,16 @@ def survey_state(row, now_s=None):
     return status if status in ("draft", "archived") else "draft"
 
 
+def survey_assigned_dates():
+    """{survey_id: the date it was published (assigned to classes), or the date it was created for older surveys}"""
+    conn = get_conn()
+    try:
+        return {r["id"]: (r["published_at"] or r["created_at"] or "")[:16]
+                for r in conn.execute("SELECT id, published_at, created_at FROM surveys")}
+    finally:
+        conn.close()
+
+
 def survey_response_counts():
     """{survey_id: number of students who submitted it}"""
     conn = get_conn()
@@ -644,7 +654,9 @@ def publish_survey(survey_id, new_deadline=None, actor="host"):
         if not conn.execute("SELECT 1 FROM survey_classes WHERE survey_id = ?", (survey_id,)).fetchone():
             raise NotAllowed("This survey is not sent to any class. Edit it and choose classes first.")
         _check_future(sv["deadline"])
-        conn.execute("UPDATE surveys SET status = 'published', closed_at = NULL WHERE id = ?", (survey_id,))
+        conn.execute("UPDATE surveys SET status = 'published', closed_at = NULL, "
+                     "published_at = COALESCE(published_at, ?) WHERE id = ?",
+                     (datetime.now().strftime("%Y-%m-%d %H:%M"), survey_id))  # the date it was assigned
         log_action(conn, actor, "publish_survey", "survey", survey_id, sv["title"])
     _run(action)
 
@@ -852,13 +864,101 @@ def add_action_plan(teacher_id, survey_id, class_name, text):
     _run(action)
 
 
+def _plan_text(text):
+    text = (text or "").strip()
+    if not text:
+        raise NotAllowed("Please write your action plan first.")
+    if len(text) > 1000:
+        raise NotAllowed("An action plan can have at most 1000 characters.")
+    return text
+
+
+def add_report_plan(teacher_id, message_id, text, recipient="School Administration"):
+    """9 Dec: the teacher writes an action plan for an AI report the Admin sent to THEM. Checked on the server:
+    the report message must be addressed to this teacher, and its survey must be this teacher's own survey."""
+    text = _plan_text(text)
+    if recipient != "School Administration":
+        raise NotAllowed("Action plans can only be sent to the School Administration.")
+
+    def action(conn):
+        m = conn.execute("SELECT batch_id FROM messages WHERE id = ? AND to_role = 'teacher' AND to_id = ? "
+                         "AND category = 'AI Report' AND deleted = 0", (int(message_id), int(teacher_id))).fetchone()
+        if m is None:
+            raise NotAllowed("This AI report was not sent to you.")
+        ins = conn.execute("SELECT id, survey_id FROM ai_insights WHERE shared_batch = ?", (m["batch_id"],)).fetchone()
+        if ins is None:
+            raise NotAllowed("This AI report cannot be found any more.")
+        sv = _survey(conn, ins["survey_id"])
+        if sv["teacher_id"] != int(teacher_id):
+            raise NotAllowed("You can only add plans to your own surveys.")
+        conn.execute("INSERT INTO action_plans (teacher_id, survey_id, class_id, text, insight_id, recipient, created_at) "
+                     "VALUES (?, ?, NULL, ?, ?, ?, ?)", (int(teacher_id), ins["survey_id"], text, ins["id"], recipient,
+                                                        datetime.now().strftime("%Y-%m-%d %H:%M:%S")))
+        log_action(conn, f"teacher:{teacher_id}", "add_action_plan", "survey", ins["survey_id"])
+    _run(action)
+
+
+def _own_unread_plan(conn, teacher_id, plan_id):
+    row = conn.execute("SELECT is_read FROM action_plans WHERE id = ? AND teacher_id = ? AND deleted = 0",
+                       (int(plan_id), int(teacher_id))).fetchone()
+    if row is None:
+        raise NotAllowed("This action plan cannot be found.")
+    if row["is_read"]:
+        raise NotAllowed("The School Administration has already read this plan, so it can no longer be changed "
+                         "or deleted.")
+
+
+def edit_action_plan(teacher_id, plan_id, text):
+    """Like a message: only the writer, and only until the Admin has read it."""
+    text = _plan_text(text)
+
+    def action(conn):
+        _own_unread_plan(conn, teacher_id, plan_id)
+        conn.execute("UPDATE action_plans SET text = ?, edited_at = ? WHERE id = ?",
+                     (text, datetime.now().strftime("%Y-%m-%d %H:%M"), int(plan_id)))
+        log_action(conn, f"teacher:{teacher_id}", "edit_action_plan", "action_plan", plan_id)
+    _run(action)
+
+
+def delete_action_plan(teacher_id, plan_id):
+    def action(conn):
+        _own_unread_plan(conn, teacher_id, plan_id)
+        conn.execute("UPDATE action_plans SET deleted = 1 WHERE id = ?", (int(plan_id),))
+        log_action(conn, f"teacher:{teacher_id}", "delete_action_plan", "action_plan", plan_id)
+    _run(action)
+
+
+def plans_for_admin():
+    """Action plans sent to the School Administration (Messages → Inbox). Admin only."""
+    require_host()
+    conn = get_conn()
+    try:
+        return [dict(r) for r in conn.execute(
+            "SELECT ap.id, ap.teacher_id, ap.text, ap.created_at, ap.is_read, ap.read_at, ap.edited_at, sv.title, "
+            "COALESCE(t.first_name || ' ' || t.last_name, 'Deleted account') AS teacher FROM action_plans ap "
+            "JOIN surveys sv ON sv.id = ap.survey_id LEFT JOIN teachers t ON t.id = ap.teacher_id "
+            "WHERE ap.deleted = 0 AND ap.recipient = 'School Administration' ORDER BY ap.id DESC")]
+    finally:
+        conn.close()
+
+
+def mark_plan_read(plan_id):
+    require_host()
+
+    def action(conn):
+        conn.execute("UPDATE action_plans SET is_read = 1, read_at = COALESCE(read_at, ?) WHERE id = ?",
+                     (datetime.now().strftime("%Y-%m-%d %H:%M"), int(plan_id)))
+    _run(action)
+
+
 def action_plans(teacher_id):
     """All action plans of one teacher, newest first."""
     conn = get_conn()
     rows = conn.execute(
-        "SELECT ap.id, ap.survey_id, sv.title, COALESCE(c.name, 'All my classes') AS cls, ap.text, ap.created_at "
+        "SELECT ap.id, ap.survey_id, sv.title, COALESCE(c.name, 'All my classes') AS cls, ap.text, ap.created_at, "
+        "ap.recipient, ap.is_read, ap.read_at, ap.edited_at, ap.insight_id "
         "FROM action_plans ap JOIN surveys sv ON sv.id = ap.survey_id LEFT JOIN classes c ON c.id = ap.class_id "
-        "WHERE ap.teacher_id = ? ORDER BY ap.id DESC", (int(teacher_id),)).fetchall()
+        "WHERE ap.teacher_id = ? AND ap.deleted = 0 ORDER BY ap.id DESC", (int(teacher_id),)).fetchall()
     conn.close()
     return [dict(r) for r in rows]
 
@@ -1429,7 +1529,7 @@ def parent_support_plans(parent_id, student_id):
             "SELECT ap.text, ap.created_at, sv.title, COALESCE(sb.name, '') AS subject FROM action_plans ap "
             "JOIN surveys sv ON sv.id = ap.survey_id LEFT JOIN subjects sb ON sb.id = sv.subject_id "
             "JOIN survey_classes sc ON sc.survey_id = sv.id AND sc.class_id = ? "
-            "WHERE ap.visible_to_parents = 1 AND (ap.class_id IS NULL OR ap.class_id = ?) "
+            "WHERE ap.visible_to_parents = 1 AND ap.deleted = 0 AND (ap.class_id IS NULL OR ap.class_id = ?) "
             "ORDER BY ap.id DESC", (cls, cls)).fetchall()
     finally:
         conn.close()
@@ -1443,7 +1543,7 @@ def all_action_plans():
         "SELECT ap.id, ap.text, ap.created_at, ap.visible_to_parents, sv.title, "
         "COALESCE(c.name, 'All classes') AS cls, COALESCE(t.first_name || ' ' || t.last_name, '') AS teacher "
         "FROM action_plans ap JOIN surveys sv ON sv.id = ap.survey_id LEFT JOIN classes c ON c.id = ap.class_id "
-        "LEFT JOIN teachers t ON t.id = ap.teacher_id ORDER BY ap.id DESC").fetchall()
+        "LEFT JOIN teachers t ON t.id = ap.teacher_id WHERE ap.deleted = 0 ORDER BY ap.id DESC").fetchall()
     conn.close()
     return [dict(r) for r in rows]
 

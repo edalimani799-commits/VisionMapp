@@ -22,7 +22,7 @@ from utils.notifications import (
     delete_message_batch, edit_message_batch, message_history, recipients, related_question, send_messages,
     set_inbox_read,
 )
-from utils.storage import NotAllowed, all_accounts
+from utils.storage import NotAllowed, all_accounts, mark_plan_read, plans_for_admin
 from utils.styles import badge, page_title, plural, stat_cards
 
 
@@ -207,12 +207,35 @@ def view_inbox_dialog(m):
                          empty="No answer yet. Use the ✉ icon in the table to answer.")
 
 
+@st.dialog("Action plan", width="large")
+def view_plan_dialog(m):
+    """A teacher's action plan for an AI report. Opening it marks it read: the teacher can no longer change it."""
+    _guard()
+    if not m["is_read"]:
+        mark_plan_read(int(m["plan_id"]))
+    edited = m.get("edited_at") and str(m["edited_at"]) not in ("", "nan", "None")
+    st.markdown(f"**{html.escape(m['title'])}** &nbsp;{badge('ACTION PLAN', 'purple')} {badge('✓ READ', 'grey')}"
+                + (f" &nbsp;{badge('✎ EDITED', 'grey')}" if edited else ""), unsafe_allow_html=True)
+    st.markdown(_kv([("From", m["name"]), ("Sent to", "School Administration"), ("Received", m["created_at"][:16]),
+                     ("Edited by the teacher", str(m["edited_at"])[:16] if edited else "—")]), unsafe_allow_html=True)
+    st.markdown("**Teacher's action plan**")
+    st.markdown(f"<div class='vm-desc vm-qbox'><span class='vm-corner'>{badge('✓ READ', 'grey')}</span>"
+                f"<div style='white-space:pre-wrap'>{html.escape(m['body'])}</div></div>", unsafe_allow_html=True)
+    st.caption("Now that you have read it, the teacher can no longer change or delete it. "
+               "To show it to parents, use Parents → Support plans visible to parents.")
+
+
 def _answer(m):
     """✉ in the Inbox: the message window, already filled in and linked to this question."""
     _clear_compose()
     st.session_state["sm_type"] = "One student" if m["from_role"] == "student" else "One teacher"
     st.session_state["sm_pick"] = int(m["from_id"])
     st.session_state["sm_title"] = f"Re: {m['title']}"[:120]
+    if m.get("kind") == "plan":  # a plan needs no "one answer" link: a normal message to the teacher
+        if not m["is_read"]:
+            mark_plan_read(int(m["plan_id"]))
+        compose_dialog()
+        return
     st.session_state["sm_related"] = ("inbox", int(m["id"]))
     if not m["is_read"]:
         set_inbox_read(m["id"], True)  # answering means it was read
@@ -238,8 +261,15 @@ def delete_inbox_dialog(m):
 # =====================================================================
 def _inbox_panel(mode="inbox"):
     """mode "inbox": today's messages + unread ones. mode "history": every message received (Period + Sort)."""
-    rows = pd.DataFrame(admin_inbox(), columns=["id", "from_role", "from_id", "title", "body", "created_at", "is_read",
-                                                "read_at", "deleted", "edited_at", "name", "cls"])
+    cols = ["id", "from_role", "from_id", "title", "body", "created_at", "is_read", "read_at", "deleted", "edited_at",
+            "name", "cls", "kind"]
+    items = [{**m, "kind": "message"} for m in admin_inbox()]
+    # 9 Dec: teachers' action plans for AI reports arrive here too ("ACTION PLAN"); opening one marks it read
+    items += [{"id": f"p{p['id']}", "plan_id": p["id"], "from_role": "teacher", "from_id": p["teacher_id"],
+               "title": f"Action plan: {p['title']}", "body": p["text"], "created_at": p["created_at"],
+               "is_read": p["is_read"], "read_at": p["read_at"], "deleted": 0, "edited_at": p["edited_at"],
+               "name": p["teacher"], "cls": "", "kind": "plan"} for p in plans_for_admin()]
+    rows = pd.DataFrame(items, columns=cols + ["plan_id"]).sort_values("created_at", ascending=False)
     unread = int((rows["is_read"] == 0).sum()) if len(rows) else 0
     stat_cards([(len(rows), "Messages received", "navy", "message"), (unread, "Unread", "purple", "bell"),
                 (int((rows["from_role"] == "student").sum()) if len(rows) else 0, "From students", "blue", "users"),
@@ -276,12 +306,14 @@ def _inbox_panel(mode="inbox"):
         with st.container(key=f"vm_row_msgib_{m['id']}"):
             c = st.columns(w, vertical_alignment="center")
             c[0].markdown(f"<b>{html.escape(m['name'])}</b>", unsafe_allow_html=True)
-            c[1].markdown(badge(m["from_role"].upper(), ROLE_BADGE[m["from_role"]]), unsafe_allow_html=True)
+            plan = m["kind"] == "plan"
+            c[1].markdown(badge("ACTION PLAN", "purple") if plan else
+                          badge(m["from_role"].upper(), ROLE_BADGE[m["from_role"]]), unsafe_allow_html=True)
             c[2].markdown(badge(m["cls"], "blue") if m["cls"] else "—", unsafe_allow_html=True)
             c[3].markdown(("<b>● </b>" if not m["is_read"] else "") +
                           f"<span style='font-size:.88rem'>{html.escape(m['title'])}</span>", unsafe_allow_html=True)
             c[4].markdown(f"<span style='font-size:.84rem'>{m['created_at'][:16]}</span>", unsafe_allow_html=True)
-            done = is_answered("inbox", m["id"])  # 8 Dec: one question -> one answer
+            done = not plan and is_answered("inbox", m["id"])  # 8 Dec: one question -> one answer
             c[5].markdown((badge("● UNREAD", "blue") if not m["is_read"] else
                            badge("↩ ANSWERED", "grey") if done else badge("✓ READ", "grey"))
                           + (f"<div class='vm-small'>✎ Edited</div>"
@@ -289,11 +321,13 @@ def _inbox_panel(mode="inbox"):
                           unsafe_allow_html=True)
             a = c[6].columns(3)
             if a[0].button(":material/visibility:", key=f"ib_v_{m['id']}", help="View"):
-                view_inbox_dialog(m)
+                (view_plan_dialog if plan else view_inbox_dialog)(m)
             if a[1].button(":material/mail:", key=f"ib_t_{m['id']}", disabled=done,
-                           help="Already answered (one answer per message)" if done else "Answer (only once)"):
+                           help="Already answered (one answer per message)" if done else
+                           "Write to the teacher" if plan else "Answer (only once)"):
                 _answer(m)
-            if a[2].button(":material/delete:", key=f"ib_d_{m['id']}", help="Delete"):
+            if a[2].button(":material/delete:", key=f"ib_d_{m['id']}", disabled=plan,
+                           help="Action plans stay in the teacher's history" if plan else "Delete"):
                 delete_inbox_dialog(m)
 
 
@@ -359,7 +393,7 @@ def _history_panel():
 
 def unread_inbox():
     try:
-        return sum(1 for m in admin_inbox() if not m["is_read"])
+        return sum(1 for m in admin_inbox() if not m["is_read"]) + sum(1 for p in plans_for_admin() if not p["is_read"])
     except NotAllowed:
         return 0
 

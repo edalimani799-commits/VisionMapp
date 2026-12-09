@@ -367,6 +367,16 @@ def init_db(path=DB_PATH):
         # support plans: the Admin decides which action plans parents may see; parents' email setting
         if "visible_to_parents" not in [r["name"] for r in conn.execute("PRAGMA table_info(action_plans)")]:
             conn.execute("ALTER TABLE action_plans ADD COLUMN visible_to_parents INTEGER NOT NULL DEFAULT 0")
+        # 9 Dec: an action plan is written for an AI report and sent to the School Administration. Like a message,
+        # it can be changed or deleted only until the Admin has read it.
+        ap_cols = [r["name"] for r in conn.execute("PRAGMA table_info(action_plans)")]
+        for col, kind in (("insight_id", "INTEGER"), ("recipient", "TEXT NOT NULL DEFAULT 'School Administration'"),
+                          ("is_read", "INTEGER NOT NULL DEFAULT 0"), ("read_at", "TEXT"), ("edited_at", "TEXT"),
+                          ("deleted", "INTEGER NOT NULL DEFAULT 0")):
+            if col not in ap_cols:
+                conn.execute(f"ALTER TABLE action_plans ADD COLUMN {col} {kind}")
+        if "published_at" not in [r["name"] for r in conn.execute("PRAGMA table_info(surveys)")]:
+            conn.execute("ALTER TABLE surveys ADD COLUMN published_at TEXT")  # "Date assigned" (9 Dec)
         if "email_notifications" not in [r["name"] for r in conn.execute("PRAGMA table_info(parents)")]:
             conn.execute("ALTER TABLE parents ADD COLUMN email_notifications INTEGER NOT NULL DEFAULT 1")
         # encrypted copy of new passwords, for the Admin's password safe (see utils/secret_box.py)

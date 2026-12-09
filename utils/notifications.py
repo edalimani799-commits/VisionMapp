@@ -250,10 +250,14 @@ def update_help_request(request_id, status=None, priority=None, actor="host", te
                            (int(request_id),)).fetchone()
         if row is None:
             raise NotAllowed("This help request does not exist any more.")
+        if teacher_id is None:  # 9 Dec: without a teacher id only the Admin session may change a request
+            _require_host()
         if teacher_id is not None and (row["to_role"] != "teacher" or row["to_teacher_id"] != int(teacher_id)):
             raise NotAllowed("This request was not sent to you.")
         if row["cancelled"]:
             raise NotAllowed("The student has cancelled this request.")
+        if status == "closed" and teacher_id is not None and row["status"] not in ("in_progress", "resolved", "closed"):
+            raise NotAllowed("Only In Progress or Resolved requests can be closed.")  # 9 Dec (teacher Close)
         conn.execute("UPDATE help_requests SET status = ?, priority = ?, updated_at = ? WHERE id = ?",
                      (status or row["status"], priority or row["priority"], _now(), int(request_id)))
         if notify and status and status != row["status"]:
@@ -791,7 +795,7 @@ def send_teacher_report(survey_id, actor="host"):
     title = f"AI report: {r['title']}"
     body = (f"Subject: {r['subject']} · Topic: {r['topic'] or '—'} · Classes: {r['classes'] or '—'} · "
             f"Based on {plural(r['n'], 'anonymous response')}.\n\n{a['text']}\n\n"
-            "Charts and your action plan: open “My Surveys” and choose this survey. "
+            "Your action plan: open Notifications and press the 🎯 Action plan icon of this report. "
             "The numbers are calculated by the app; the AI only explains them and can make mistakes.")
 
     def action(conn):

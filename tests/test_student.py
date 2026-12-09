@@ -262,6 +262,51 @@ check("Anonymous answers keep only the week (Monday), never the day", "Monday on
       lambda: "Monday only" if all(datetime.strptime(r["answered_on"][:10], "%Y-%m-%d").weekday() == 0
                                    for r in q("SELECT answered_on FROM responses")) else "a day is stored")
 
+# ---------- Teacher panel 9 Dec: action plans for AI reports, Close ----------
+st.session_state["host_ok"] = True
+rep_sv = q("SELECT s.id FROM surveys s WHERE s.teacher_id = ? AND (SELECT COUNT(*) FROM responses r "
+           "WHERE r.survey_id = s.id) >= 5 LIMIT 1", tch)
+if rep_sv:
+    rs = rep_sv[0]["id"]
+    q("UPDATE ai_insights SET shared_at = NULL WHERE survey_id = ?", rs)
+    if not q("SELECT 1 FROM ai_insights WHERE survey_id = ?", rs):
+        S.save_insight(rs, "### Strengths\n- test", "test-model")
+    N.send_teacher_report(rs)
+st.session_state["host_ok"] = False
+rep = next((m for m in N.messages_for("teacher", tch) if m.get("category") == "AI Report"), None)
+check("Teacher has an AI report to plan for", "yes", lambda: "yes" if rep else "no report")
+if rep:
+    check("Another teacher cannot add a plan to this report", "refused",
+          lambda: S.add_report_plan(other_t, rep["id"], "My plan"))
+    check("Only the School Administration can be the recipient", "refused",
+          lambda: S.add_report_plan(tch, rep["id"], "My plan", "Another teacher"))
+    S.add_report_plan(tch, rep["id"], "Three worked examples")
+    plan = S.action_plans(tch)[0]
+    check("Teacher edits own unread plan", "OK", lambda: S.edit_action_plan(tch, plan["id"], "Four examples") or True)
+    check("Another teacher cannot delete the plan", "refused", lambda: S.delete_action_plan(other_t, plan["id"]))
+    st.session_state["host_ok"] = True
+    check("Admin sees the plan in its inbox", "Four examples",
+          lambda: next(p["text"] for p in S.plans_for_admin() if p["id"] == plan["id"]))
+    S.mark_plan_read(plan["id"])
+    st.session_state["host_ok"] = False
+    check("Read plan: the teacher cannot edit it", "refused", lambda: S.edit_action_plan(tch, plan["id"], "x"))
+    check("Read plan: the teacher cannot delete it", "refused", lambda: S.delete_action_plan(tch, plan["id"]))
+    check("Not Admin: read the plans inbox", "refused", lambda: S.plans_for_admin())
+N.ask_for_help(a["id"], N.HELP_CATEGORIES[0], "Close test", "", "Normal", "Close test", "teacher", tch)
+hc = N.help_requests("teacher", tch)[0]
+check("Teacher cannot close a New request", "refused",
+      lambda: N.update_help_request(hc["id"], "closed", actor="teacher", teacher_id=tch))
+N.update_help_request(hc["id"], "in_progress", actor="teacher", teacher_id=tch)
+check("Student (no Admin, no teacher) cannot close a request", "refused",
+      lambda: N.update_help_request(hc["id"], "closed"))
+check("Another teacher cannot close it", "refused",
+      lambda: N.update_help_request(hc["id"], "closed", actor="teacher", teacher_id=other_t))
+N.update_help_request(hc["id"], "closed", actor="teacher", teacher_id=tch)
+check("Teacher closes an In Progress request; the student is told", "is now: Closed",
+      lambda: "is now: Closed" if any("is now: Closed" in m["body"] for m in N.messages_for("student", a["id"])
+                                      if m.get("related_id") == hc["id"]) else "no message")
+check("Closed request is locked for the student", "refused", lambda: N.student_cancel_help(a["id"], hc["id"]))
+
 # ---------- Dark mode preference ----------
 S.set_student_theme(a["id"], "dark")
 check("Dark mode choice is saved for this student", "dark", lambda: S.student_theme(a["id"]))

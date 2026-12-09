@@ -8,6 +8,7 @@ and the same Inbox | History logic. What a teacher may see does NOT change:
   - help requests sent to them, and their own messages
 """
 import html
+import json
 from datetime import date, datetime, timedelta
 
 import pandas as pd
@@ -31,8 +32,9 @@ from utils.notifications import (
     teacher_send_message, teacher_sent_messages, update_help_request,
 )
 from utils.storage import (
-    NotAllowed, action_plans, add_action_plan, class_sizes, completions_by_survey_class,
-    load_data, session_ok, set_teacher_theme, survey_state, teacher_classes, teacher_theme,
+    NotAllowed, action_plans, add_report_plan, class_sizes, completions_by_survey_class, delete_action_plan,
+    edit_action_plan,
+    load_data, session_ok, set_teacher_theme, survey_assigned_dates, survey_state, teacher_classes, teacher_theme,
 )
 from utils.styles import (apply_dark_mode, badge, dark_mode_button, menu_title, page_title, plural, stat_cards,
                           status_tabs, topbar, welcome_banner)
@@ -40,7 +42,7 @@ from utils.styles import (apply_dark_mode, badge, dark_mode_button, menu_title, 
 GREEN, AMBER, RED, PURPLE = "#20B486", "#F4A340", "#E45B65", "#7950D8"
 MIN = 5  # fewer answers than this are hidden to protect student privacy
 
-PAGES = ["Dashboard", "My Surveys", "Progress", "Action Plans", "Notifications", "Messages", "Help Requests",
+PAGES = ["Dashboard", "My Surveys", "Action Plans", "Notifications", "Messages", "Help Requests",
          "My Account"]
 ICONS = {"Dashboard": ":material/dashboard:", "My Surveys": ":material/assignment:", "Progress": ":material/trending_up:",
          "Action Plans": ":material/flag:", "Notifications": ":material/notifications:", "Messages": ":material/mail:",
@@ -165,8 +167,9 @@ def teacher_page():
     mine_all["clarity"] = pd.to_numeric(mine_all["clarity"], errors="coerce")
     surveys = load_data(SURVEYS_FILE, SURVEY_COLS)
     now_s = datetime.now().strftime("%Y-%m-%d %H:%M")
-    my_surveys = surveys[(surveys["teacher"] == me) & (surveys["status"] == "published")].copy()
-    my_surveys["state"] = [survey_state(r, now_s) for _, r in my_surveys.iterrows()]
+    my_surveys = surveys[(surveys["teacher"] == me) & surveys["status"].isin(["published", "closed"])].copy()
+    # 9 Dec: a teacher sees only Active or Closed surveys (never Draft or Archived)
+    my_surveys["state"] = ["closed" if r["status"] == "closed" else survey_state(r, now_s) for _, r in my_surveys.iterrows()]
     my_surveys = my_surveys[my_surveys["classes"].apply(lambda c: any(x in my_classes for x in str(c).split(",")))]
     saved_ai = latest_shared_insights()  # only AI reports the Admin reviewed and sent
     done = completions_by_survey_class()
@@ -185,21 +188,17 @@ def teacher_page():
     if page == "Dashboard":
         answered = mine[mine["understood"] != ""]
         pct = round((answered["understood"] == "Yes, completely").mean() * 100) if len(answered) >= MIN else None
-        stat_cards([(int((my_surveys["state"] == "open").sum()), "Open surveys", "orange", "clipboard",
+        stat_cards([(int((my_surveys["state"] == "open").sum()), "Active surveys", "orange", "clipboard",
                      f"{len(my_surveys)} in total"),
                     (len(mine), "Anonymous responses", "navy", "users", class_choice),
-                    (f"{pct}%" if pct is not None else "–", "Understood completely", "green", "check",
+                    (f"{pct}%" if pct is not None else "–", "Fully understood", "green", "check",
                      "hidden under 5 responses" if pct is None else "self-reported"),
                     (sum(1 for h in my_help if h["status"] == "new"), "New help requests", "purple", "help")])
+        ai_summary_card(my_row, mine, class_choice)
         todo_panel(my_surveys, participation, saved_ai, my_help)
-        page_title("Overview", "chart")
-        overview(me, my_row, class_choice, mine, my_surveys, saved_ai)
-    elif page == "My Surveys":
-        page_title("My Surveys", "clipboard")
-        survey_list(my_row, my_surveys, mine, participation, saved_ai, class_choice, now_s)
+        dashboard_charts(my_row, class_choice, mine)
     else:
-        page_title("Progress", "trend")
-        progress(mine)
+        my_surveys_page(my_surveys, mine, participation)
 
 
 def todo_panel(my_surveys, participation, saved_ai, my_help):
@@ -229,25 +228,92 @@ def todo_panel(my_surveys, participation, saved_ai, my_help):
             st.markdown(n)
 
 
+@st.dialog("Action plan", width="large")
+def plan_view_dialog(p):
+    state = badge("✓ READ BY ADMIN", "grey") if p["is_read"] else badge("● NOT READ YET", "blue")
+    st.markdown(f"**{html.escape(p['title'])}** &nbsp;{state}"
+                + (f" &nbsp;{badge('✎ EDITED', 'grey')}" if p.get("edited_at") else ""), unsafe_allow_html=True)
+    st.markdown(_kv([("Survey", p["title"]), ("Center", p.get("recipient") or "School Administration"),
+                     ("Sent", p["created_at"][:16]), ("Read", (p.get("read_at") or "—")[:16]),
+                     ("Edited", (p.get("edited_at") or "—")[:16])]), unsafe_allow_html=True)
+    st.markdown("**My Action Plan**")
+    foot = f"✎ Edited {str(p['edited_at'])[11:16]}" if p.get("edited_at") else ""
+    st.markdown(f"<div class='vm-desc vm-qbox'><span class='vm-corner'>{state}</span>"
+                f"<div style='white-space:pre-wrap'>{html.escape(p['text'])}</div>"
+                + (f"<div class='ft'>{foot}</div>" if foot else "") + "</div>", unsafe_allow_html=True)
+    st.caption("🔒 You can edit or delete a plan only until the School Administration has read it.")
+
+
+@st.dialog("Edit action plan", width="large")
+def plan_edit_dialog(tid, p):
+    text = st.text_area("My Action Plan *", value=p["text"], max_chars=1000, height=150, key=f"tpe_{p['id']}")
+    st.caption("Possible until the School Administration reads it. They see that it was edited.")
+    b1, b2 = st.columns(2)
+    if b1.button("Cancel", use_container_width=True, key=f"tpe_c_{p['id']}"):
+        st.rerun()
+    if b2.button(":material/save: Save changes", type="primary", use_container_width=True, key=f"tpe_s_{p['id']}"):
+        try:
+            edit_action_plan(tid, p["id"], text)
+            st.session_state["teacher_msg"] = "Your action plan was updated."
+            st.rerun()
+        except NotAllowed as problem:
+            st.error(str(problem))
+
+
+@st.dialog("Delete action plan")
+def plan_delete_dialog(tid, p):
+    st.markdown(f"**Are you sure you want to delete your action plan for “{html.escape(p['title'])}”?**")
+    st.caption("It disappears for you and for the School Administration. This cannot be undone.")
+    b1, b2 = st.columns(2)
+    if b1.button("Cancel", use_container_width=True, key=f"tpd_c_{p['id']}"):
+        st.rerun()
+    if b2.button(":material/delete: Delete", type="primary", use_container_width=True, key=f"tpd_d_{p['id']}"):
+        try:
+            delete_action_plan(tid, p["id"])
+            st.session_state["teacher_msg"] = "Your action plan was deleted."
+            st.rerun()
+        except NotAllowed as problem:
+            st.error(str(problem))
+
+
 def plan_history(my_row):
     page_title("Action Plans", "trophy")
-    plans = action_plans(my_row["_id"])
-    st.caption("What you decided to do after each survey. Write a new plan in My Surveys → open a survey.")
+    tid = int(my_row["_id"])
+    plans = action_plans(tid)
+    st.caption("Your action plans for the AI reports. Write a new one in Notifications → 🎯 of a report.")
+    unread = sum(1 for p in plans if not p["is_read"])
+    status_tabs([("All", len(plans), "navy"), ("Not read yet", unread, "blue"), ("Read by Admin", len(plans) - unread, "grey")])
+    inbox = [p for p in plans if not p["is_read"] or _today(p["created_at"])]
+    mode = inbox_or_history("tap", len(inbox), len(plans), history_label="Action History")
     with st.container(border=True):
-        st.markdown(_h("clock", "History of action plans"), unsafe_allow_html=True)
-        w = [2.2, 0.9, 1.2, 4.2]
-        with st.container(key="vm_thead_tplans"):
-            for col, head in zip(st.columns(w), ["Survey", "Class", "Date", "Plan"]):
-                col.markdown(f"**{head.upper()}**")
-        if not plans:
-            st.info("No action plans yet. Open a survey in My Surveys and write what you will do next.")
-        for i, p in enumerate(plans):
-            with st.container(key=f"vm_row_tplans_{i}"):
-                c = st.columns(w, vertical_alignment="center")
-                c[0].markdown(f"<b>{html.escape(p['title'])}</b>", unsafe_allow_html=True)
-                c[1].markdown(badge(p["cls"] or "All", "blue"), unsafe_allow_html=True)
-                c[2].markdown(_small(p["created_at"][:16]), unsafe_allow_html=True)
-                c[3].markdown(_small(p["text"]), unsafe_allow_html=True)
+        f = st.columns([2.2, 1.2, 1.2] if mode == "history" else [1])
+        q = f[0].text_input("Search", placeholder="Survey or text…", key="tap_q")
+        if mode == "history":
+            period, order = history_filters(f[1], f[2], "tap")
+    rows = inbox if mode == "inbox" else [p for p in plans if in_period(p["created_at"], period)]
+    if q:
+        rows = [p for p in rows if q.lower() in f"{p['title']} {p['text']}".lower()]
+    rows = sort_rows(rows, "created_at", order if mode == "history" else "Newest first")
+
+    def actions(p, cols):
+        locked = bool(p["is_read"])
+        why = "Locked: the School Administration has read it" if locked else None
+        if cols[0].button(":material/edit:", key=f"tap_e_{p['id']}", help=why or "Edit", disabled=locked):
+            plan_edit_dialog(tid, p)
+        if cols[1].button(":material/delete:", key=f"tap_d_{p['id']}", help=why or "Delete", disabled=locked):
+            plan_delete_dialog(tid, p)
+
+    with st.container(border=True):
+        st.markdown(_h("bell" if mode == "inbox" else "clock",
+                       "Action plans" if mode == "inbox" else "Action History"), unsafe_allow_html=True)
+        _table("tap", rows, ["Survey", "Center", "Sent", "Read by Admin", "Status"],
+               lambda p: [f"<b>{html.escape(p['title'])}</b>", _small(p.get("recipient") or "School Administration"),
+                          _small(p["created_at"][:16]), _small((p.get("read_at") or "—")[:16]),
+                          (badge("✓ READ BY ADMIN", "grey") if p["is_read"] else badge("● NOT READ YET", "blue"))
+                          + ("<div class='vm-small'>✎ Edited</div>" if p.get("edited_at") else "")],
+               plan_view_dialog,
+               "No action plans yet." if not plans else "Nothing new today. Older plans are in Action History."
+               if mode == "inbox" and not q else "No plans match these filters.", extra=actions)
 
 
 # =====================================================================
@@ -262,10 +328,14 @@ def note_dialog(tid, m):
     st.markdown(_kv([("Sent by", m.get("sender") or "School Admin"), ("Received", m["created_at"][:16]),
                      ("Category", m.get("category") or "Announcement"), ("Priority", m.get("priority") or "Normal")]),
                 unsafe_allow_html=True)
-    if report:
-        st.markdown("**AI report** · reviewed by the school; the numbers are calculated by the app.")
-        with st.container(border=True):
-            st.markdown(m["body"])
+    if report:  # the same coloured cards as the Admin's "AI insight" window
+        from app_pages.surveys_admin import CSS as SURVEY_CSS, _insight_cards
+        st.markdown(SURVEY_CSS, unsafe_allow_html=True)
+        head, _, rest = m["body"].partition("\n\n")
+        st.caption(head)
+        _insight_cards(rest.rsplit("\n\n", 1)[0] if "\n\n" in rest else rest)
+        st.caption("The numbers are calculated by the app; the AI only explains them and can make mistakes. "
+                   "Use 🎯 in the table to write your action plan.")
     else:
         st.markdown("**Message**")
         st.markdown(f"<div class='vm-desc' style='white-space:pre-wrap'>{html.escape(m['body'])}</div>",
@@ -303,7 +373,39 @@ def notifications_page(tid, notes):
                           _small(m["created_at"][:16]), _status_badge(m["is_read"], m)],
                lambda m: note_dialog(tid, m),
                "No notifications yet." if not notes else "Nothing new today. Older notifications are in History."
-               if mode == "inbox" and not q else "No notifications match these filters.")
+               if mode == "inbox" and not q else "No notifications match these filters.",
+               extra=lambda m, cols: _plan_icon(tid, m, cols[0]))
+
+
+def _plan_icon(tid, m, col):
+    report = m.get("category") == "AI Report" and not m.get("deleted")
+    if col.button(":material/flag:", key=f"tnote_p_{m['id']}", disabled=not report,
+                  help="Action plan for this AI report" if report else "Action plans are written for AI reports"):
+        st.session_state["tap_done"] = False
+        plan_dialog(tid, m)
+
+
+@st.dialog("My Action Plan", width="large")
+def plan_dialog(tid, m):
+    st.markdown(f"**{html.escape(m['title'])}** &nbsp;{badge('AI REPORT', 'purple')}", unsafe_allow_html=True)
+    st.caption("What will you do in the next lessons? The School Administration reads it. You can change or delete "
+               "it until it has been read.")
+    st.selectbox("Select recipient", ["School Administration"], key=f"tap_to_{m['id']}",
+                 help="Action plans go to the School Administration only (teachers never see each other's surveys).")
+    text = st.text_area("My Action Plan *", max_chars=1000, height=150, key=f"tap_text_{m['id']}",
+                        placeholder="e.g. Start the next 3 lessons with short worked examples on verb tenses.")
+    b1, b2 = st.columns(2)
+    if b1.button("Cancel", use_container_width=True, key=f"tap_c_{m['id']}"):
+        st.rerun()
+    if b2.button(":material/send: Send action plan", type="primary", use_container_width=True, key=f"tap_s_{m['id']}",
+                 disabled=st.session_state.get("tap_done", False)):
+        try:
+            add_report_plan(tid, m["id"], text, "School Administration")  # checked on the server
+            st.session_state["tap_done"] = True
+            st.session_state["teacher_msg"] = "Your action plan was sent to the School Administration."
+            st.rerun()
+        except NotAllowed as problem:
+            st.error(str(problem))
 
 
 # =====================================================================
@@ -631,7 +733,7 @@ def help_page(my_row, my_help):
     rows = sort_rows(rows, "created_on", order if mode == "history" else "Newest first")
     st.markdown(_h("bell" if mode == "inbox" else "clock",
                    "Open help requests" if mode == "inbox" else "History of help requests"), unsafe_allow_html=True)
-    w = [1.8, 0.7, 1.5, 1.2, 0.9, 1.3, 1.1]
+    w = [1.7, 0.7, 1.4, 1.2, 0.9, 1.3, 1.5]
     with st.container(key="vm_thead_thelp"):
         for col, head in zip(st.columns(w), ["Student", "Class", "Category", "Date", "Priority", "Status", "Actions"]):
             col.markdown(f"**{head.upper()}**")
@@ -647,7 +749,7 @@ def help_page(my_row, my_help):
             c[3].markdown(_small(str(h["created_on"])[:16]), unsafe_allow_html=True)
             c[4].markdown(badge(h["priority"].upper(), PRIO_BADGE[h["priority"]]), unsafe_allow_html=True)
             c[5].markdown(badge(*HELP_BADGE[h["status"]]), unsafe_allow_html=True)
-            a = c[6].columns(2)
+            a = c[6].columns(3)
             if a[0].button(":material/visibility:", key=f"thv_{h['id']}", help="View the request / update status"):
                 help_dialog(h, my_row)
             done = is_answered("help", h["id"])
@@ -655,6 +757,28 @@ def help_page(my_row, my_help):
                            help="Already answered (one answer per request)" if done else
                            "Closed" if h["status"] == "closed" else "Answer the student"):
                 answer_dialog(h, my_row)
+            can_close = h["status"] in ("in_progress", "resolved")
+            if a[2].button(":material/cancel:", key=f"thc_{h['id']}", disabled=not can_close,
+                           help="Close request" if can_close else "Only In Progress or Resolved requests can be closed"):
+                close_dialog(h, my_row)
+
+
+@st.dialog("Close help request")
+def close_dialog(h, my_row):
+    st.markdown(f"**Close the request “{html.escape(h['title'] or h['category'])}” of {html.escape(h['student'])}?**")
+    st.caption("The request becomes Closed and is locked for the student. The student gets the message "
+               "“Your help request … is now: Closed.”")
+    b1, b2 = st.columns(2)
+    if b1.button("Cancel", use_container_width=True, key=f"thc_c_{h['id']}"):
+        st.rerun()
+    if b2.button(":material/cancel: Close request", type="primary", use_container_width=True, key=f"thc_ok_{h['id']}"):
+        try:
+            tid = int(my_row["_id"])
+            update_help_request(h["id"], "closed", actor=f"teacher:{tid}", teacher_id=tid)  # logged, no text
+            st.session_state["teacher_msg"] = f"The request of {h['student']} was closed."
+            st.rerun()
+        except NotAllowed as problem:
+            st.error(str(problem))
 
 
 # =====================================================================
@@ -690,41 +814,6 @@ def account_page(my_row):
             password_dialog(my_row["username"])
 
 
-def overview(me, my_row, class_choice, mine, my_surveys, saved_ai):
-    if len(mine) < MIN:
-        st.warning("🔒 Fewer than 5 responses here. Results are hidden to protect student privacy.")
-        return
-    m1, m2, m3 = st.columns(3)
-    m1.metric("Fully understood", count_text(mine["understood"], "Yes, completely"))
-    m2.metric("Partially understood", count_text(mine["understood"], "Partly"))
-    m3.metric("Did not understand", count_text(mine["understood"], "No"))
-    st.caption(f"Based on {len(mine)} anonymous responses. Unanswered questions are not counted.")
-
-    # 8 Dec: no PDF any more; the AI reports are read inside the app (My Surveys → AI insight)
-
-    c1, c2 = st.columns(2)
-    with c1:
-        st.subheader("Did students understand?")
-        answered = mine[mine["understood"] != ""]
-        counts = answered["understood"].value_counts().rename_axis("answer").reset_index(name="students")
-        counts["answer"] = counts["answer"].map(lambda v: answer_label("understood", v))  # Fully understood …
-        fig = px.pie(counts, names="answer", values="students", hole=0.5, color="answer",
-                     color_discrete_map={"Fully understood": GREEN, "Partially understood": AMBER,
-                                         "Did not understand": RED})
-        fig.update_traces(textinfo="value+percent")
-        st.plotly_chart(fig, use_container_width=True, key="teacher_pie")
-    with c2:
-        st.subheader("🧠 Smart Summary")
-        st.info(smart_summary(mine))
-        st.subheader("💡 Smart Tips")
-        for tip in ai_conclusion(mine):
-            st.markdown(f"- {tip}")
-        st.caption("Calculated by the app from real student answers.")
-    if class_choice == "All my classes":
-        class_breakdown(mine)
-    mind_map(mine, my_row["subject"])
-
-
 def question_charts(data, q_keys, prefix):
     """Answer distribution for every question (choice, yes/no and scale questions)."""
     for n, key in enumerate(q_keys, start=1):
@@ -754,70 +843,62 @@ def question_charts(data, q_keys, prefix):
                         key=f"{prefix}_{key}")
 
 
-def survey_list(my_row, my_surveys, mine, participation, saved_ai, class_choice, now_s):
-    if my_surveys.empty:
-        st.info("No surveys have been sent for your lessons yet.")
-        return
-    st.caption("Open surveys first, then closed ones. Results appear when a survey has at least 5 responses.")
-    plans = action_plans(my_row["_id"])
-    ordered = pd.concat([my_surveys[my_surveys["state"] == "open"].iloc[::-1],
-                         my_surveys[my_surveys["state"] == "closed"].iloc[::-1]])
-    for _, s in ordered.iterrows():
-        answered, expected = participation(s)
-        rate = round(answered / expected * 100) if expected else 0
-        badge = "✅ Open" if s["state"] == "open" else "🔒 Closed"
-        with st.expander(f"{badge} · {s['title']} · {answered}/{expected} answered ({rate}%)"):
-            st.markdown(f"**Topic:** {s['topic']}  \n**Classes:** {s['classes']}  \n"
-                        f"**Deadline:** {s['deadline'] or 'no deadline'}")
-            st.progress(min(rate, 100) / 100, text=f"Completion: {answered} of {plural(expected, 'student')} ({rate}%)")
-            if s["state"] == "open" and expected and rate < 50:
-                st.warning(f"📉 Low participation: only {rate}% of students answered so far.")
-            data = mine[mine["survey_id"] == s["survey_id"]]
-            if len(data) < MIN:
-                st.info("🔒 Fewer than 5 responses. Results are hidden to protect student privacy.")
-            else:
-                q_keys = [k for k in str(s["questions"]).split(",") if k in QUESTION_BANK]
-                question_charts(data, q_keys, f"q_{s['survey_id']}")
-            info = saved_ai.get(s["survey_id"])
-            st.markdown("**🤖 AI insight**")
-            if info:
-                try:  # the same readable coloured cards as in the Admin panel (only grouped results)
-                    from app_pages.surveys_admin import CSS as SURVEY_CSS, _insight_cards
-                    st.markdown(SURVEY_CSS, unsafe_allow_html=True)
-                    _insight_cards(info["text"])
-                except Exception:
-                    st.markdown(info["text"])
-                st.caption(f"Created {info['created_at']} · Numbers are calculated by the app; "
-                           "the AI only explains them and can make mistakes.")
-            else:
-                st.caption("No AI report yet. The school sends one after the survey has enough responses.")
+def _box(title, note=""):
+    """The same chart box title as the Admin Analytics and Dashboard."""
+    st.markdown(f"#### {title}")
+    if note:
+        st.caption(note)
 
-            # ---- action plan for this survey (T2) ----
-            st.markdown("**🎯 My action plan**")
-            for p in [p for p in plans if p["survey_id"] == s["survey_id"]]:
-                st.markdown(f"- *{p['created_at'][:16]} · {p['cls']}*: {p['text']}")
-            with st.form(f"plan_{s['survey_id']}", clear_on_submit=True):
-                text = st.text_area("What will you do in the next lessons?", max_chars=1000,
-                                    placeholder="e.g. Start with 3 short worked examples on fractions.")
-                if st.form_submit_button(":material/save: Save action plan"):
-                    try:
-                        add_action_plan(my_row["_id"], s["survey_id"],
-                                        None if class_choice == "All my classes" else class_choice, text)
-                        st.success("Action plan saved.")
-                        st.rerun()
-                    except NotAllowed as problem:
-                        st.error(str(problem))
+
+def _chart_layout(fig, height=300):
+    fig.update_layout(height=height, margin=dict(l=10, r=10, t=10, b=10), paper_bgcolor="rgba(0,0,0,0)",
+                      plot_bgcolor="rgba(0,0,0,0)", legend=dict(orientation="h", y=-0.18, title=None))
+    return fig
+
+
+def dashboard_charts(my_row, class_choice, mine):
+    """Understanding, progress over time and class breakdown: grouped, anonymous, 5 or more answers only."""
+    if len(mine) < MIN:
+        st.warning("🔒 Fewer than 5 responses here. Results are hidden to protect student privacy.")
+        return
+    answered = mine[mine["understood"] != ""]
+    left, right = st.columns(2, gap="large")
+    with left, st.container(border=True):
+        _box(":material/donut_large: Did students understand?",
+             f"How well did you understand this lesson? · {plural(len(answered), 'response')}")
+        counts = answered["understood"].value_counts().rename_axis("answer").reset_index(name="students")
+        counts["answer"] = counts["answer"].map(lambda v: answer_label("understood", v))
+        fig = px.pie(counts, names="answer", values="students", hole=0.55, color="answer",
+                     color_discrete_map={"Fully understood": GREEN, "Partially understood": AMBER,
+                                         "Did not understand": RED})
+        fig.update_traces(textinfo="value+percent")
+        st.plotly_chart(_chart_layout(fig), use_container_width=True, config={"displayModeBar": False},
+                        key="teacher_pie")
+    with right, st.container(border=True):
+        _box(":material/trending_up: Progress", "Share of students who fully understood, per period "
+                                                "(periods with fewer than 5 answers are skipped).")
+        progress(mine)
+    with st.container(border=True):
+        _box(":material/lightbulb: Smart summary", "Calculated by the app from the anonymous answers.")
+        st.info(smart_summary(mine))
+        for tip in ai_conclusion(mine):
+            st.markdown(f"- {tip}")
+    if class_choice == "All my classes":
+        with st.container(border=True):
+            class_breakdown(mine)
+    with st.container(border=True):
+        mind_map(mine, my_row["subject"])
 
 
 def progress(mine):
-    """How understanding changed over time (T3). Periods with fewer than 5 answers are skipped."""
-    view = st.radio("Show progress", ["Weekly", "Monthly"], horizontal=True, key="teacher_period")
+    """How understanding changed over time. Periods with fewer than 5 answers are skipped."""
+    view = st.segmented_control("Period", ["Weekly", "Monthly"], default="Weekly", key="teacher_period",
+                                label_visibility="collapsed") or "Weekly"
     data = mine[mine["understood"] != ""].copy()
     if data.empty:
         st.info("No responses yet.")
         return
-    dates = pd.to_datetime(data["timestamp"].str[:10])
-    data["period"] = dates.dt.to_period("W" if view == "Weekly" else "M").dt.start_time
+    data["period"] = pd.to_datetime(data["timestamp"].str[:10]).dt.to_period("W" if view == "Weekly" else "M").dt.start_time
     table = data.groupby("period").agg(
         responses=("understood", "size"),
         understood=("understood", lambda x: round((x == "Yes, completely").mean() * 100))).reset_index()
@@ -826,16 +907,122 @@ def progress(mine):
         st.info("Not enough responses yet to show progress.")
         return
     table["Period"] = table["period"].dt.strftime("Week of %d %b" if view == "Weekly" else "%B %Y")
-    if len(table) >= 2:
-        last, before = table.iloc[-1]["understood"], table.iloc[-2]["understood"]
-        st.metric(f"Understood completely ({table.iloc[-1]['Period']})", f"{last}%",
-                  delta=f"{last - before} points vs previous {'week' if view == 'Weekly' else 'month'}")
-    fig = px.line(table, x="Period", y="understood", markers=True, text="understood", range_y=[0, 100],
-                  color_discrete_sequence=[GREEN], labels={"understood": "% understood completely"})
+    fig = px.line(table, x="Period", y="understood", markers=True, text="understood", range_y=[0, 105],
+                  color_discrete_sequence=[GREEN], labels={"understood": "% fully understood", "Period": ""},
+                  hover_data={"responses": True})
     fig.update_traces(textposition="top center")
-    st.plotly_chart(fig, use_container_width=True, key="teacher_progress")
-    st.dataframe(table[["Period", "responses", "understood"]].rename(
-        columns={"responses": "Responses", "understood": "Understood completely %"}), hide_index=True)
+    st.plotly_chart(_chart_layout(fig, 260), use_container_width=True, config={"displayModeBar": False},
+                    key="teacher_progress")
     st.caption("Self-reported understanding. This shows how learning develops; it is not a teacher rating.")
 
 
+# ---------------- AI summary (9 Dec) ----------------
+@st.cache_data(ttl=3600, show_spinner=False)
+def _ai_summary(facts_json):
+    """Cached: the same numbers are never sent to the AI twice within an hour."""
+    from utils.ai import ask_assistant
+    question = ("Write 2 or 3 short, friendly sentences for the teacher about how their students' understanding "
+                "developed. Use ONLY the numbers in the data. Compare only the same standard question with the same "
+                "answers between periods. Always mention how many responses the numbers are based on. Do not give "
+                "a score, a ranking or any judgement of the teacher.")
+    return ask_assistant(question, json.loads(facts_json))[0]
+
+
+def ai_summary_card(my_row, mine, class_choice):
+    """A short AI summary of the teacher's progress, based only on numbers calculated by the app."""
+    from utils.ai import AIUnavailable, ai_ready
+    with st.container(border=True):
+        st.markdown(_h("sparkles", "AI summary"), unsafe_allow_html=True)
+        data = mine[mine["understood"] != ""].copy()
+        if len(data) < MIN:
+            st.caption(f"Not enough responses ({len(data)} of at least {MIN}). The summary appears when there are "
+                       "more answers.")
+            return
+        data["week"] = pd.to_datetime(data["timestamp"].str[:10]).dt.to_period("W").dt.start_time.dt.strftime("%Y-%m-%d")
+        weeks = []
+        for week, part in data.groupby("week"):
+            if len(part) >= MIN:  # small groups are never sent
+                weeks.append({"week_starting": week, "responses": len(part),
+                              "fully_understood_pct": round((part["understood"] == "Yes, completely").mean() * 100),
+                              "partially_pct": round((part["understood"] == "Partly").mean() * 100),
+                              "did_not_understand_pct": round((part["understood"] == "No").mean() * 100)})
+        facts = {"subject": my_row["subject"], "classes": class_choice,
+                 "question": "How well did you understand this lesson?",
+                 "answers": ["Fully understood", "Partially understood", "Did not understand"],
+                 "total_responses": len(data), "weeks": weeks[-6:]}
+        if not ai_ready():
+            st.caption("The AI is switched off or not set up, so there is no AI summary. All numbers and charts on "
+                       "this page still work.")
+            return
+        try:
+            with st.spinner("Writing the summary…"):
+                st.markdown(_ai_summary(json.dumps(facts, sort_keys=True)))
+            st.caption(f"Based on {plural(len(data), 'anonymous response')}. The numbers are calculated by the app; "
+                       "the AI only explains them and can make mistakes.")
+        except AIUnavailable as problem:
+            st.caption(f"The AI summary is not available right now ({problem}). The rest of the dashboard works.")
+        except Exception:  # noqa: BLE001 - never break the dashboard
+            st.caption("The AI summary is not available right now. The rest of the dashboard works.")
+
+
+# ---------------- My Surveys (9 Dec): Active / Closed only, sortable table ----------------
+SV_COLS = [("title", "Survey name"), ("subject", "Subject"), ("created_by", "Created by"), ("classes", "Class"),
+           ("assigned", "Date assigned"), ("state", "Status")]
+
+
+@st.dialog("Survey", width="large")
+def survey_dialog(s, data, answered, expected):
+    state = badge("● ACTIVE", "blue") if s["state"] == "open" else badge("✕ CLOSED", "grey")
+    st.markdown(f"**{html.escape(s['title'])}** &nbsp;{state}", unsafe_allow_html=True)
+    rate = round(answered / expected * 100) if expected else 0
+    st.markdown(_kv([("Subject", s["subject"]), ("Topic", s["topic"] or "—"), ("Classes", s["classes"].replace(",", ", ")),
+                     ("Date assigned", s["assigned"]), ("Deadline", s["deadline"] or "no deadline"),
+                     ("Answered", f"{answered} of {expected} ({rate}%)")]), unsafe_allow_html=True)
+    if s["state"] == "open" and expected and rate < 50:
+        st.warning(f"📉 Low participation: only {rate}% of students answered so far.")
+    if len(data) < MIN:
+        st.info("🔒 Fewer than 5 responses. Results are hidden to protect student privacy.")
+    else:
+        q_keys = [k for k in str(s["questions"]).split(",") if k in QUESTION_BANK]
+        question_charts(data, q_keys, f"q_{s['survey_id']}")
+    st.caption("AI reports from the school are in Notifications.")
+
+
+def my_surveys_page(my_surveys, mine, participation):
+    page_title("My Surveys", "clipboard")
+    st.caption("Surveys of your lessons that were sent to your classes. Results appear at 5 or more responses.")
+    if my_surveys.empty:
+        st.info("No surveys have been sent for your lessons yet.")
+        return
+    dates = survey_assigned_dates()
+    rows = my_surveys.assign(created_by="School Administration",
+                             assigned=my_surveys["survey_id"].map(lambda x: dates.get(x, "")))
+    key, asc = st.session_state.get("tsv_sort", ("assigned", False))
+    rows = rows.sort_values(key, ascending=asc, key=lambda c: c.astype(str).str.lower())
+    w = [2.4, 1.1, 1.6, 1.4, 1.3, 1.0, 0.6]
+    st.markdown("<style>.st-key-vm_thead_tsv button { color:#FFFFFF !important; font-size:.74rem !important; "
+                "font-weight:700 !important; letter-spacing:.6px; padding:0 !important; min-height:0 !important; "
+                "justify-content:flex-start; } .st-key-vm_thead_tsv button p { color:#FFFFFF !important; "
+                "font-weight:700 !important; }</style>", unsafe_allow_html=True)
+    with st.container(key="vm_thead_tsv"):
+        cols = st.columns(w)
+        for col, (k, name) in zip(cols, SV_COLS):  # click a heading to sort (again = other direction)
+            arrow = (" ↑" if asc else " ↓") if k == key else ""
+            if col.button(f"{name.upper()}{arrow}", key=f"tsv_h_{k}", type="tertiary"):
+                st.session_state["tsv_sort"] = (k, not asc if k == key else True)
+                st.rerun()
+        cols[-1].markdown("**ACTIONS**")
+    for _, s in rows.iterrows():
+        s = s.to_dict()
+        with st.container(key=f"vm_row_tsv_{s['survey_id']}"):
+            c = st.columns(w, vertical_alignment="center")
+            c[0].markdown(f"<b>{html.escape(s['title'])}</b>", unsafe_allow_html=True)
+            c[1].markdown(_small(s["subject"]), unsafe_allow_html=True)
+            c[2].markdown(_small(s["created_by"]), unsafe_allow_html=True)
+            c[3].markdown(" ".join(badge(x, "blue") for x in str(s["classes"]).split(",") if x), unsafe_allow_html=True)
+            c[4].markdown(_small(s["assigned"]), unsafe_allow_html=True)
+            c[5].markdown(badge("● ACTIVE", "blue") if s["state"] == "open" else badge("✕ CLOSED", "grey"),
+                          unsafe_allow_html=True)
+            if c[6].button(":material/visibility:", key=f"tsv_v_{s['survey_id']}", help="Overview and charts"):
+                answered, expected = participation(s)
+                survey_dialog(s, mine[mine["survey_id"] == s["survey_id"]], answered, expected)
