@@ -70,7 +70,7 @@ FLOW = [
     (ORANGE, "The app calculates", "Percentages and charts are calculated by the app from the real answers."),
     (PINK, "The AI explains", "Automatically, about every minute while new answers arrive (and once more when the survey closes), "
                               "the AI explains the grouped results: what was understood, what was difficult, ideas."),
-    (PURPLE, "The Admin reviews", "The Admin reads the AI report and sends it (Notifications → Teacher Reports)."),
+    (PURPLE, "The Admin reviews", "The Admin reads the AI report and sends it (Notifications → Teacher Reports AI)."),
     (BLUE, "The teacher acts", "Only that survey's teacher reads the report inside the app and writes an action plan."),
     (GREEN, "Progress is visible", "Next surveys show whether understanding improved, week by week (Analytics)."),
 ]

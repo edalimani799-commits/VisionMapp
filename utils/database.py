@@ -435,6 +435,9 @@ def init_db(path=DB_PATH):
         conn.execute("CREATE TRIGGER IF NOT EXISTS responses_week_only AFTER INSERT ON responses BEGIN "
                      "UPDATE responses SET answered_on = date(NEW.answered_on, '-6 days', 'weekday 1') "
                      "WHERE id = NEW.id; END")
+        # 9 Dec: a survey's AI report can be sent to the teacher only ONCE (checked by the database itself)
+        conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS one_sent_report_per_survey ON ai_insights(survey_id) "
+                     "WHERE shared_at IS NOT NULL")
         # 8 Dec: one question -> one answer, so "Waiting for response" is gone: answered requests are Resolved
         conn.execute("UPDATE help_requests SET status = 'resolved' WHERE status = 'waiting'")
         # 8 Dec: each student keeps their own Light / Dark mode choice

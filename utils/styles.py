@@ -152,6 +152,13 @@ def apply_styles():
     .vm-msg .pv {{ font-size:.86rem; color:#3B4457; margin-top:4px; }}
     .vm-msg .ft, .vm-qbox .ft {{ text-align:right; font-size:.72rem; color:#6B7488; margin-top:6px; font-style:italic; }}
     .vm-qbox {{ position:relative; padding-top:30px !important; }}
+    /* 9 Dec: ONE Overview box design for every panel (Admin, Teacher, Student) */
+    .vm-ov {{ display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; margin-bottom:10px; }}
+    .vm-ov div {{ border:1px solid #E3E7EF; border-radius:12px; padding:8px 12px; background:#FAFBFD; }}
+    .vm-ov span {{ display:block; font-size:.68rem; color:#6B7489; text-transform:uppercase; letter-spacing:.5px;
+      font-weight:700; }}
+    .vm-ov b {{ font-size:.9rem; color:#172033; word-break:break-word; }}
+    @media (max-width: 640px) {{ .vm-ov {{ grid-template-columns:1fr; }} }}
     .vm-qbox .vm-corner {{ position:absolute; top:8px; right:10px; font-style:normal; }}
 
     /* ---------- tables made of Streamlit rows (they can hold buttons) ---------- */
@@ -453,3 +460,19 @@ def svg_icon(name, size=22, colour="currentColor"):
         return _e(name)
     return (f'<svg width="{size}" height="{size}" viewBox="0 0 24 24" fill="none" stroke="{colour}" '
             f'stroke-width="2" stroke-linecap="round" stroke-linejoin="round">{_PATHS[name]}</svg>')
+
+
+def overview_boxes(sender=None, sent_to=None, received=None, created_at=None, updated_at=None, category=None,
+                   priority=None, status=None, edited_by=None, edited_at=None, extra=()):
+    """9 Dec: the shared Overview boxes of every message / request / plan window (Admin, Teacher, Student).
+    Only real values are shown: an empty field is left out (nothing is invented). "Edited by" appears only when
+    the item was really edited and the editor is known. Never used for anonymous survey answers."""
+    pairs = [("From", sender), ("Sent to", sent_to), ("Received", str(received)[:16] if received else None),
+             ("Created at", str(created_at)[:16] if created_at else None),
+             ("Last updated", str(updated_at)[:16] if updated_at else None),
+             ("Category", category), ("Priority", priority), ("Status", status)] + list(extra)
+    if edited_by and edited_at and str(edited_at) not in ("nan", "None"):
+        pairs.append(("Edited by", f"{edited_by} · {str(edited_at)[:16]}"))
+    cells = "".join(f"<div><span>{_e(k)}</span><b>{_e(str(v))}</b></div>" for k, v in pairs
+                    if v not in (None, "", "nan", "None"))
+    return f"<div class='vm-ov'>{cells}</div>"

@@ -717,7 +717,8 @@ def teacher_report_rows():
     rows = conn.execute(
         "SELECT s.id AS survey_id, s.title, COALESCE(s.topic, '') AS topic, COALESCE(sb.name, '') AS subject, "
         "s.status, s.created_at, s.teacher_id, COALESCE(t.first_name || ' ' || t.last_name, '') AS teacher, "
-        "COALESCE(t.active, 0) AS teacher_active, "
+        "COALESCE(t.active, 0) AS teacher_active, COALESCE(s.deadline, '') AS deadline, "
+        "(SELECT b.id FROM ai_insights b WHERE b.survey_id = s.id AND b.shared_at IS NOT NULL) AS sent_insight_id, "
         "(SELECT GROUP_CONCAT(c.name, ', ') FROM survey_classes sc JOIN classes c ON c.id = sc.class_id "
         " WHERE sc.survey_id = s.id) AS classes, "
         "(SELECT COUNT(*) FROM responses r WHERE r.survey_id = s.id) AS responses, "
@@ -731,8 +732,11 @@ def teacher_report_rows():
         "WHERE s.status != 'draft' ORDER BY s.created_at DESC").fetchall()
     conn.close()
     out = []
+    now = datetime.now().strftime("%Y-%m-%d %H:%M")
     for r in rows:
         r = dict(r)
+        r["closed"] = r["status"] == "closed" or (r["status"] == "published" and bool(r["deadline"])
+                                                  and r["deadline"] < now)  # only then the report can be sent
         if r["last_shared"]:  # 8 Dec: once sent, the report stays Sent (newer minute-analyses do not reset it)
             r["state"] = "read" if r["read"] else "sent"
         elif r["responses"] < MIN_REPORT:
@@ -751,6 +755,11 @@ def teacher_report_rows():
     return out
 
 
+def report_row(survey_id):
+    """The Teacher Reports AI record of one survey (the same record the table and the Send button use)."""
+    return next((r for r in teacher_report_rows() if r["survey_id"] == survey_id), None)
+
+
 def mark_report_reviewed(insight_id):
     """The Admin opened the AI report: its status becomes Reviewed (automatic, 8 Dec)."""
     _require_host()
@@ -767,6 +776,7 @@ def send_teacher_report(survey_id, actor="host"):
     try:
         r = conn.execute(
             "SELECT s.id, s.title, COALESCE(s.topic, '') AS topic, COALESCE(sb.name, '') AS subject, s.teacher_id, "
+            "s.status, COALESCE(s.deadline, '') AS deadline, "
             "t.active, (SELECT COUNT(*) FROM responses x WHERE x.survey_id = s.id) AS n, "
             "(SELECT GROUP_CONCAT(c.name, ', ') FROM survey_classes sc JOIN classes c ON c.id = sc.class_id "
             " WHERE sc.survey_id = s.id) AS classes "
@@ -782,6 +792,10 @@ def send_teacher_report(survey_id, actor="host"):
         raise NotAllowed("This survey has no active teacher. Assign a teacher first.")
     if r["n"] < MIN_REPORT:
         raise NotAllowed(f"At least {MIN_REPORT} responses are needed for a report (student privacy).")
+    closed = r["status"] == "closed" or (r["status"] == "published" and r["deadline"]
+                                         and r["deadline"] < datetime.now().strftime("%Y-%m-%d %H:%M"))
+    if not closed:  # 9 Dec: like real survey systems, the teacher gets ONE final report after the survey closes
+        raise NotAllowed("Close the survey first, so the teacher gets the final results.")
     if a is None:
         raise NotAllowed("There is no AI analysis for this survey yet. Create it first.")
     conn = get_conn()
@@ -798,7 +812,10 @@ def send_teacher_report(survey_id, actor="host"):
             "Your action plan: open Notifications and press the 🎯 Action plan icon of this report. "
             "The numbers are calculated by the app; the AI only explains them and can make mistakes.")
 
-    def action(conn):
+    def action(conn):  # one transaction: the message and the "sent" mark are saved together or not at all
+        if conn.execute("SELECT 1 FROM ai_insights WHERE survey_id = ? AND shared_at IS NOT NULL",
+                        (survey_id,)).fetchone():
+            raise NotAllowed("This report was already sent to the teacher. It cannot be sent again.")
         teacher = conn.execute("SELECT first_name || ' ' || last_name AS n FROM teachers WHERE id = ?",
                                (r["teacher_id"],)).fetchone()["n"]
         conn.execute("INSERT INTO messages (to_role, to_id, title, body, category, priority, batch_id, batch_label) "

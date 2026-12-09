@@ -19,11 +19,11 @@ from utils.exports import export_buttons, paginate
 from utils.notifications import (
     AI_REPORT, HELP_CATEGORIES, HELP_STATUSES, MESSAGE_CATEGORIES, send_teacher_report,
     teacher_report_rows, PRIORITIES, approve_password_request, batch_recipients,
-    help_requests, is_answered, linked_answers, mark_report_reviewed, message_history, password_requests, pending_students, recipients, send_messages,
+    help_requests, is_answered, latest_shared_insights, linked_answers, mark_report_reviewed, message_history, password_requests, pending_students, recipients, send_messages,
     set_password_request_status, survey_activity, update_help_request,
 )
 from utils.storage import NotAllowed, all_accounts
-from utils.styles import BLUE, GREEN, NAVY, ORANGE, PURPLE, RED, _html, badge, page_title, plural, stat_cards, svg_icon
+from utils.styles import BLUE, GREEN, NAVY, ORANGE, PURPLE, RED, _html, badge, overview_boxes, page_title, plural, stat_cards, svg_icon
 
 PW_BADGE = {"pending": ("● PENDING", "blue"), "approved": ("◐ APPROVED", "blue"), "rejected": ("✕ REJECTED", "grey"),
             "completed": ("✓ COMPLETED", "grey")}  # blue = still open, grey = finished (text + sign, never colour only)
@@ -342,10 +342,10 @@ def help_dialog(h):
     st.markdown(f"**{html.escape(h['title'] or h['category'])}** &nbsp;{badge(text, colour)}"
                 + (f" &nbsp;{badge('✎ EDITED BY THE STUDENT', 'grey')}" if edited else ""),
                 unsafe_allow_html=True)  # 8 Dec: the Edited mark lives in the window, not in the table
-    st.markdown(_kv([("Student", f"{h['student']} · {h['class']}"), ("Sent to", h.get("sent_to", "")),
-                     ("Category", h["category"]), ("Priority", h["priority"]),
-                     ("Submitted", str(h["created_on"])[:16]),
-                     ("Edited by the student", str(h["edited_at"])[:16] if edited else "—")]),
+    st.markdown(overview_boxes(sender=f"{h['student']} · {h['class']}", sent_to=h.get("sent_to", ""),
+                               received=h["created_on"], updated_at=h.get("updated_at"), category=h["category"],
+                               priority=h["priority"], status=HELP_LABEL.get(h["status"]),
+                               edited_by=h["student"] if edited else None, edited_at=h.get("edited_at")),
                 unsafe_allow_html=True)
     st.markdown("**Student's question**")
     question_and_answers(h["description"] or "No description provided.", badge(text, colour), answers)
@@ -457,7 +457,7 @@ def _help_panel():
 #  3. TEACHER REPORTS: AI analysis -> the Admin reviews it -> sent to that survey's teacher only
 # =====================================================================
 @st.dialog("AI report preview", width="large")
-def report_preview_dialog(r):
+def report_preview_dialog(r, charts=False):
     _guard()
     from app_pages.surveys_admin import CSS as SURVEY_CSS, _insight_cards
     from utils.storage import latest_insights
@@ -466,15 +466,39 @@ def report_preview_dialog(r):
                      ("Classes", r["classes"]), ("Responses", r["responses"]),
                      ("Last updated", (r["analysed_at"] or "")[:16])]), unsafe_allow_html=True)
     info = latest_insights().get(r["survey_id"])
+    sent = r["state"] in ("sent", "read")
+    if sent:  # 9 Dec: show exactly the version the teacher received (the same record)
+        info = latest_shared_insights().get(r["survey_id"]) or info
     if not info:
         st.info("No AI analysis yet.")
-        return
-    if r["insight_id"] and r["state"] == "ready":
-        mark_report_reviewed(r["insight_id"])  # status becomes "Reviewed" by itself
-    st.markdown(SURVEY_CSS, unsafe_allow_html=True)  # the coloured insight cards
-    _insight_cards(info["text"])
-    st.caption("🔒 Built only from anonymous, grouped answers. The numbers are calculated by the app; the AI only "
-               "explains them. Read it before you send it. The teacher reads it inside the app (My Surveys).")
+    else:
+        if r["insight_id"] and r["state"] == "ready":
+            mark_report_reviewed(r["insight_id"])  # status becomes "Reviewed" by itself
+        if sent:
+            st.caption(f"This is the report the teacher received on {str(info.get('shared_at') or '')[:16]}."
+                       + (" A newer analysis exists; it is kept here for you and is not sent again."
+                          if r.get("insight_id") and r.get("sent_insight_id") and
+                          int(r["insight_id"]) != int(r["sent_insight_id"]) else ""))
+        st.markdown(SURVEY_CSS, unsafe_allow_html=True)  # the coloured insight cards
+        _insight_cards(info["text"])
+        st.caption("🔒 Built only from anonymous, grouped answers. The numbers are calculated by the app; the AI "
+                   "only explains them. The teacher reads it inside the app (Notifications).")
+    if charts:  # Surveys → AI Report: the survey's result charts in the same window
+        from app_pages.surveys_admin import survey_result_charts
+        survey_result_charts(r["survey_id"])
+
+
+def send_icon(r, col, key):
+    """9 Dec: the ONE Send to Teacher button, used in Teacher Reports AI and in Surveys (same dialog, same backend)."""
+    sent = r["state"] in ("sent", "read")
+    why = (f"You already sent it to the teacher ({str(r.get('last_shared'))[:16]})" if sent else
+           "Not enough responses (at least 5)" if r["state"] == "too_few" else
+           "No AI analysis yet" if r["state"] == "not_analysed" else
+           "This survey has no teacher" if not r.get("teacher") else
+           "Close the survey first, so the teacher gets the final results" if not r.get("closed") else
+           "Send to Teacher")
+    if col.button(":material/send:", key=key, help=why, disabled=why != "Send to Teacher"):
+        report_send_dialog(r)
 
 
 @st.dialog("Send AI report")
@@ -482,6 +506,9 @@ def report_send_dialog(r):
     _guard()
     if r["state"] in ("sent", "read"):
         st.warning(f"You already sent this report to {html.escape(r['teacher'])}. It cannot be sent again.")
+        return
+    if not r.get("closed"):
+        st.warning("Close the survey first, so the teacher gets the final results.")
         return
     st.markdown(f"**Send the AI report of “{html.escape(r['title'])}” to {html.escape(r['teacher'])}?**")
     st.caption("The report appears in the teacher's Notifications. Only this teacher receives it, and it can be "
@@ -569,12 +596,7 @@ def _reports_panel():
             if a[0].button(":material/visibility:", key=f"trv_{sid}", help="Preview the report",
                            disabled=not r["insight_id"]):
                 report_preview_dialog(r)
-            sent = r["state"] in ("sent", "read")
-            if a[1].button(":material/send:", key=f"trs_{sid}",
-                           help=f"You already sent it to the teacher ({str(r['last_shared'])[:16]})" if sent
-                           else "Send to the teacher", disabled=sent or r["state"] in ("too_few", "not_analysed")
-                           or not r["teacher"]):
-                report_send_dialog(r)
+            send_icon(r, a[1], f"trs_{sid}")
     if not ai_ready():
         st.caption("⚠️ The AI is switched off or not set up, so new analyses are not made automatically. "
                    "Existing analyses can still be sent; all numbers and charts keep working.")
@@ -608,7 +630,7 @@ def notifications_section():
     ready = sum(1 for r in teacher_report_rows() if r["state"] == "ready")
     names = {"pw": f":material/key: Password Requests{f' ({pw_pending})' if pw_pending else ''}",
              "help": f":material/support: Help Requests{f' ({help_new})' if help_new else ''}",
-             "reports": f":material/auto_awesome: Teacher Reports{f' ({ready})' if ready else ''}"}
+             "reports": f":material/auto_awesome: Teacher Reports AI{f' ({ready})' if ready else ''}"}
     if st.session_state.get("nc_tab_pick") not in TABS:
         st.session_state["nc_tab_pick"] = "reports"
     with st.container(key="nc_tab"):

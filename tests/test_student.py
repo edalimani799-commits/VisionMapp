@@ -262,6 +262,37 @@ check("Anonymous answers keep only the week (Monday), never the day", "Monday on
       lambda: "Monday only" if all(datetime.strptime(r["answered_on"][:10], "%Y-%m-%d").weekday() == 0
                                    for r in q("SELECT answered_on FROM responses")) else "a day is stored")
 
+def _second_mark_fails(sid):
+    import sqlite3
+    other = q("SELECT id FROM ai_insights WHERE survey_id = ? AND shared_at IS NULL LIMIT 1", sid)
+    if not other:
+        S.save_insight(sid, "### x", "test-model")
+        other = q("SELECT id FROM ai_insights WHERE survey_id = ? AND shared_at IS NULL LIMIT 1", sid)
+    try:
+        q("UPDATE ai_insights SET shared_at = '2026-01-01 00:00' WHERE id = ?", other[0]["id"])
+        return False
+    except sqlite3.IntegrityError:
+        return True
+
+
+# ---------- Message status per recipient (9 Dec) ----------
+st.session_state["host_ok"] = True
+N.send_messages([("student", a["id"]), ("student", b["id"])], "Two students", "Per recipient", "Hello both")
+st.session_state["host_ok"] = False
+ma = next(m for m in N.messages_for("student", a["id"]) if m["title"] == "Per recipient")
+N.mark_message_read(ma["id"], "student", a["id"])
+check("One recipient reading does not mark it read for the other", "unread for B",
+      lambda: "unread for B" if not next(m for m in N.messages_for("student", b["id"])
+                                         if m["title"] == "Per recipient")["is_read"] else "read for B")
+st.session_state["host_ok"] = True
+check("Admin's status table counts the same per-recipient records", "1 of 2",
+      lambda: next(f"{int(h['read'])} of {h['sent']}" for h in N.message_history() if h["title"] == "Per recipient"))
+N.admin_inbox(); N.message_history()  # opening Admin pages
+st.session_state["host_ok"] = False
+check("Opening other pages does not change read status", "unread for B",
+      lambda: "unread for B" if not next(m for m in N.messages_for("student", b["id"])
+                                         if m["title"] == "Per recipient")["is_read"] else "read for B")
+
 # ---------- Teacher panel 9 Dec: action plans for AI reports, Close ----------
 st.session_state["host_ok"] = True
 rep_sv = q("SELECT s.id FROM surveys s WHERE s.teacher_id = ? AND (SELECT COUNT(*) FROM responses r "
@@ -271,7 +302,23 @@ if rep_sv:
     q("UPDATE ai_insights SET shared_at = NULL WHERE survey_id = ?", rs)
     if not q("SELECT 1 FROM ai_insights WHERE survey_id = ?", rs):
         S.save_insight(rs, "### Strengths\n- test", "test-model")
+    q("UPDATE surveys SET status = 'published', deadline = '2099-01-01 00:00' WHERE id = ?", rs)
+    check("Report of an ACTIVE survey cannot be sent (final results only)", "refused",
+          lambda: N.send_teacher_report(rs))
+    check("Nothing is marked Sent after a refused send", "not sent",
+          lambda: "not sent" if not q("SELECT 1 FROM ai_insights WHERE survey_id = ? AND shared_at IS NOT NULL", rs)
+          else "marked sent")
+    q("UPDATE surveys SET status = 'closed' WHERE id = ?", rs)
     N.send_teacher_report(rs)
+    check("A report cannot be sent twice", "refused", lambda: N.send_teacher_report(rs))
+    check("The database itself blocks a second Sent mark", "blocked",
+          lambda: "blocked" if _second_mark_fails(rs) else "allowed")
+    sent_id = N.report_row(rs)["sent_insight_id"]
+    S.save_insight(rs, "### Strengths\n- newer analysis", "test-model")
+    row = N.report_row(rs)
+    check("A newer analysis does not change the sent report", "sent / same record",
+          lambda: f"{row['state'] if row['state'] in ('sent', 'read') else row['state']} / "
+                  f"{'same record' if row['sent_insight_id'] == sent_id else 'changed'}".replace("read /", "sent /"))
 st.session_state["host_ok"] = False
 rep = next((m for m in N.messages_for("teacher", tch) if m.get("category") == "AI Report"), None)
 check("Teacher has an AI report to plan for", "yes", lambda: "yes" if rep else "no report")

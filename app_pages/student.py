@@ -31,7 +31,7 @@ from utils.storage import AlreadySubmitted, NotAllowed, SurveyChanged, SurveyNot
 from utils.student_data import student_help_requests, student_password_requests, student_profile, student_surveys
 from utils.vault import make_key, save_code
 from utils.styles import BLUE, GREEN, NAVY, ORANGE, PURPLE, RED, _html, badge, menu_title, page_title, plural, \
-    apply_dark_mode, dark_mode_button, stat_cards, status_tabs, svg_icon, topbar
+    apply_dark_mode, dark_mode_button, overview_boxes, stat_cards, status_tabs, svg_icon, topbar
 
 PAGES = ["Dashboard", "My Surveys", "Notifications", "Messages", "Help Request", "My Account"]
 ICONS = {"Dashboard": ":material/dashboard:", "My Surveys": ":material/assignment:",
@@ -682,9 +682,11 @@ def is_announcement(m):
 @st.dialog("School announcement", width="large")
 def announcement_dialog(m, me_id):
     st.markdown(f"**{html.escape(m['title'])}** &nbsp;{badge('ANNOUNCEMENT', 'blue')}", unsafe_allow_html=True)
-    st.markdown(_kv([("Sent by", "School Administration"), ("Received", m["created_at"][:16]),
-                     ("Category", m.get("category") or "Announcement"), ("Priority", m.get("priority") or "Normal"),
-                     ("Status", "Read"), ("Type", "Announcement (to many students)")]), unsafe_allow_html=True)
+    st.markdown(overview_boxes(sender=m.get("sender") or "School Administration", sent_to=m.get("batch_label"),
+                               received=m["created_at"], category=m.get("category"), priority=m.get("priority"),
+                               status="Read", edited_by=(m.get("sender") or "School Administration")
+                               if m.get("edited_at") and not m.get("deleted") else None,
+                               edited_at=m.get("edited_at")), unsafe_allow_html=True)
     st.markdown("**Message**")
     st.markdown(f"<div class='vm-desc'>{html.escape(m['body'])}</div>", unsafe_allow_html=True)
     if not m["is_read"]:
@@ -1012,8 +1014,10 @@ def thread_dialog(t, me_id):
     real = [m for m in t["msgs"] if not _is_status_note(m)]
     about = (f"Help request · {h['category']}" if h else "My message to the School Administration" if q else
              t["msgs"][-1].get("category") or "Message")
-    st.markdown(_kv([("Sent by", f"{t['sender']} ({t['role']})"), ("Last message", t["created_at"][:16]),
-                     ("About", about), ("Answers", len(real) if (h or q) else "—")]), unsafe_allow_html=True)
+    st.markdown(overview_boxes(sender=f"{t['sender']} ({t['role']})", sent_to="You", received=t["created_at"],
+                               category=about, status="Read",
+                               edited_by=t["sender"] if t.get("edited_at") and not t.get("deleted") else None,
+                               edited_at=t.get("edited_at")), unsafe_allow_html=True)
     if h:
         st.markdown("**Your question**")
         _question_box(h["description"], badge(*HELP_BADGE[h["status"]]))
@@ -1035,10 +1039,11 @@ def sent_overview_dialog(q, msgs):
     """What the student wrote to the School Administration, and the Admin's answer if there is one."""
     st.markdown(f"**{html.escape(q['title'])}** &nbsp;{badge('MY QUESTION', 'grey')}", unsafe_allow_html=True)
     answers = [m for m in msgs if m.get("related_type") == "inbox" and m.get("related_id") == q["id"]]
-    st.markdown(_kv([("Sent to", "School Administration"), ("Submitted", q["created_at"][:16]),
-                     ("Status", "Closed by the School Administration" if q.get("deleted") == 2 else
-                      "Read by the Admin" if q["is_read"] else "Not read yet"),
-                     ("Answered", answers[-1]["created_at"][:16] if answers else "—")]), unsafe_allow_html=True)
+    st.markdown(overview_boxes(sender="You", sent_to="School Administration", created_at=q["created_at"],
+                               status="Closed by the School Administration" if q.get("deleted") == 2 else
+                               "Answered" if answers else "Read by the Admin" if q["is_read"] else "Not read yet",
+                               edited_by="You" if q.get("edited_at") else None, edited_at=q.get("edited_at")),
+                unsafe_allow_html=True)
     st.markdown("**Your question**")
     _question_box(q["body"], _sent_status(q).split("<div")[0])
     _answers_block(answers, "admin")
@@ -1100,11 +1105,11 @@ def create_help_dialog(me):
 def help_overview_dialog(h):
     st.markdown(f"**{html.escape(h['title'])}** &nbsp;{badge(*HELP_BADGE[h['status']])}",
                 unsafe_allow_html=True)
-    st.markdown(_kv([("Sent to", h["sent_to"]), ("Category", h["category"]), ("Priority", h["priority"]),
-                     ("Submitted", str(h["created_on"])[:16]),
-                     ("Answered", next((a["created_at"][:16] for a in reversed(h["responses"])
-                                        if not _is_status_note(a)), "—")),
-                     ("Status", STUDENT_HELP_LABEL[h["status"]])]), unsafe_allow_html=True)
+    st.markdown(overview_boxes(sender="You", sent_to=h["sent_to"], created_at=h["created_on"],
+                               updated_at=h.get("updated_at"), category=h["category"], priority=h["priority"],
+                               status=STUDENT_HELP_LABEL[h["status"]],
+                               edited_by="You" if h.get("edited_at") else None, edited_at=h.get("edited_at")),
+                unsafe_allow_html=True)
     st.markdown("**Your question**")
     _question_box(h["description"], badge(*HELP_BADGE[h["status"]]))
     _answers_block(h["responses"], h["to_role"])

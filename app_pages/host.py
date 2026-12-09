@@ -427,7 +427,7 @@ def dashboard_section():
             if a[0] == "red":
                 todo.append(("Alert", now.strftime("%d %b"), f"{a[1]} · {a[2]} needs attention",
                              "Understanding is well below the school average. "
-                             "Send the AI report to the teacher (Notifications → Teacher Reports)."))
+                             "Send the AI report to the teacher (Notifications → Teacher Reports AI)."))
         if lowest is not None and class_avg[lowest] < 40:
             todo.append(("Participation", now.strftime("%d %b"), f"Low participation in {lowest}",
                          f"Only {class_avg[lowest]}% of {lowest} answers on a survey day. "
@@ -577,8 +577,7 @@ def dashboard_section():
                 return "<td><span class='vm-small'>—</span></td>"
             pct, n = part[(cls, sb)]
             kind = "ok" if pct >= 60 else "mid" if pct >= 40 else "low"
-            return (f"<td><span class='vm-num {kind}' title='{n} answers'>{pct}%</span>"
-                    f"<div class='vm-small' style='margin-top:2px'>{n}</div></td>")
+            return f"<td><span class='vm-num {kind}' title='{n} answers'>{pct}%</span></td>"  # only the %
 
         def total_cell(cls):
             row = [r for r in table if r[0] == cls]
@@ -607,7 +606,7 @@ def dashboard_section():
 </style><div style="overflow-x:auto"><table class="vm-gridt"><thead><tr><th>Subject</th>{head}<th>Answers</th></tr>
 </thead><tbody>{body}</tbody><tfoot><tr><td>Class average</td>{foot}<td><span class="vm-num total">{n_all}</span>
 </td></tr></tfoot></table></div>""", unsafe_allow_html=True)
-        st.caption(f"Each cell: participation % (number of answers below). {html.escape(subj_pick)} · "
+        st.caption(f"Each cell: participation % (hover for the number of answers). {html.escape(subj_pick)} · "
                    f"{html.escape(period)} · last updated {datetime.now():%d %b %Y, %H:%M}.")
 
         ranked = [r for r in table if r[3] is not None]

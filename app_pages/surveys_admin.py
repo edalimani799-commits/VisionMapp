@@ -25,6 +25,8 @@ import pandas as pd
 import plotly.express as px
 import streamlit as st
 
+from app_pages.notifications_admin import report_preview_dialog, send_icon
+from utils.notifications import report_row
 from utils import auto_ai
 from utils.ai import AIUnavailable, ai_ready, ai_switched_on, ask_assistant_stream, confidence, generate_insight, \
     generate_research
@@ -444,19 +446,19 @@ def _row_actions(r, cell):
     """The icon buttons of a survey row (same style as Students / Teachers / Parents), with tooltips.
     A button that does not fit the survey's state is greyed out and says why."""
     sid, state, n = r["survey_id"], r["state"], int(r["answered"])
-    a = cell.columns(6, gap="small")
+    a = cell.columns(7, gap="small")
     if a[0].button(":material/visibility:", key=f"sv_ov_{sid}", help="Overview" if state != "draft" else "Preview"):
-        if state == "draft":
-            preview_dialog(r)
-        else:
-            _go("detail", sid)
-            st.session_state["sv_tab"] = "Overview"
-            st.rerun()
-    if a[1].button(":material/bar_chart:", key=f"sv_res_{sid}", help="Results" if n else "Results (no responses yet)",
-                   disabled=state == "draft"):
-        _go("detail", sid)
-        st.session_state["sv_tab"] = "Results"
-        st.rerun()
+        (preview_dialog if state == "draft" else survey_overview_dialog)(r)  # 9 Dec: its own window only
+    rep = report_row(sid)  # the SAME record as Notifications → Teacher Reports AI
+    if a[1].button(":material/auto_awesome:", key=f"sv_res_{sid}",
+                   help="AI Report and result charts" if rep else "AI Report (not available for drafts)",
+                   disabled=rep is None):
+        report_preview_dialog(rep, charts=True)
+    if rep is not None:
+        send_icon(rep, a[2], f"sv_send_{sid}")  # the same Send to Teacher as in Teacher Reports AI
+    else:
+        a[2].button(":material/send:", key=f"sv_send_{sid}", disabled=True, help="Publish the survey first")
+    a = [None, None] + list(a[3:])  # the other icons keep their code: a[2] Close/Reopen/Publish … a[5] Delete
     if state == "closed":
         if a[2].button(":material/lock_open:", key=f"sv_cl_{sid}", help="Reopen"):
             reopen_dialog(r)
@@ -586,7 +588,7 @@ def list_view():
     export_buttons(export, "Surveys", "surveys")
     page = paginate(view, "surveys")
 
-    widths = [2.1, 1.05, 0.85, 1.2, 0.9, 1.1, 1.0, 3.6]
+    widths = [2.0, 1.0, 0.8, 1.1, 0.9, 1.0, 0.95, 4.1]
     with st.container(key="vm_thead_sv"):
         for col, head in zip(st.columns(widths), ["Survey", "Subject", "Classes", "Teacher", "Status",
                                                    "Deadline", "Responses", "Actions"]):
@@ -1139,6 +1141,17 @@ def detail_view(sid):
         tab = st.segmented_control("View", ["Overview", "Results", "AI Insights"], key="sv_tab",
                                    label_visibility="collapsed") or "Overview"
     if tab == "Overview":
+        _overview_body(r, sid)
+    elif tab == "Results":
+        _results(r, data)
+    else:
+        _ai_panel(r, answered, latest_insights().get(sid))
+
+
+def _overview_body(r, sid):
+    """The survey Overview: numbers, facts, participation per class, questions (used by the page and the window)."""
+    expected, answered = int(r["expected"]), int(r["answered"])
+    if True:
         rate = round(answered / expected * 100) if expected else 0
         stat_cards([(f"{answered}/{expected}", "RESPONSES", "navy", "💬", "students who answered"),
                     (f"{rate}%", "PARTICIPATION", "green" if rate >= 70 else "orange" if rate >= 50 else "red", "👥",
@@ -1193,10 +1206,25 @@ def detail_view(sid):
                          + f"</div><div style='font-weight:700;margin:6px 0 4px 0'>{_e(q['text'])}</div>"
                          f"<div class='vm-small'>{_e(opts)}</div></div>")
         st.markdown("<div class='vm-ins-grid'>" + "".join(cards) + "</div>", unsafe_allow_html=True)
-    elif tab == "Results":
-        _results(r, data)
-    else:
-        _ai_panel(r, answered, latest_insights().get(sid))
+
+
+@st.dialog("Survey overview", width="large")
+def survey_overview_dialog(r):
+    """9 Dec: Overview opens ONLY its own window (no jump to Results or AI Insights)."""
+    text, colour = STATE_PILL[r["state"]]
+    st.markdown(f"**{_e(r['title'])}** &nbsp;{badge(text, colour)}", unsafe_allow_html=True)
+    _overview_body(r, r["survey_id"])
+
+
+def survey_result_charts(sid):
+    """The per-survey result charts (grouped, 5 or more answers), shown inside the AI Report window."""
+    match = load_surveys()
+    match = match[match["survey_id"] == sid]
+    if match.empty:
+        return
+    st.divider()
+    st.markdown("**:material/bar_chart: Results of this survey**")
+    _results(match.iloc[0], survey_responses(sid))
 
 
 # =====================================================================
@@ -1372,7 +1400,7 @@ def _ai_panel(r, answered, insight, button=True):
         (st.warning if level == "low" else st.caption)(note)
         _insight_cards(insight["text"])
         st.caption(f"{insight['model']} · The numbers come from the app; the AI only explains them and can make "
-                   "mistakes. Teachers only see an analysis after you send it: Notifications → Teacher Reports.")
+                   "mistakes. Teachers only see an analysis after you send it: Notifications → Teacher Reports AI.")
     elif button:
         st.caption("The first analysis is made automatically within about a minute.")
 
@@ -1794,14 +1822,11 @@ def ai_insights_section():
         set_setting("ai_enabled", "1" if on else "0")
         st.rerun()
 
-    left, right = st.columns([1.7, 1], gap="large")
-    with right:
-        _assistant()
-    with left:
-        if usable.empty:
-            st.info("No survey has answers yet.")
-            return
-        _research(usable.sort_values("created", ascending=False), insights)
+    # 9 Dec: only the AI Assistant here. Per-survey results and charts: Surveys → ✨ AI Report;
+    # class and grade level (1st–4th) comparison: Analytics. (_research stays in the code, unused.)
+    _assistant()
+    st.caption("Per-survey AI reports and result charts: Surveys → ✨ AI Report. Class and grade level comparison: "
+               "Analytics.")
 
 
 # =====================================================================

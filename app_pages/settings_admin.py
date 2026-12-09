@@ -233,7 +233,7 @@ def build_demo_dialog():
                 lines.append(f"⚠️ The Mathematics report was not sent: {problem}")
         else:
             lines.append("⚠️ The AI is off or not set up: no AI analyses were made. Create them later with ✨ in "
-                         "Notifications → Teacher Reports.")
+                         "Notifications → Teacher Reports AI.")
         result["ai"] = lines
         st.session_state["demo_result"] = result
         for k in [k for k in st.session_state if k.startswith(("st_", "uo_", "pw_", "hr_", "sa_", "tr_", "nc_"))]:

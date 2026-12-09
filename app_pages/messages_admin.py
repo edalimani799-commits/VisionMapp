@@ -23,7 +23,7 @@ from utils.notifications import (
     set_inbox_read,
 )
 from utils.storage import NotAllowed, all_accounts, mark_plan_read, plans_for_admin
-from utils.styles import badge, page_title, plural, stat_cards
+from utils.styles import badge, overview_boxes, page_title, plural, stat_cards
 
 
 def _done(text):
@@ -124,8 +124,12 @@ def view_sent_dialog(m):
     edited = m.get("edited_at") and str(m["edited_at"]) not in ("", "nan", "None")
     st.markdown(f"**{html.escape(m['title'])}** &nbsp;{state}"
                 + (f" &nbsp;{badge('✎ EDITED', 'grey')}" if edited else ""), unsafe_allow_html=True)
-    st.markdown(_kv([("To", m["batch_label"]), ("Sent", m["created_at"][:16]), ("Category", m["category"]),
-                     ("Priority", m["priority"]), ("Delivered", n_sent), ("Read", n_read)]), unsafe_allow_html=True)
+    st.markdown(overview_boxes(sender="School Administration", sent_to=m["batch_label"], created_at=m["created_at"],
+                               category=m["category"], priority=m["priority"],
+                               status="Deleted" if gone else f"Read by {n_read} of {n_sent}",
+                               edited_by="School Administration" if edited and not gone else None,
+                               edited_at=m.get("edited_at")),
+                unsafe_allow_html=True)
     rel_type, rel_id = m.get("related_type"), m.get("related_id")
     q = related_question(rel_type, rel_id) if rel_type in ("help", "inbox") and str(rel_id) not in ("", "nan", "None") \
         else None
@@ -198,9 +202,10 @@ def view_inbox_dialog(m):
                 unsafe_allow_html=True)
     answers = linked_answers("inbox", m["id"])
     edited = m.get("edited_at") and str(m["edited_at"]) not in ("", "nan", "None")
-    st.markdown(_kv([("From", m["name"]), ("Class", m["cls"] or "—"), ("Received", m["created_at"][:16]),
-                     ("Edited by the writer", str(m["edited_at"])[:16] if edited else "—"),
-                     ("Status", "Read"), ("Answered", answers[-1]["created_at"][:16] if answers else "—")]),
+    st.markdown(overview_boxes(sender=f"{m['name']} · {m['cls']}" if m["cls"] else m["name"],
+                               sent_to="School Administration", received=m["created_at"],
+                               status="Answered" if answers else "Read",
+                               edited_by=m["name"] if edited else None, edited_at=m.get("edited_at")),
                 unsafe_allow_html=True)
     st.markdown(f"**{'Student' if m['from_role'] == 'student' else 'Teacher'}'s message**")
     question_and_answers(m["body"], badge("✓ READ", "grey"), answers,
@@ -216,8 +221,10 @@ def view_plan_dialog(m):
     edited = m.get("edited_at") and str(m["edited_at"]) not in ("", "nan", "None")
     st.markdown(f"**{html.escape(m['title'])}** &nbsp;{badge('ACTION PLAN', 'purple')} {badge('✓ READ', 'grey')}"
                 + (f" &nbsp;{badge('✎ EDITED', 'grey')}" if edited else ""), unsafe_allow_html=True)
-    st.markdown(_kv([("From", m["name"]), ("Sent to", "School Administration"), ("Received", m["created_at"][:16]),
-                     ("Edited by the teacher", str(m["edited_at"])[:16] if edited else "—")]), unsafe_allow_html=True)
+    st.markdown(overview_boxes(sender=m["name"], sent_to="School Administration", received=m["created_at"],
+                               category="Action plan", status="Read",
+                               edited_by=m["name"] if edited else None, edited_at=m.get("edited_at")),
+                unsafe_allow_html=True)
     st.markdown("**Teacher's action plan**")
     st.markdown(f"<div class='vm-desc vm-qbox'><span class='vm-corner'>{badge('✓ READ', 'grey')}</span>"
                 f"<div style='white-space:pre-wrap'>{html.escape(m['body'])}</div></div>", unsafe_allow_html=True)
