@@ -164,7 +164,7 @@ ACTION_NAMES = {
     "link_parent": "Linked parent and child", "unlink_parent": "Unlinked parent and child",
     "add_class": "Added class", "edit_class": "Edited class", "delete_class": "Deleted class",
     "send_message": "Sent a message", "plan_visibility": "Changed support plan visibility", "parent_logins": "Created parent logins", "view_passwords": "Opened the password safe", "demo_names": "Generic demo names",
-    "add_action_plan": "Teacher added action plan", "send_report": "Report emailed to teacher", "make_demo": "Demo data created", "migrate_csv": "Data moved to database",
+    "add_action_plan": "Teacher added action plan", "send_report": "Report sent to teacher (old)", "make_demo": "Demo data created", "migrate_csv": "Data moved to database",
 }
 
 

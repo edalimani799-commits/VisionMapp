@@ -65,13 +65,16 @@ CSS = _html(f"""
 
 FLOW = [
     (PURPLE, "Create a survey", "The Admin builds a short survey (up to 10 questions) for one lesson, subject and its classes."),
-    (BLUE, "Share the link", "Students open it on their phone, for example from the class WhatsApp group."),
+    (BLUE, "Students log in", "Students open VisionMap AI on their phone and log in: the survey of their class is "
+                              "waiting in My Surveys."),
     (GREEN, "Answer anonymously", "Students answer. Their answers are saved without their name."),
     (ORANGE, "The app calculates", "Percentages and charts are calculated by the app from the real answers."),
     (PINK, "The AI explains", "Automatically, about every minute while new answers arrive (and once more when the survey closes), "
                               "the AI explains the grouped results: what was understood, what was difficult, ideas."),
-    (PURPLE, "The Admin reviews", "The Admin reads the AI report and sends it (Notifications → Teacher Reports AI)."),
-    (BLUE, "The teacher acts", "Only that survey's teacher reads the report inside the app and writes an action plan."),
+    (PURPLE, "The Admin reviews", "When the survey has closed, the Admin reads the final AI report and sends it once "
+                                  "(Surveys or Notifications → Teacher Reports AI)."),
+    (BLUE, "The teacher acts", "Only that survey's teacher reads the report inside the app and sends an action plan to "
+                               "the School Administration."),
     (GREEN, "Progress is visible", "Next surveys show whether understanding improved, week by week (Analytics)."),
 ]
 
@@ -81,11 +84,12 @@ ROLES = [
         ("y", "Sees grouped results, analytics and AI reports"), ("y", "Sends AI reports and messages"),
         ("y", "Reads messages students and teachers write to the school"),
         ("n", "Never reads messages between teachers and students"),
-        ("p", "Opening anonymous answers is always logged")]),
+        ("n", "Never sees single anonymous answers (only grouped results)")]),
     ("Teacher", "teacher", PURPLE, [
         ("y", "Sees grouped results of their own classes"), ("y", "Receives AI reports sent by the Admin"),
         ("y", "Writes action plans"), ("y", "Messages own classes and writes to the School Administration"),
-        ("n", "Never sees names or single answers"),
+        ("y", "Sees the student list of own classes (no email, no participation)"),
+        ("n", "Never sees names with answers or single answers"),
         ("n", "Never sees other teachers' reports")]),
     ("Student", "cap", BLUE, [
         ("y", "Answers surveys of their own class"), ("y", "Gets a private answer code to change answers"),
@@ -105,8 +109,9 @@ PRIVACY = [
                                          "than 5 responses, so no single student can be recognised."),
     ("eye", "No single answers for teachers and parents", "Teachers see only grouped charts. Written answers are "
                                                           "summarised by the AI, never shown one by one."),
-    ("alert", "Every sensitive look is logged", "Opening anonymous answers, the password safe, AI research and "
-                                                "account changes are written to the Access Logs, which cannot be edited."),
+    ("alert", "Every sensitive look is logged", "Opening the password safe, sending AI reports and account changes "
+                                                "are written to the Access Logs, which cannot be edited. Nobody, not even "
+                                                "the Admin, can open single anonymous answers in the app."),
     ("key", "Secure passwords", "Passwords are stored as PBKDF2 hashes. Only the Admin can reset them, a new password "
                                 "is shown once and is never written into a message."),
     ("help", "Help only when asked", "A student's name reaches the school only if the student asks for help "

@@ -1134,7 +1134,7 @@ def detail_view(sid):
     data = survey_responses(sid)
     expected, answered = int(r["expected"]), int(r["answered"])
     # Responses and Report tabs removed (8 Dec). Opening anonymous single answers stays possible only through
-    # AI Insights → Survey research, and every opening is still logged (log_answers_view).
+    # 9 Dec: single anonymous answers are no longer shown anywhere in the app (only grouped results).
     if st.session_state.get("sv_tab") not in ("Overview", "Results", "AI Insights"):
         st.session_state["sv_tab"] = "Overview"
     with st.container(key="sv_tabs"):

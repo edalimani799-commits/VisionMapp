@@ -42,7 +42,7 @@ VisionMap AI collects short anonymous surveys from students after a lesson. The 
      - They press ✏️ Edit and type the private answer code they got after submitting.
      - The server checks that the code belongs to this survey and that the survey is open.
      - The form opens **empty**, so old answers are never shown. The new answers replace the old ones in the same anonymous row.
-3. **Closed.** No new answers are accepted. The final AI analysis is made automatically.
+3. **Closed.** No new answers are accepted. The final AI analysis is made automatically. Only now can the AI report be sent to the teacher.
 4. **Reopen.** This needs a new deadline in the future. Students who already answered cannot answer again.
 5. **Archived → Restore** (back to Draft) **or Permanent delete.**
    - Delete asks for confirmation and shows how many questions, responses, analyses and sent reports will be removed.
@@ -53,7 +53,7 @@ VisionMap AI collects short anonymous surveys from students after a lesson. The 
 - An answer row has no name and no student id. It only has the survey, class, subject, teacher, the **week** (the Monday of the week, never the exact day) and a hashed private answer code. Keeping only the week means an answer can never be matched with the time a student submitted. Answer ids are random, so their order cannot be matched either.
 - Results for groups of **fewer than 5** responses are hidden.
 - Teachers only see grouped numbers and AI summaries.
-- Any time the Admin opens anonymous single answers, this is written to the **access log**: who, survey, class, how many answers and when.
+- **Nobody opens single anonymous answers in the app, not even the Admin** (decision of 9 Dec). Everyone sees only grouped results; written answers are only summarised by the AI.
 - Help requests and messages never contain survey answers. Students are reminded not to write passwords or personal data.
 - **Messages between a teacher and their students stay private.** The Admin does not see them. The Admin sees only:
   - the messages it sent itself,
@@ -98,7 +98,7 @@ student sends a new request. There is no "Waiting for response" status any more.
 - All these rules are checked on the server.
 - Important changes are written to the Access Logs, without the message text.
 
-**Inbox and History (Admin).** Teacher Reports, Help Requests, Password Requests and Messages all work the same way:
+**Inbox and History (Admin).** Teacher Reports AI, Help Requests, Password Requests and Messages all work the same way:
 
 - **Inbox** shows what came in today and everything that still waits for the Admin (for example New help requests,
   Pending password requests, reports Ready to review, unread messages).
@@ -112,7 +112,9 @@ student sends a new request. There is no "Waiting for response" status any more.
 
 **Teacher reports and password requests** change status by themselves:
 
-- **Teacher reports:** Analysis pending → Ready to review (AI finished) → Reviewed (the Admin opened it) → Sent to teacher (cannot be sent twice) → Read by teacher.
+- **Teacher reports (Teacher Reports AI):** Analysis pending → Ready to review (AI finished) → Reviewed (the Admin opened it) → Sent to Teacher (only after the survey closed; cannot be sent twice) → Read by Teacher (when the teacher opens it).
+- **Messages:** Sent → Read, saved **per recipient** (one recipient reading never marks it read for the others). Inbox, History, the message window and the status table read the same records.
+- **Overview windows:** one shared box design in every panel (From, Sent to, Received/Created at, Last updated, Category, Priority, Status, and "Edited by" only after a real edit). Never used for anonymous survey answers.
 - **Password requests:** Pending → Approved (new password made) → Completed (the person was told) or Rejected.
 
 ## 3c. Comparisons, action plans and display
@@ -133,7 +135,9 @@ student sends a new request. There is no "Waiting for response" status any more.
   - the last analysis is at least **1 minute** old: while students are answering, the analysis is refreshed about every minute.
 - When a survey closes, a final analysis is made the same way.
 - The survey page shows **"Last updated"** and a status: up to date, waiting, analysing or error.
-- The Admin reviews each analysis and sends it to **only that survey's teacher**. The teacher reads it inside the app.
+- The Admin reviews each analysis and sends it to **only that survey's teacher**. The teacher reads it inside the app (Notifications).
+- **Send to Teacher** (in Surveys and in Notifications → Teacher Reports AI, the same button and the same server function) works only when the survey is **closed**, so the teacher gets the final results, and only **once** per survey (also blocked by the database). "Sent to Teacher" is saved only after the message was really created. Newer analyses after sending are kept for the Admin as newer versions; the sent report never changes.
+- **Admin screens:** AI Insights contains only the **AI Assistant**. Surveys → row icons: 👁 Overview (own window), ✨ AI Report (the report + the survey's result charts), ➤ Send to Teacher, then Close/Reopen/Publish, Archive, Edit, Delete. Class and grade level comparison: Analytics.
 - **If the AI is off or fails,** surveys, statistics, charts and the rest of the app keep working, and a message explains what happened.
 - The AI model is accessed through the Groq API. The key is kept in a secrets file that is never uploaded to GitHub.
 
@@ -145,7 +149,7 @@ The audit log records important actions without storing message text or answers.
 - sending an AI report,
 - editing or deleting a message,
 - password resets,
-- viewing anonymous answers.
+- opening the password safe.
 
 The Admin can filter these entries in **Access Logs**.
 
