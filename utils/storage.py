@@ -597,6 +597,31 @@ def survey_state(row, now_s=None):
     return status if status in ("draft", "archived") else "draft"
 
 
+def teacher_students(teacher_id, class_name=None):
+    """9 Dec: the students of the classes assigned to THIS teacher (read-only list). Checked on the server.
+    Only id, first and last name, gender, class and account status are returned: never email, username,
+    password, parents, survey participation, answers or help requests."""
+    conn = get_conn()
+    try:
+        mine = [r["name"] for r in conn.execute(
+            "SELECT DISTINCT c.name FROM teacher_classes tc JOIN classes c ON c.id = tc.class_id "
+            "JOIN teachers t ON t.id = tc.teacher_id WHERE tc.teacher_id = ? AND t.active = 1 ORDER BY c.name",
+            (int(teacher_id),))]
+        if class_name is not None and class_name not in mine:
+            raise NotAllowed("You can only see the students of your own classes.")
+        wanted = [class_name] if class_name else mine
+        if not wanted:
+            return []
+        marks = ",".join("?" * len(wanted))
+        return [dict(r) for r in conn.execute(
+            "SELECT st.id, st.first_name, st.last_name, COALESCE(st.gender, '') AS gender, c.name AS class, "
+            f"CASE WHEN st.active = 1 THEN 'Active' ELSE 'Inactive' END AS status FROM students st "
+            f"JOIN classes c ON c.id = st.class_id WHERE c.name IN ({marks}) "
+            "ORDER BY c.name, st.last_name, st.first_name", wanted)]
+    finally:
+        conn.close()
+
+
 def survey_assigned_dates():
     """{survey_id: the date it was published (assigned to classes), or the date it was created for older surveys}"""
     conn = get_conn()

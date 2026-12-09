@@ -307,6 +307,24 @@ check("Teacher closes an In Progress request; the student is told", "is now: Clo
                                       if m.get("related_id") == hc["id"]) else "no message")
 check("Closed request is locked for the student", "refused", lambda: N.student_cancel_help(a["id"], hc["id"]))
 
+# ---------- Teacher Students list (9 Dec): own classes only, no private fields ----------
+mine_t = set(S.teacher_classes(tch))
+lst = S.teacher_students(tch)
+check("Teacher sees only students of own classes", "own only",
+      lambda: "own only" if lst and all(r["class"] in mine_t for r in lst) else "other classes")
+foreign_cls = q("SELECT c.name FROM classes c WHERE c.id NOT IN (SELECT class_id FROM teacher_classes "
+                "WHERE teacher_id = ?) LIMIT 1", tch)
+if foreign_cls:
+    check("Asking for another teacher's class is refused", "refused",
+          lambda: S.teacher_students(tch, foreign_cls[0]["name"]))
+check("Asking for a class that is not mine (changed parameter) is refused", "refused",
+      lambda: S.teacher_students(tch, "9Z"))
+check("No email, username, password or parents in the answer", "id,first_name,last_name,gender,class,status",
+      lambda: ",".join(lst[0].keys()))
+one = sorted(mine_t)[0]
+check("Class filter on the server returns only that class", one,
+      lambda: ",".join(sorted({r["class"] for r in S.teacher_students(tch, one)})))
+
 # ---------- Dark mode preference ----------
 S.set_student_theme(a["id"], "dark")
 check("Dark mode choice is saved for this student", "dark", lambda: S.student_theme(a["id"]))

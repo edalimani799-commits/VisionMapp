@@ -24,6 +24,7 @@ from utils.config import (
     QUESTION_BANK, RESPONSE_COLS, answer_label, RESPONSES_FILE, STUDENTS_FILE, STUDENT_COLS, SURVEYS_FILE, SURVEY_COLS, TEACHERS_FILE,
     TEACHER_COLS,
 )
+from utils.exports import paginate
 from utils.inbox_view import history_filters, in_period, inbox_or_history, sort_rows
 from utils.notifications import (
     HELP_STATUSES, TEACHER_MESSAGE_CATEGORIES, delete_admin_message, edit_admin_message, help_requests, is_answered,
@@ -34,7 +35,7 @@ from utils.notifications import (
 from utils.storage import (
     NotAllowed, action_plans, add_report_plan, class_sizes, completions_by_survey_class, delete_action_plan,
     edit_action_plan,
-    load_data, session_ok, set_teacher_theme, survey_assigned_dates, survey_state, teacher_classes, teacher_theme,
+    load_data, session_ok, set_teacher_theme, survey_assigned_dates, teacher_students, survey_state, teacher_classes, teacher_theme,
 )
 from utils.styles import (apply_dark_mode, badge, dark_mode_button, menu_title, page_title, plural, stat_cards,
                           status_tabs, topbar, welcome_banner)
@@ -43,10 +44,11 @@ GREEN, AMBER, RED, PURPLE = "#20B486", "#F4A340", "#E45B65", "#7950D8"
 MIN = 5  # fewer answers than this are hidden to protect student privacy
 
 PAGES = ["Dashboard", "My Surveys", "Action Plans", "Notifications", "Messages", "Help Requests",
-         "My Account"]
+         "Students", "My Account"]
 ICONS = {"Dashboard": ":material/dashboard:", "My Surveys": ":material/assignment:", "Progress": ":material/trending_up:",
          "Action Plans": ":material/flag:", "Notifications": ":material/notifications:", "Messages": ":material/mail:",
-         "Help Requests": ":material/support:", "My Account": ":material/account_circle:"}
+         "Help Requests": ":material/support:", "Students": ":material/school:",
+         "My Account": ":material/account_circle:"}
 HELP_LABEL = {"new": "New", "in_progress": "In Progress", "resolved": "Resolved", "closed": "Closed"}
 
 
@@ -109,6 +111,10 @@ def _menu(counts):
         current = "Dashboard"
     menu_title("TEACHER")
     for page in PAGES:
+        if page == "Students":
+            menu_title("RECORDS")
+        elif page == "My Account":
+            menu_title("ACCOUNT")
         n = counts.get(page, 0)
         if st.sidebar.button(f"{ICONS[page]}  {page}" + (f"  ({n})" if n else ""), key=f"tmenu_{page}",
                              use_container_width=True, type="primary" if page == current else "secondary"):
@@ -155,6 +161,8 @@ def teacher_page():
         return account_page(my_row)
     if page == "Action Plans":
         return plan_history(my_row)
+    if page == "Students":
+        return students_page(tid)
 
     # ---- pages with results: only the classes this teacher is assigned to (rule 91) ----
     my_classes = teacher_classes(tid)
@@ -1026,3 +1034,68 @@ def my_surveys_page(my_surveys, mine, participation):
             if c[6].button(":material/visibility:", key=f"tsv_v_{s['survey_id']}", help="Overview and charts"):
                 answered, expected = participation(s)
                 survey_dialog(s, mine[mine["survey_id"] == s["survey_id"]], answered, expected)
+
+
+# ---------------- Students (9 Dec): read-only list, the same look as the Admin's Students page ----------------
+ST_COLS = [("name", "Student"), ("gender", "Gender"), ("class", "Class"), ("status", "Status")]
+
+
+def _clear_ts_filters():
+    for k in ("ts_search", "ts_class", "ts_gender", "ts_status"):
+        st.session_state.pop(k, None)
+
+
+def students_page(tid):
+    page_title("Students", "cap")
+    st.caption("The students of your classes (read-only). Accounts are managed by the School Administration. "
+               "No email, username, password or survey participation is shown.")
+    students = pd.DataFrame(teacher_students(tid),  # only my classes, checked on the server
+                            columns=["id", "first_name", "last_name", "gender", "class", "status"])
+    students["name"] = students["first_name"] + " " + students["last_name"]
+    active_n = int((students["status"] == "Active").sum())
+    status_tabs([("All", len(students), "navy"), ("Active", active_n, "green"),
+                 ("Inactive", len(students) - active_n, "grey")])
+    with st.container(border=True):
+        st.markdown("**▽ Filters**")
+        f1, f2, f3, f4, f5 = st.columns([3, 2, 2, 2, 1])
+        search = f1.text_input("Search", placeholder="Student name…", key="ts_search")
+        cls = f2.selectbox("Class", ["All Classes"] + teacher_classes(tid), key="ts_class")
+        gen = f3.selectbox("Gender", ["All Genders", "Female", "Male", "Other"], key="ts_gender")
+        status = f4.selectbox("Status", ["All", "Active", "Inactive"], key="ts_status")
+        f5.markdown("<div style='height:28px'></div>", unsafe_allow_html=True)
+        f5.button(":material/close: Clear", on_click=_clear_ts_filters, use_container_width=True, key="ts_clear")
+    view = students
+    if search:
+        view = view[view["name"].str.contains(search, case=False, regex=False)]  # name only
+    if cls != "All Classes":
+        view = view[view["class"] == cls]
+    if gen != "All Genders":
+        view = view[view["gender"] == gen]
+    if status != "All":
+        view = view[view["status"] == status]
+    key, asc = st.session_state.get("ts_sort", ("class", True))
+    view = view.sort_values([key, "name"], ascending=[asc, True], key=lambda c: c.astype(str).str.lower())
+    st.markdown(f"**{plural(len(view), 'student')}**")
+    page = paginate(view, "tstudents")
+    widths = [3.2, 1.4, 1.2, 1.4]
+    st.markdown("<style>.st-key-vm_thead_tstudents button { color:#FFFFFF !important; font-size:.74rem !important; "
+                "font-weight:700 !important; letter-spacing:.6px; padding:0 !important; min-height:0 !important; "
+                "justify-content:flex-start; } .st-key-vm_thead_tstudents button p { color:#FFFFFF !important; "
+                "font-weight:700 !important; }</style>", unsafe_allow_html=True)
+    with st.container(key="vm_thead_tstudents"):
+        for col, (k, name) in zip(st.columns(widths), ST_COLS):  # click a heading to sort
+            arrow = (" ↑" if asc else " ↓") if k == key else ""
+            if col.button(f"{name.upper()}{arrow}", key=f"ts_h_{k}", type="tertiary"):
+                st.session_state["ts_sort"] = (k, not asc if k == key else True)
+                st.rerun()
+    if page.empty:
+        st.info("No students match these filters." if len(students) else "No students in your classes yet.")
+    for _, s in page.iterrows():
+        with st.container(key=f"vm_row_ts{s['id']}"):
+            c = st.columns(widths, vertical_alignment="center")
+            c[0].markdown(f'<span class="vm-avatar-sm">{html.escape((s["first_name"] or "?")[0].upper())}</span> '
+                          f'<b>{html.escape(s["name"])}</b>', unsafe_allow_html=True)
+            c[1].write(s["gender"] or "—")
+            c[2].write(s["class"])
+            c[3].markdown(badge("ACTIVE", "green") if s["status"] == "Active" else badge("INACTIVE", "grey"),
+                          unsafe_allow_html=True)
