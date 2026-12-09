@@ -880,12 +880,18 @@ def teacher_sent_messages(teacher_id):
     """One row per message this teacher sent (a message to a class is one row). Only the teacher's own messages."""
     conn = get_conn()
     try:
-        return [dict(r) for r in conn.execute(
+        rows = [dict(r) for r in conn.execute(
             "SELECT COALESCE(batch_id, 'm' || id) AS batch, MIN(id) AS id, MAX(created_at) AS created_at, title, body, "
             "category, MAX(batch_label) AS batch_label, COUNT(*) AS sent, SUM(is_read) AS read, "
             "MAX(deleted) AS deleted, MAX(edited_at) AS edited_at, MAX(related_type) AS related_type, "
-            "MAX(related_id) AS related_id FROM messages WHERE sender_role = 'teacher' AND sender_id = ? "
+            "MAX(related_id) AS related_id, MIN(to_id) AS one_id FROM messages WHERE sender_role = 'teacher' AND sender_id = ? "
             "GROUP BY batch ORDER BY id DESC", (int(teacher_id),))]
+        for r in rows:  # older messages without a label: the real recipient's name from the database
+            if not r["batch_label"]:
+                p = conn.execute("SELECT first_name || ' ' || last_name AS n FROM students WHERE id = ?",
+                                 (r["one_id"],)).fetchone()
+                r["batch_label"] = p["n"] if p else ""
+        return rows
     finally:
         conn.close()
 

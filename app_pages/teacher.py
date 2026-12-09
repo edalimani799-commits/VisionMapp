@@ -514,7 +514,7 @@ def sent_dialog(m):
     st.markdown(f"**{html.escape(m['title'])}** &nbsp;{state}"
                 + (f" &nbsp;{badge('✎ EDITED', 'grey')}" if m.get("edited_at") and not gone else ""),
                 unsafe_allow_html=True)
-    st.markdown(overview_boxes(sender="You", sent_to=m["batch_label"], created_at=m["created_at"],
+    st.markdown(overview_boxes(sender="You", sent_to=m.get("batch_label") or m.get("to"), created_at=m["created_at"],
                                category=m["category"], status="Deleted" if gone else f"Read by {n_read} of {n_sent}",
                                edited_by="You" if m.get("edited_at") and not gone else None,
                                edited_at=m.get("edited_at")), unsafe_allow_html=True)
