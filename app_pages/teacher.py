@@ -1081,7 +1081,9 @@ def students_page(tid):
     st.markdown("<style>.st-key-vm_thead_tstudents button { color:#FFFFFF !important; font-size:.74rem !important; "
                 "font-weight:700 !important; letter-spacing:.6px; padding:0 !important; min-height:0 !important; "
                 "justify-content:flex-start; } .st-key-vm_thead_tstudents button p { color:#FFFFFF !important; "
-                "font-weight:700 !important; }</style>", unsafe_allow_html=True)
+                "font-weight:700 !important; } [class*='st-key-vm_row_ts'] .vm-pill { white-space:nowrap; } "
+                "@media (max-width: 640px) { [class*='st-key-vm_row_ts'] .vm-pill { font-size:.62rem; padding:2px 6px; } }"
+                "</style>", unsafe_allow_html=True)
     with st.container(key="vm_thead_tstudents"):
         for col, (k, name) in zip(st.columns(widths), ST_COLS):  # click a heading to sort
             arrow = (" ↑" if asc else " ↓") if k == key else ""
