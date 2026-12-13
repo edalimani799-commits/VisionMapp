@@ -487,9 +487,11 @@ def fill_blanks(fields):
         return True
     safe = [label.replace("\\", "").replace('"', '\\"').replace("<", "") for label in empty]
     css = "".join(
+        f'[data-testid="stTextInputRootElement"]:has(input[aria-label="{label}"]), '
+        f'[data-testid="stTextAreaRootElement"]:has(textarea[aria-label="{label}"]), '
         f'[data-baseweb="input"]:has(input[aria-label="{label}"]), '
         f'[data-baseweb="textarea"]:has(textarea[aria-label="{label}"]), '
-        f'[data-baseweb="select"]:has(input[aria-label="{label}"]) '
+        f'[data-testid="stSelectbox"]:has(input[aria-label="{label}"]) > div > div '
         "{ border:2px solid #E53935 !important; border-radius:8px; }" for label in safe)
     st.markdown(f"<style>{css}</style>", unsafe_allow_html=True)
     st.error("Fill the blanks: " + ", ".join(label.rstrip(" *") for label in empty), icon=":material/error:")
