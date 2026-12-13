@@ -65,9 +65,33 @@ def open_password_requests():
     return [r for r in password_requests() if r["status"] == "pending" and r["person_id"]]
 
 
-def _set_pw_status(conn, request_id, status):
+PW_NOTICE = {  # 13 Dec: the person is told about every decision (never with a password in the text)
+    "approved": ("Password request approved",
+                 "Your password request was approved. The School Administration made a new password and will give "
+                 "it to you in person. Your old password no longer works."),
+    "rejected": ("Password request rejected",
+                 "Your password request was rejected. Your password was not changed. If you still cannot log in, "
+                 "please talk to the School Administration."),
+    "completed": ("Password request closed",
+                  "Your password request is completed and closed. Use the new password you received from the "
+                  "School Administration."),
+}
+
+
+def _set_pw_status(conn, request_id, status, notify=True):
     conn.execute("UPDATE password_requests SET status = ?, updated_at = ? WHERE id = ?",
                  (status, _now(), int(request_id)))
+    if not notify or status not in PW_NOTICE:
+        return
+    req = conn.execute("SELECT role, username FROM password_requests WHERE id = ?", (int(request_id),)).fetchone()
+    table = ROLE_TABLES.get(req["role"]) if req else None
+    who = conn.execute(f"SELECT id FROM {table} WHERE username = ?", (req["username"],)).fetchone() if table else None
+    if who is None:
+        return  # the account does not exist (any more): nobody to tell
+    title, body = PW_NOTICE[status]
+    conn.execute("INSERT INTO messages (to_role, to_id, title, body, category, priority, sender, sender_role) "
+                 "VALUES (?, ?, ?, ?, 'Password Request Update', 'Normal', 'School Admin', 'admin')",
+                 (req["role"], who["id"], title, body))
 
 
 def approve_password_request(request_id, actor="host"):
@@ -94,8 +118,10 @@ def approve_password_request(request_id, actor="host"):
 answer_password_request = approve_password_request  # older name, still used in a few places
 
 
-def set_password_request_status(request_id, status, actor="host"):
-    """Reject (only pending) or mark completed (only approved)."""
+def set_password_request_status(request_id, status, actor="host", notify=True):
+    """Reject (only pending) or mark completed (only approved). The person gets a short notice (notify=False when
+    the Admin already wrote them a message about it)."""
+    _require_host()
     allowed = {"rejected": ("pending",), "completed": ("approved",)}
     if status not in allowed:
         raise NotAllowed("Unknown status.")
@@ -106,7 +132,7 @@ def set_password_request_status(request_id, status, actor="host"):
             raise NotAllowed("This request does not exist any more.")
         if row["status"] not in allowed[status]:
             raise NotAllowed(f"This request is {row['status']}, so it cannot be marked as {status}.")
-        _set_pw_status(conn, request_id, status)
+        _set_pw_status(conn, request_id, status, notify)
         log_action(conn, actor, "password_request", "request", request_id, status)
     _run(action)
 

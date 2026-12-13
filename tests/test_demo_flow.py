@@ -80,7 +80,7 @@ S.update_survey(sid, "Demo flow test", "Fractions", [cls["name"]], ["understood"
 check("Admin edits the draft (3 questions, 1 class)", "understood,clarity,needs_example",
       lambda: q("SELECT questions FROM surveys WHERE id = ?", sid)[0]["questions"])
 check("More than 10 questions is refused", "refused",
-      lambda: S.update_survey(sid, "x", "y", [cls["name"]], list(S.QUESTION_BANK)[:11], future))
+      lambda: S.update_survey(sid, "x", "y", [cls["name"]], (list(S.QUESTION_BANK) * 2)[:11], future))
 check("Publishing with a deadline in the past is refused", "refused", lambda: S.publish_survey(sid, past))
 check("Admin publishes", "published", lambda: S.publish_survey(sid, future) or
       q("SELECT status FROM surveys WHERE id = ?", sid)[0]["status"])

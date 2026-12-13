@@ -372,6 +372,29 @@ one = sorted(mine_t)[0]
 check("Class filter on the server returns only that class", one,
       lambda: ",".join(sorted({r["class"] for r in S.teacher_students(tch, one)})))
 
+# ---------- Password requests: the person is told about every decision (13 Dec) ----------
+st.session_state["host_ok"] = False
+N.request_password("student", a["username"])
+pr = max(r["id"] for r in q("SELECT id FROM password_requests WHERE username = ?", a["username"]))
+check("Not Admin: reject a password request", "refused", lambda: N.set_password_request_status(pr, "rejected"))
+st.session_state["host_ok"] = True
+N.set_password_request_status(pr, "rejected")
+st.session_state["host_ok"] = False
+notes_pw = [m for m in N.messages_for("student", a["id"]) if m.get("category") == "Password Request Update"]
+check("Rejected: the student gets a notice", "Password request rejected", lambda: notes_pw[0]["title"])
+check("The notice never contains a password", "no password",
+      lambda: "no password" if "password:" not in notes_pw[0]["body"].lower() else "password in text")
+N.request_password("student", a["username"])
+pr2 = max(r["id"] for r in q("SELECT id FROM password_requests WHERE username = ?", a["username"]))
+st.session_state["host_ok"] = True
+N.approve_password_request(pr2)
+N.set_password_request_status(pr2, "completed")
+st.session_state["host_ok"] = False
+titles = [m["title"] for m in N.messages_for("student", a["id"]) if m.get("category") == "Password Request Update"]
+check("Approved and completed: the student is told both", "approved + closed",
+      lambda: "approved + closed" if "Password request approved" in titles and "Password request closed" in titles
+      else str(titles))
+
 # ---------- Dark mode preference ----------
 S.set_student_theme(a["id"], "dark")
 check("Dark mode choice is saved for this student", "dark", lambda: S.student_theme(a["id"]))

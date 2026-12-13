@@ -133,7 +133,9 @@ check("Responses table has no student name or id", "no identity",
       lambda: "no identity" if not ({"student_id", "username", "first_name"} & cols) and
       not any(v for v in S.survey_responses(q("SELECT id FROM surveys LIMIT 1")[0]["id"]).get("student", [])) else str(cols))
 done = q("SELECT cp.survey_id, st.username FROM completions cp JOIN students st ON st.id = cp.student_id "
-         "JOIN surveys s ON s.id = cp.survey_id WHERE s.status = 'published' LIMIT 1")
+         "JOIN surveys s ON s.id = cp.survey_id WHERE s.status = 'published' "
+         "AND (s.deadline IS NULL OR s.deadline = '' OR s.deadline > strftime('%Y-%m-%d %H:%M', 'now', 'localtime')) "
+         "LIMIT 1")  # an OPEN survey, so the refusal really comes from "already submitted"
 if done:
     check("Student cannot submit the same survey twice", "refused",
           lambda: S.submit_survey(done[0]["username"], done[0]["survey_id"], {}, False, "x"))

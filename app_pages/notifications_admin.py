@@ -185,7 +185,8 @@ def pw_overview_dialog(r):
                 f"{badge(text, colour)}", unsafe_allow_html=True)
     st.markdown(_kv([("Username", r["username"]),
                      ("Role", r["role"].title()), ("Class", r["class"]),
-                     ("Requested", r["created_at"][:16]), ("Last change", (r.get("updated_at") or "")[:16])]),
+                     ("Requested", str(r["created_at"])[:16]),
+                     ("Last change", str(r["updated_at"])[:16] if isinstance(r.get("updated_at"), str) else "—")]),
                 unsafe_allow_html=True)
     st.caption({"pending": "Waiting for you. Approve creates a new password; Reject closes the request.",
                 "approved": "A new password was created. Give it to the person, then mark the request as completed.",
@@ -208,7 +209,7 @@ def pw_approve_dialog(r):
         with st.expander(":material/send: Tell the person (without the password)", expanded=True):
             _compose(people, name, "Your password was reset",
                      "Password Request Response", f"pwa_{r['id']}",
-                     after=lambda: set_password_request_status(r["id"], "completed"),  # told -> Completed
+                     after=lambda: set_password_request_status(r["id"], "completed", notify=False),  # told -> Completed
                      note="Suggested text: Your password was reset. Please collect your new password from the school "
                           "administrator.", related=("password", r["id"]))
         if st.button("Done", key=f"pw_done_{r['id']}", use_container_width=True):
@@ -310,7 +311,7 @@ def _password_panel():
             if a[3].button(":material/mail:", key=f"pwm_{r['id']}", help="Send message", disabled=not alive):
                 message_dialog([(r["role"], r["person_id"])], r["name"], "About your password request",
                                "Password Request Response", f"pwmsg_{r['id']}",
-                               after=(lambda rid=r["id"]: set_password_request_status(rid, "completed"))
+                               after=(lambda rid=r["id"]: set_password_request_status(rid, "completed", notify=False))
                                if r["status"] == "approved" else None)  # told about the new password -> Completed
             if a[4].button(":material/task_alt:", key=f"pwc_{r['id']}", help="Mark as completed",
                            disabled=r["status"] != "approved"):
