@@ -168,6 +168,14 @@ The Admin can filter these entries in **Access Logs**.
 - A banner tells everyone that the data is demo data and not real student feedback.
 - Demo emails use `example.com`.
 
+## 6b. Jury QA pass (13 Dec)
+
+- **Tests.** Four automatic test files check the rules on a copy of the database: `test_security`, `test_student`, `test_demo_flow` and `test_qa_jury` (database integrity, forged ids, report and plan flows).
+- **Admin-only lists.** Deletion history, access log, parent lists, all accounts, saved survey forms, password requests, sent messages, the teacher report table and all action plans are refused on the server unless the Admin is logged in.
+- **One action plan per report.** A teacher writes one plan per AI report. It can be changed in Action Plans until the Admin reads it.
+- **Difficult topics.** Teachers and the Admin see a difficult topic only when at least 2 students wrote it, so one student's own words are never shown.
+- **Phones.** On a phone the row tables scroll sideways instead of squeezing the columns.
+
 ## 7. Known limits (honest answers for the jury)
 
 - **Prototype scale.** It runs on one computer with SQLite. A school-wide version would move to a hosted database (for example Supabase) with real login sessions.
