@@ -162,6 +162,14 @@ def apply_styles():
     .vm-qbox .vm-corner {{ position:absolute; top:8px; right:10px; font-style:normal; }}
 
     /* ---------- tables made of Streamlit rows (they can hold buttons) ---------- */
+    /* 13 Dec QA: on a phone the table keeps its columns and scrolls sideways (no squeezed, vertical text) */
+    @media (max-width: 640px) {{
+        [data-testid="stVerticalBlock"]:has(> [data-testid="stLayoutWrapper"] > [class*="st-key-vm_thead"]) {{ overflow-x:auto !important; }}
+        [class*="st-key-vm_thead"], [class*="st-key-vm_row_"] {{ min-width:720px !important; }}
+        .vm-topbar {{ flex-wrap:wrap; gap:6px; padding:10px 14px; }}
+        .vm-topbar .who {{ white-space:normal !important; flex-wrap:wrap; gap:6px; }}
+        .vm-topbar .sep {{ display:none; }}
+    }}
     [class*="st-key-vm_thead"] {{ background:var(--vm-navy); border-radius:10px 10px 0 0; padding:10px 14px 2px 14px; margin-bottom:-14px; }}
     [class*="st-key-vm_thead"] p {{ color:#FFFFFF !important; font-size:0.74rem; letter-spacing:0.6px; }}
     [class*="st-key-vm_row_"] {{ background:#FFFFFF; border-bottom:1px solid var(--vm-border); padding:10px 14px;
