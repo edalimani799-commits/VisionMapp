@@ -754,20 +754,21 @@ def _subject_cell(m):
 TABLE_W = [2.6, 1.4, 1.6, 1.15, 1.2, 1.3]
 
 
-def _table(key, rows, heads, cells, open_fn, empty, extra=None):
+def _table(key, rows, heads, cells, open_fn, empty, extra=None, icons=3, widths=None):
     """The same row table as Help Request: header + one row per item + the eye icon that opens the window.
     extra(m, cols): optional more icons (e.g. edit, delete) next to the eye."""
+    w = widths or TABLE_W
     with st.container(key=f"vm_thead_{key}"):
-        for col, head in zip(st.columns(TABLE_W), heads + ["Actions"]):
+        for col, head in zip(st.columns(w), heads + ["Actions"]):
             col.markdown(f"**{head.upper()}**")
     if not rows:
         st.info(empty)
     for m in rows[:60]:
         with st.container(key=f"vm_row_{key}_{m['id']}"):
-            c = st.columns(TABLE_W, vertical_alignment="center")
+            c = st.columns(w, vertical_alignment="center")
             for col, html_text in zip(c, cells(m)):
                 col.markdown(html_text, unsafe_allow_html=True)
-            a = c[-1].columns(3)
+            a = c[-1].columns(icons)
             if a[0].button(":material/visibility:", key=f"{key}_v_{m['id']}", help="Open"):
                 open_fn(m)
             if extra:

@@ -420,8 +420,8 @@ PARENT_DELETED_NOTE = "This message was deleted by the parent."
 
 def messages_for(role, person_id):
     conn = get_conn()
-    rows = conn.execute("SELECT * FROM messages WHERE to_role = ? AND to_id = ? ORDER BY id DESC",
-                        (role, int(person_id))).fetchall()
+    rows = conn.execute("SELECT * FROM messages WHERE to_role = ? AND to_id = ? AND COALESCE(hidden, 0) = 0 "
+                        "ORDER BY id DESC", (role, int(person_id))).fetchall()
     conn.close()
     out = []
     for r in rows:
@@ -1103,4 +1103,14 @@ def parent_delete_message(parent_id, message_id):
     def action(conn):
         _parent_own_unread(conn, parent_id, message_id)
         conn.execute("UPDATE messages SET deleted = 1, edited_at = ? WHERE id = ?", (_now(), int(message_id)))
+    _run(action)
+
+
+def hide_received_message(role, person_id, message_id):
+    """13 Dec: the recipient deletes a received message from THEIR list (only messages addressed to them)."""
+    def action(conn):
+        cur = conn.execute("UPDATE messages SET hidden = 1 WHERE id = ? AND to_role = ? AND to_id = ?",
+                           (int(message_id), role, int(person_id)))
+        if cur.rowcount == 0:
+            raise NotAllowed("This message cannot be found.")
     _run(action)

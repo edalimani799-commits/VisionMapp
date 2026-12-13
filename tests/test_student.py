@@ -469,6 +469,24 @@ if par:
     check("Empty required fields block the form (Fill the blanks)", "blocked",
           lambda: "blocked" if not fill_blanks({"Username": "", "Password": "x"}) and fill_blanks({"Username": "a"})
           else "not blocked")
+    # ---------- 13 Dec: the parent's Inbox actions (delete = only from my own list) ----------
+    if pt:
+        got = next(m for m in N.messages_for("parent", pp["id"]) if m["title"] == "To a parent")
+        other_par2 = q("SELECT id FROM parents WHERE id != ? LIMIT 1", pp["id"])
+        if other_par2:
+            check("Another parent cannot delete my received message", "refused",
+                  lambda: N.hide_received_message("parent", other_par2[0]["id"], got["id"]))
+        check("The parent cannot edit a message the teacher wrote", "refused",
+              lambda: N.parent_edit_message(pp["id"], got["id"], "x", "y"))
+        N.hide_received_message("parent", pp["id"], got["id"])
+        check("Deleted from the parent's inbox", "gone",
+              lambda: "gone" if not any(m["id"] == got["id"] for m in N.messages_for("parent", pp["id"])) else "still there")
+        check("The teacher's copy does not change", "still sent",
+              lambda: "still sent" if any(m["title"] == "To a parent" for m in N.teacher_sent_messages(pt[0]["id"]))
+              else "changed")
+        N.parent_write_teacher(pp["id"], pt[0]["id"], "Re: To a parent", "Thank you")  # the ✉ answer
+        check("Answering a teacher (✉) reaches that teacher", "Re: To a parent",
+              lambda: next(m["title"] for m in N.messages_for("teacher", pt[0]["id"]) if m["title"] == "Re: To a parent"))
     S.set_parent_theme(pp["id"], "dark")
     check("Parent dark mode choice is saved", "dark", lambda: S.parent_theme(pp["id"]))
 

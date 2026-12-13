@@ -22,7 +22,7 @@ from utils.inbox_view import history_filters, in_period, inbox_or_history, sort_
 from utils.notifications import (delete_admin_message, edit_admin_message, mark_message_read,
                                  message_admin, messages_for, my_admin_messages, parent_delete_message,
                                  parent_edit_message, parent_sent_messages, parent_teachers, parent_write_teacher,
-                                 request_password)
+                                 hide_received_message, request_password)
 from utils.storage import (
     NotAllowed, NotYourChild, children_of, parent_child_info, parent_child_surveys, parent_class_overview,
     parent_support_plans, parent_theme, set_parent_theme,
@@ -464,7 +464,9 @@ def notifications_page(pid, notes):
 
 # ---------------- Messages: write to the School Administration (13 Dec) ----------------
 @st.dialog("Write to the School Administration", width="large")
-def write_admin_dialog(pid):
+def write_admin_dialog(pid, subject=""):
+    if subject:
+        st.session_state["pw_title"] = subject
     title = st.text_input("Subject *", max_chars=120, key="pw_title")
     body = st.text_area("Message *", max_chars=2000, height=140, key="pw_body")
     st.caption("Only the School Administration reads it. You can change or delete it until it has been read. "
@@ -484,11 +486,19 @@ def write_admin_dialog(pid):
 
 
 @st.dialog("Write to the Teacher", width="large")
-def write_teacher_dialog(pid):
+def write_teacher_dialog(pid, teacher_id=None, subject=""):
     """13 Dec: only the teachers of my child's class (checked on the server). The Admin does not read it."""
     teachers = parent_teachers(pid)
-    labels = {t["id"]: f"{t['name']} · {t['subject']} (class {t['class']})" for t in teachers}
-    who = st.selectbox("Select recipient *", list(labels), format_func=labels.get, index=None,
+    labels = {}
+    for t in teachers:  # one entry per teacher (a teacher can teach several classes of my children)
+        labels.setdefault(t["id"], f"{t['name']} · {t['subject']} (class {t['class']})")
+    if teacher_id in labels:
+        st.session_state["pt_who"] = teacher_id
+    if subject:
+        st.session_state["pt_title"] = subject
+    if st.session_state.get("pt_who") not in labels:
+        st.session_state["pt_who"] = None  # no teacher chosen yet (no warning about two default values)
+    who = st.selectbox("Select recipient *", list(labels), format_func=labels.get,
                        placeholder="Choose a teacher…", key="pt_who")
     title = st.text_input("Subject *", max_chars=120, key="pt_title")
     body = st.text_area("Message *", max_chars=2000, height=140, key="pt_body")
@@ -600,11 +610,15 @@ def messages_page(pid, replies, from_teachers=()):
               "passwords or survey answers.")
     with c, st.container(key="vm_green_btn2"):  # 13 Dec
         if st.button(":material/school: Write to the Teacher", type="primary", use_container_width=True, key="p_new_te"):
+            for k in ("pt_who", "pt_title", "pt_body"):  # a new, empty window
+                st.session_state.pop(k, None)
             st.session_state["pt_done"] = False
             write_teacher_dialog(pid)
     with b, st.container(key="vm_green_btn"):
         if st.button(":material/edit: Write to the School Administration", type="primary", use_container_width=True,
                      key="p_new_ad"):
+            for k in ("pw_title", "pw_body"):
+                st.session_state.pop(k, None)
             st.session_state["pw_done"] = False
             write_admin_dialog(pid)
     mine = my_admin_messages("parent", pid)
@@ -670,7 +684,51 @@ def messages_page(pid, replies, from_teachers=()):
                           _small(t["last"][:16]), _status_badge(t["is_read"], t if t.get("kind") == "teacher" else None)],
                lambda t: teacher_msg_dialog(pid, t) if t.get("kind") == "teacher" else conversation_dialog(pid, t, replies),
                "No answers from the school yet." if not answered else "No new messages today. Older messages are in "
-               "History." if mode == "inbox" and not q else "No messages match these filters.")
+               "History." if mode == "inbox" and not q else "No messages match these filters.",
+               extra=lambda t, cols: _inbox_actions(pid, t, cols, replies), icons=4,
+               widths=[2.3, 1.4, 1.5, 1.15, 1.1, 1.75])
+
+
+def _inbox_actions(pid, t, cols, replies):
+    """13 Dec: the same icons and rules as the other panels: ✉ answer, ✏️ edit (only my own text and only until it
+    was read), 🗑 delete (removes the received message from MY list only)."""
+    teacher = t.get("kind") == "teacher"
+    if cols[0].button(":material/mail:", key=f"pmsg_r_{t['id']}",
+                      help="Answer the teacher" if teacher else "Write to the School Administration again"):
+        subject = f"Re: {t['title']}"[:120]
+        if teacher:
+            st.session_state.pop("pt_body", None)
+            st.session_state["pt_done"] = False
+            write_teacher_dialog(pid, t.get("sender_id"), subject)
+        else:
+            st.session_state.pop("pw_body", None)
+            st.session_state["pw_done"] = False
+            write_admin_dialog(pid, subject)
+    why = ("Only the teacher who wrote it can change it" if teacher else
+           "Locked: the School Administration has read it" if t.get("admin_read") else None)
+    if cols[1].button(":material/edit:", key=f"pmsg_e_{t['id']}", help=why or "Edit", disabled=bool(why)):
+        edit_dialog(pid, t)
+    if cols[2].button(":material/delete:", key=f"pmsg_d_{t['id']}", help="Delete from my messages"):
+        hide_dialog(pid, t, replies)
+
+
+@st.dialog("Delete message")
+def hide_dialog(pid, t, replies):
+    st.markdown(f"**Delete “{html.escape(t['title'])}” from your messages?**")
+    st.caption("It disappears from your list only. The sender's copy does not change. This cannot be undone.")
+    b1, b2 = st.columns(2)
+    if b1.button("Cancel", use_container_width=True, key=f"ph_c_{t['id']}"):
+        st.rerun()
+    if b2.button(":material/delete: Delete", type="primary", use_container_width=True, key=f"ph_d_{t['id']}"):
+        try:
+            ids = [t["msg_id"]] if t.get("kind") == "teacher" else [r["id"] for r in replies
+                                                                     if r.get("related_id") == t["id"]]
+            for mid in ids:
+                hide_received_message("parent", pid, mid)  # only messages addressed to me (server check)
+            st.session_state["parent_msg"] = "The message was deleted from your list."
+            st.rerun()
+        except NotAllowed as problem:
+            st.error(str(problem))
 
 
 # ---------------- My Account ----------------

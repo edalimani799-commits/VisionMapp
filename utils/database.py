@@ -435,6 +435,9 @@ def init_db(path=DB_PATH):
         conn.execute("CREATE TRIGGER IF NOT EXISTS responses_week_only AFTER INSERT ON responses BEGIN "
                      "UPDATE responses SET answered_on = date(NEW.answered_on, '-6 days', 'weekday 1') "
                      "WHERE id = NEW.id; END")
+        # 13 Dec: a recipient can remove a received message from their own list (the sender's view does not change)
+        if "hidden" not in [r["name"] for r in conn.execute("PRAGMA table_info(messages)")]:
+            conn.execute("ALTER TABLE messages ADD COLUMN hidden INTEGER NOT NULL DEFAULT 0")
         # 13 Dec: parents can write to the School Administration too: rebuild the inbox table with the new rule
         old = conn.execute("SELECT sql FROM sqlite_master WHERE name = 'admin_inbox'").fetchone()
         if old and "'parent'" not in old["sql"]:
