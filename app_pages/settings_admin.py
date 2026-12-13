@@ -19,7 +19,7 @@ from utils.storage import (
     load_data, load_demo_data, load_parents, reset_parent_password, reset_password, save_admin_profile,
     save_school_info, school_info, update_account, use_generic_demo_names,
 )
-from utils.styles import BLUE, GREEN, NAVY, PINK, PURPLE, RED, _html, badge, page_title, plural, svg_icon
+from utils.styles import BLUE, NAVY, PINK, PURPLE, RED, _html, badge, page_title, plural, svg_icon
 
 ROLE_COLOURS = {"Student": ("blue", BLUE), "Teacher": ("purple", PURPLE), "Parent": ("pink", PINK)}
 TABLE = {"Student": "students", "Teacher": "teachers", "Parent": "parents"}
@@ -458,7 +458,7 @@ def _overview_tab(students, teachers, parents, accounts, has_pw):
             full["_id"] = u["_id"]
             full = pd.Series(full)
             a1, a2, a3 = c[6].columns(3)
-            if a1.button(":material/visibility:", key=f"uo_v_{u['role']}_{u['_id']}", help="Profile"):
+            if a1.button(":material/visibility:", key=f"uo_v_{u['role']}_{u['_id']}", help="Overview"):
                 {"Student": H.student_view_dialog, "Teacher": H.view_teacher_dialog,
                  "Parent": H.view_parent_dialog}[u["role"]](full, login=True)
             if a2.button(":material/edit:", key=f"uo_e_{u['role']}_{u['_id']}", help="Edit"):

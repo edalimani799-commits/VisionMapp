@@ -9,21 +9,17 @@ Three workspaces, one at a time:  Teacher Reports | Help Requests | Password Req
   - messages go into the one Notifications box of students, teachers and parents
 """
 import html
-from datetime import date, datetime, timedelta
 
 import pandas as pd
 import streamlit as st
 
 from utils.config import CLASSES
 from utils.exports import export_buttons, paginate
-from utils.notifications import (
-    AI_REPORT, HELP_CATEGORIES, HELP_STATUSES, MESSAGE_CATEGORIES, send_teacher_report,
-    teacher_report_rows, PRIORITIES, approve_password_request, batch_recipients,
-    help_requests, is_answered, latest_shared_insights, linked_answers, mark_report_reviewed, message_history, password_requests, pending_students, recipients, send_messages,
-    set_password_request_status, survey_activity, update_help_request,
-)
-from utils.storage import NotAllowed, all_accounts
-from utils.styles import BLUE, GREEN, NAVY, ORANGE, PURPLE, RED, _html, badge, overview_boxes, page_title, plural, stat_cards, svg_icon
+from utils.notifications import (HELP_CATEGORIES, HELP_STATUSES, MESSAGE_CATEGORIES, send_teacher_report, teacher_report_rows, PRIORITIES,
+    approve_password_request, help_requests, is_answered, latest_shared_insights, linked_answers,
+    mark_report_reviewed, password_requests, send_messages, set_password_request_status, update_help_request)
+from utils.storage import NotAllowed
+from utils.styles import (BLUE, GREEN, NAVY, ORANGE, PURPLE, RED, _html, badge, overview_boxes, page_title, plural, stat_cards)
 
 PW_BADGE = {"pending": ("● PENDING", "blue"), "approved": ("◐ APPROVED", "blue"), "rejected": ("✕ REJECTED", "grey"),
             "completed": ("✓ COMPLETED", "grey")}  # blue = still open, grey = finished (text + sign, never colour only)
@@ -124,8 +120,7 @@ def _head(key, widths, names):
             col.markdown(f"**{name.upper()}**")
 
 
-from utils.inbox_view import (ORDERS, PERIODS, apply_history, history_filters, in_period,  # noqa: E402
-                              inbox_or_history, is_today)
+from utils.inbox_view import apply_history, history_filters, inbox_or_history, is_today
 
 def _bar(pct):
     colour = GREEN if pct >= 75 else ORANGE if pct >= 40 else RED
@@ -433,7 +428,7 @@ def _help_panel():
             c[5].markdown(badge(h["priority"].upper(), PRIO_BADGE[h["priority"]]), unsafe_allow_html=True)
             c[6].markdown(badge(*HELP_BADGE[h["status"]]), unsafe_allow_html=True)  # Edited: shown in the window
             a = c[7].columns(4)
-            if a[0].button(":material/visibility:", key=f"hv_{h['id']}", help="View the request / update status"):
+            if a[0].button(":material/visibility:", key=f"hv_{h['id']}", help="Overview"):
                 help_dialog(h)
             done = is_answered("help", h["id"])
             if a[1].button(":material/mail:", key=f"hm_{h['id']}",
@@ -594,7 +589,7 @@ def _reports_panel():
             c[4].markdown(f"**{r['responses']}**")
             c[5].markdown(badge(*REPORT_BADGE[r["state"]]), unsafe_allow_html=True)
             a = c[6].columns(2)
-            if a[0].button(":material/visibility:", key=f"trv_{sid}", help="Preview the report",
+            if a[0].button(":material/visibility:", key=f"trv_{sid}", help="Overview",
                            disabled=not r["insight_id"]):
                 report_preview_dialog(r)
             send_icon(r, a[1], f"trs_{sid}")

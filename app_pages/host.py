@@ -3,31 +3,20 @@ import pandas as pd
 from datetime import datetime, timedelta
 import html
 import plotly.graph_objects as go
-import hmac
 import time
 from utils.database import ACADEMIC_YEAR, get_conn
-from utils.styles import BRAND, apply_dark_mode, fill_blanks, dark_mode_button, school_name, plural, badge, menu_title, page_title, stat_cards, status_tabs, topbar, welcome_banner
+from utils.styles import (apply_dark_mode, fill_blanks, dark_mode_button, plural, badge, menu_title, page_title, stat_cards, status_tabs,
+    topbar, welcome_banner)
 
-from utils.auth import hash_password, new_password
-from utils.config import (
-    CLASSES, COMPLETION_COLS, COMPLETIONS_FILE, DEFAULT_QUESTIONS,
-    HOST_PASSWORD, QUESTION_BANK, RESPONSE_COLS, RESPONSES_FILE,
-    STUDENTS_FILE, STUDENT_COLS, SUBJECTS, SURVEY_COLS, SURVEYS_FILE,
-    TEACHERS_FILE, TEACHER_COLS, HELP_COLS, HELP_FILE,
-    )
-from utils.storage import (
-    NotAllowed, archive_survey, close_survey, create_logins, delete_survey, load_data,
-    load_demo_data, publish_survey, reopen_survey, restore_survey, save_data, survey_response_counts,
-    latest_insights, save_insight, survey_responses, survey_state, update_survey,
-    delete_person, deletion_history, deletion_summary, recent_actions, remove_history_name, reset_password,
-    set_teacher_classes, teacher_classes, update_student,
-    all_parents, link_parent, parent_link_counts, parents_of, unlink_parent, use_generic_demo_names,
-    add_assignment, assignment_counts, assignments_of, remove_assignment,
-    academic_year_text, delete_class, load_classes, save_class,
-    student_id_by_label, class_sizes, completions_by_survey_class, all_action_plans, set_plan_visible,
-    saved_passwords, RELATIONS, children_of, delete_parent, load_parents, parent_logins, reset_parent_password, save_parent,
-    get_setting, set_setting, log_answers_view, check_admin_password, admin_profile,
-)
+from utils.config import (CLASSES, COMPLETION_COLS, COMPLETIONS_FILE, RESPONSE_COLS, RESPONSES_FILE, STUDENTS_FILE, STUDENT_COLS, SUBJECTS,
+    SURVEY_COLS, SURVEYS_FILE, TEACHERS_FILE, TEACHER_COLS, HELP_COLS, HELP_FILE)
+from reports import common_topics
+from utils.storage import (NotAllowed, create_logins, load_data, save_data, delete_person, deletion_history, deletion_summary,
+    recent_actions, remove_history_name, reset_password, update_student, all_parents, link_parent, parent_link_counts,
+    parents_of, unlink_parent, add_assignment, assignment_counts, assignments_of, remove_assignment, delete_class,
+    load_classes, save_class, all_action_plans, set_plan_visible, saved_passwords, RELATIONS, children_of,
+    delete_parent, load_parents, parent_logins, reset_parent_password, save_parent, get_setting, set_setting,
+    check_admin_password, admin_profile)
 from app_pages.notifications_admin import notification_count, notifications_section
 from app_pages.messages_admin import messages_section, unread_inbox
 from app_pages.analytics import analytics_section
@@ -36,7 +25,6 @@ from app_pages.settings_admin import my_account_section, settings_section
 from app_pages.about_admin import about_section
 from utils.exports import export_buttons, paginate
 from utils.secret_box import available as secret_box_ready
-from utils.ai import AIUnavailable, ai_ready, ai_switched_on, confidence, generate_insight
 
 
 def login_tools(people, path, columns, who, key):
@@ -373,8 +361,8 @@ def dashboard_section():
             rate_now = round(grp["yes"].mean())
             weeks = grp.groupby("week")["yes"].agg(["mean", "count"])
             weeks = weeks[weeks["count"] >= 5]
-            hard = grp[grp["difficult_part"] != ""]["difficult_part"].value_counts()
-            topic = f" Most difficult topic: **{hard.index[0]}**." if not hard.empty else ""
+            hard = common_topics(grp)  # only topics 2+ students named (never one student's words)
+            topic = f" Most difficult topic: **{hard.index[0].capitalize()}**." if not hard.empty else ""
             change = round(weeks["mean"].iloc[-1] - weeks["mean"].iloc[-2]) if len(weeks) >= 2 else 0
             if rate_now < school_avg - 15:
                 alerts.append(("red", cls, subj,

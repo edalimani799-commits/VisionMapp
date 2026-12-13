@@ -452,9 +452,6 @@ def init_db(path=DB_PATH):
                          "deleted, edited_at) SELECT id, from_role, from_id, title, body, created_at, is_read, read_at, "
                          "deleted, edited_at FROM admin_inbox_old")
             conn.execute("DROP TABLE admin_inbox_old")
-        # 9 Dec: a survey's AI report can be sent to the teacher only ONCE (checked by the database itself)
-        conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS one_sent_report_per_survey ON ai_insights(survey_id) "
-                     "WHERE shared_at IS NOT NULL")
         # 8 Dec: one question -> one answer, so "Waiting for response" is gone: answered requests are Resolved
         conn.execute("UPDATE help_requests SET status = 'resolved' WHERE status = 'waiting'")
         # 8 Dec: each student keeps their own Light / Dark mode choice
@@ -469,6 +466,10 @@ def init_db(path=DB_PATH):
         for col in ("shared_at", "shared_batch", "data_hash"):  # data_hash: which answers the analysis was made from
             if col not in icols:
                 conn.execute(f"ALTER TABLE ai_insights ADD COLUMN {col} TEXT")
+        # 9 Dec: a survey's AI report can be sent to the teacher only ONCE (checked by the database itself;
+        # created AFTER shared_at exists, so very old databases also update without an error)
+        conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS one_sent_report_per_survey ON ai_insights(survey_id) "
+                     "WHERE shared_at IS NOT NULL")
         for table, marker, mapping in (
                 ("password_requests", "'pending'", {"open": "pending", "handled": "completed", "dismissed": "rejected"}),
                 ("help_requests", "'waiting'", {"open": "new", "handled": "resolved"})):

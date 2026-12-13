@@ -1,4 +1,3 @@
-import os
 
 import pandas as pd
 import plotly.express as px
@@ -32,9 +31,9 @@ def smart_summary(data):
     else:
         text = f"Many students had difficulty: only **{yes_pct}%** understood completely and **{no_pct}%** did not understand."
 
-    hard = data[data["difficult_part"] != ""]["difficult_part"].value_counts()
+    hard = common_topics(data)
     if not hard.empty:
-        text += f" The most difficult topic was **{hard.index[0]}**."
+        text += f" The most difficult topic was **{hard.index[0].capitalize()}**."
 
     if pd.isna(clarity):
         pass  # this survey did not ask about clarity
@@ -106,9 +105,8 @@ def ai_conclusion(data):
             tips.append(f"📊 All classes have similar results (difference: {gap} points).")
 
     # 2) the topic mentioned most often as difficult
-    topics = data["difficult_part"].str.strip().str.lower()
-    hard = topics[topics != ""].value_counts()
-    if not hard.empty and hard.iloc[0] >= 2:
+    hard = common_topics(data)
+    if not hard.empty:
         tips.append(f"🧩 **{hard.index[0].capitalize()}** was mentioned most often as difficult "
                     f"({plural(hard.iloc[0], 'time')}). A short revision of this topic is recommended.")
 
@@ -139,6 +137,14 @@ def clean(text):
     return text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
 
 
+def common_topics(data, min_count=2):
+    """13 Dec QA: difficult topics as a GROUP result only. A topic is shown only when at least 2 students wrote
+    it, so one student's own words are never shown (same rule as the teacher tips)."""
+    topics = data["difficult_part"].astype(str).str.strip().str.lower()
+    counts = topics[topics != ""].value_counts()
+    return counts[counts >= min_count]
+
+
 def mind_map(data, subject):
     """Draws a mind map of the lesson from real answers: what went well, what was hard, what to do."""
     import plotly.graph_objects as go
@@ -147,8 +153,7 @@ def mind_map(data, subject):
     yes_pct = round((answered["understood"] == "Yes, completely").mean() * 100) if len(answered) else 0
     partly_pct = round((answered["understood"] == "Partly").mean() * 100) if len(answered) else 0
 
-    topics = data["difficult_part"].str.strip().str.lower()
-    hard = topics[topics != ""].value_counts().head(3)
+    hard = common_topics(data).head(3)
     hard_list = [t.capitalize()[:25] for t in hard.index] or ["No difficult topics"]
 
     ideas = []

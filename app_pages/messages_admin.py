@@ -13,8 +13,8 @@ import secrets
 import pandas as pd
 import streamlit as st
 
-from app_pages.notifications_admin import (CSS, HELP_BADGE, PRIO_BADGE, RECIPIENT_TYPES, ROLE_BADGE, _guard, _head, _kv,
-                                           apply_history, history_filters, is_today, question_and_answers)
+from app_pages.notifications_admin import (CSS, HELP_BADGE, RECIPIENT_TYPES, ROLE_BADGE, _guard, _head, apply_history, history_filters, is_today,
+    question_and_answers)
 from utils.config import CLASSES
 from utils.exports import export_buttons, paginate
 from utils.notifications import (
@@ -343,7 +343,7 @@ def _inbox_panel(mode="inbox"):
                              if m.get("edited_at") and str(m["edited_at"]) not in ("nan", "None", "") else ""),
                           unsafe_allow_html=True)
             a = c[6].columns(3)
-            if a[0].button(":material/visibility:", key=f"ib_v_{m['id']}", help="View"):
+            if a[0].button(":material/visibility:", key=f"ib_v_{m['id']}", help="Overview"):
                 (view_plan_dialog if plan else view_inbox_dialog)(m)
             if a[1].button(":material/mail:", key=f"ib_t_{m['id']}", disabled=done,
                            help="Already answered (one answer per message)" if done else
@@ -404,7 +404,7 @@ def _history_panel():
                           + (f"<div class='vm-small'>✎ Edited</div>" if m["edited_at"] else ""),
                           unsafe_allow_html=True)
             a = c[6].columns(3)
-            if a[0].button(":material/visibility:", key=f"mh_v_{m['batch']}", help="View"):
+            if a[0].button(":material/visibility:", key=f"mh_v_{m['batch']}", help="Overview"):
                 view_sent_dialog(m)
             if a[1].button(":material/edit:", key=f"mh_e_{m['batch']}", disabled=gone or seen,
                            help=why or "Edit (possible until someone reads it)"):

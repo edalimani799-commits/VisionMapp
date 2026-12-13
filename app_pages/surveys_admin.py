@@ -33,14 +33,12 @@ from utils.ai import AIUnavailable, ai_ready, ai_switched_on, ask_assistant_stre
 from utils.config import CLASSES, COMPLETION_COLS, COMPLETIONS_FILE, QUESTION_BANK, SUBJECTS, SURVEYS_FILE, \
     SURVEY_COLS, TEACHERS_FILE, TEACHER_COLS, answer_label
 from utils.exports import export_buttons, paginate
-from utils.storage import (
-    NotAllowed, add_custom_question, archive_survey, autosave_survey_form, autosaved_survey_forms, bank_questions,
+from utils.storage import (NotAllowed, add_custom_question, archive_survey, autosave_survey_form, autosaved_survey_forms, bank_questions,
     bank_question_used, class_sizes, class_subject_teachers, close_survey, completions_by_survey_class,
-    delete_autosave, delete_survey, duplicate_survey, latest_insights, load_data, log_answers_view, publish_survey,
-    reopen_survey, restore_survey, save_bank_question, save_data, save_insight, set_bank_question_active,
-    set_setting, set_survey_owner, survey_delete_summary, survey_is_active, survey_response_counts, survey_responses,
-    survey_state, update_survey,
-)
+    delete_autosave, delete_survey, latest_insights, load_data, log_answers_view, publish_survey, reopen_survey,
+    restore_survey, save_bank_question, save_data, save_insight, set_bank_question_active, set_setting,
+    set_survey_owner, survey_delete_summary, survey_is_active, survey_response_counts, survey_responses, survey_state,
+    update_survey)
 from utils.styles import plural, BLUE, GREEN, NAVY, ORANGE, PINK, PURPLE, RED, _html, badge, page_title, stat_cards, svg_icon, \
     status_tabs
 

@@ -17,7 +17,7 @@ import streamlit as st
 
 from app_pages.common import forgot_password_box
 from app_pages.notifications_admin import HELP_BADGE, PRIO_BADGE, question_and_answers
-from app_pages.student import CSS as PANEL_CSS, TABLE_W, _h, _kv, _small, _status_badge, _subject_cell, _table
+from app_pages.student import CSS as PANEL_CSS, _h, _kv, _small, _status_badge, _subject_cell, _table
 from reports import ai_conclusion, class_breakdown, mind_map, smart_summary
 from utils.auth import check_password
 from utils.config import (
@@ -33,7 +33,7 @@ from utils.notifications import (
     teacher_parents, teacher_send_message, teacher_sent_messages, update_help_request,
 )
 from utils.storage import (
-    NotAllowed, action_plans, add_report_plan, class_sizes, completions_by_survey_class, delete_action_plan,
+    NotAllowed, action_plans, add_report_plan, planned_reports, class_sizes, completions_by_survey_class, delete_action_plan,
     edit_action_plan,
     load_data, session_ok, set_teacher_theme, survey_assigned_dates, teacher_students, survey_state, teacher_classes, teacher_theme,
 )
@@ -379,6 +379,7 @@ def notifications_page(tid, notes):
     if kind != "All":
         rows = [m for m in rows if (m.get("category") == "AI Report") == (kind == "AI reports")]
     rows = sort_rows(rows, "created_at", order if mode == "history" else "Newest first")
+    planned = planned_reports(tid)  # reports that already have my action plan
     with st.container(border=True):
         st.markdown(_h("bell" if mode == "inbox" else "clock",
                        "Notifications inbox" if mode == "inbox" else "History of notifications"), unsafe_allow_html=True)
@@ -389,13 +390,16 @@ def notifications_page(tid, notes):
                lambda m: note_dialog(tid, m),
                "No notifications yet." if not notes else "Nothing new today. Older notifications are in History."
                if mode == "inbox" and not q else "No notifications match these filters.",
-               extra=lambda m, cols: _plan_icon(tid, m, cols[0]))
+               extra=lambda m, cols: _plan_icon(tid, m, cols[0], planned))
 
 
-def _plan_icon(tid, m, col):
+def _plan_icon(tid, m, col, planned=()):
     report = m.get("category") == "AI Report" and not m.get("deleted")
-    if col.button(":material/flag:", key=f"tnote_p_{m['id']}", disabled=not report,
-                  help="Action plan for this AI report" if report else "Action plans are written for AI reports"):
+    done = report and m.get("batch_id") in planned  # one plan per report (checked on the server too)
+    why = ("Action plans are written for AI reports" if not report else
+           "You already wrote an action plan for this report (see Action Plans)" if done else None)
+    if col.button(":material/flag:", key=f"tnote_p_{m['id']}", disabled=bool(why),
+                  help=why or "Action plan for this AI report"):
         st.session_state["tap_done"] = False
         plan_dialog(tid, m)
 
@@ -826,7 +830,7 @@ def help_page(my_row, my_help):
             c[4].markdown(badge(h["priority"].upper(), PRIO_BADGE[h["priority"]]), unsafe_allow_html=True)
             c[5].markdown(badge(*HELP_BADGE[h["status"]]), unsafe_allow_html=True)
             a = c[6].columns(3)
-            if a[0].button(":material/visibility:", key=f"thv_{h['id']}", help="View the request / update status"):
+            if a[0].button(":material/visibility:", key=f"thv_{h['id']}", help="Overview"):
                 help_dialog(h, my_row)
             done = is_answered("help", h["id"])
             if a[1].button(":material/mail:", key=f"thm_{h['id']}", disabled=done or h["status"] == "closed",
@@ -1099,7 +1103,7 @@ def my_surveys_page(my_surveys, mine, participation):
             c[4].markdown(_small(s["assigned"]), unsafe_allow_html=True)
             c[5].markdown(badge("● ACTIVE", "blue") if s["state"] == "open" else badge("✕ CLOSED", "grey"),
                           unsafe_allow_html=True)
-            if c[6].button(":material/visibility:", key=f"tsv_v_{s['survey_id']}", help="Overview and charts"):
+            if c[6].button(":material/visibility:", key=f"tsv_v_{s['survey_id']}", help="Overview"):
                 answered, expected = participation(s)
                 survey_dialog(s, mine[mine["survey_id"] == s["survey_id"]], answered, expected)
 

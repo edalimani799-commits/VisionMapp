@@ -46,6 +46,7 @@ def _now():
 
 def password_requests():
     """Every password request with the person's name and class (newest first). Never any password."""
+    _require_host()  # 13 Dec QA: Admin only (checked on the server)
     conn = get_conn()
     out = []
     for r in conn.execute("SELECT * FROM password_requests ORDER BY id DESC").fetchall():
@@ -686,6 +687,7 @@ def batch_recipients(batch):
 
 
 def sent_messages(limit=30):
+    _require_host()  # 13 Dec QA: Admin only (checked on the server)
     return [{**m, "to_name": m["batch_label"], "is_read": m["read"] == m["sent"]} for m in message_history()[:limit]]
 
 
@@ -742,6 +744,7 @@ MIN_REPORT = 5  # same privacy rule as everywhere: fewer than 5 responses -> no 
 
 def teacher_report_rows():
     """One row per survey (not drafts) with responses, the newest AI analysis and its sharing state."""
+    _require_host()  # 13 Dec QA: Admin only (checked on the server)
     conn = get_conn()
     rows = conn.execute(
         "SELECT s.id AS survey_id, s.title, COALESCE(s.topic, '') AS topic, COALESCE(sb.name, '') AS subject, "

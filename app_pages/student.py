@@ -17,15 +17,12 @@ import plotly.graph_objects as go
 import streamlit as st
 
 from utils.auth import check_password
-from utils.config import (
-    DEFAULT_QUESTIONS, MAX_ANSWER_CHARS, QUESTION_BANK, RESPONSE_COLS, RESPONSES_FILE, STUDENTS_FILE, STUDENT_COLS,
-    SUBJECTS, SURVEYS_FILE, SURVEY_COLS,
-)
+from utils.config import DEFAULT_QUESTIONS, MAX_ANSWER_CHARS, QUESTION_BANK, STUDENTS_FILE, STUDENT_COLS
 from utils.notifications import DELETED_NOTE
 from utils.inbox_view import history_filters, in_period, inbox_or_history, sort_rows
 from utils.notifications import delete_admin_message, edit_admin_message, message_admin, my_admin_messages
-from utils.notifications import HELP_CATEGORIES, PRIORITIES, ask_for_help, mark_all_read, mark_message_read, \
-    messages_for, request_password, student_cancel_help, student_edit_help, student_teachers
+from utils.notifications import (HELP_CATEGORIES, PRIORITIES, ask_for_help, mark_message_read, messages_for, request_password, student_cancel_help,
+    student_edit_help, student_teachers)
 from utils.storage import AlreadySubmitted, NotAllowed, SurveyChanged, SurveyNotAvailable, load_data, school_info, session_ok, \
     check_answer_code, set_student_theme, student_theme, submit_survey, update_answers
 from utils.student_data import student_help_requests, student_password_requests, student_profile, student_surveys
@@ -769,7 +766,7 @@ def _table(key, rows, heads, cells, open_fn, empty, extra=None, icons=3, widths=
             for col, html_text in zip(c, cells(m)):
                 col.markdown(html_text, unsafe_allow_html=True)
             a = c[-1].columns(icons)
-            if a[0].button(":material/visibility:", key=f"{key}_v_{m['id']}", help="Open"):
+            if a[0].button(":material/visibility:", key=f"{key}_v_{m['id']}", help="Overview"):
                 open_fn(m)
             if extra:
                 extra(m, a[1:])

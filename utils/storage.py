@@ -934,6 +934,10 @@ def add_report_plan(teacher_id, message_id, text, recipient="School Administrati
         sv = _survey(conn, ins["survey_id"])
         if sv["teacher_id"] != int(teacher_id):
             raise NotAllowed("You can only add plans to your own surveys.")
+        if conn.execute("SELECT 1 FROM action_plans WHERE teacher_id = ? AND insight_id = ? AND deleted = 0",
+                        (int(teacher_id), ins["id"])).fetchone():  # 13 Dec QA: one plan per report per teacher
+            raise NotAllowed("You already wrote an action plan for this report. You can change it in Action Plans "
+                             "until the School Administration reads it.")
         conn.execute("INSERT INTO action_plans (teacher_id, survey_id, class_id, text, insight_id, recipient, created_at) "
                      "VALUES (?, ?, NULL, ?, ?, ?, ?)", (int(teacher_id), ins["survey_id"], text, ins["id"], recipient,
                                                         datetime.now().strftime("%Y-%m-%d %H:%M:%S")))
@@ -994,6 +998,17 @@ def mark_plan_read(plan_id):
         conn.execute("UPDATE action_plans SET is_read = 1, read_at = COALESCE(read_at, ?) WHERE id = ?",
                      (datetime.now().strftime("%Y-%m-%d %H:%M"), int(plan_id)))
     _run(action)
+
+
+def planned_reports(teacher_id):
+    """13 Dec QA: the AI report messages (batch ids) this teacher already wrote an action plan for."""
+    conn = get_conn()
+    try:
+        rows = conn.execute("SELECT ai.shared_batch FROM action_plans ap JOIN ai_insights ai ON ai.id = ap.insight_id "
+                            "WHERE ap.teacher_id = ? AND ap.deleted = 0", (int(teacher_id),)).fetchall()
+    finally:
+        conn.close()
+    return {r["shared_batch"] for r in rows if r["shared_batch"]}
 
 
 def action_plans(teacher_id):
@@ -1107,6 +1122,7 @@ def delete_person(table, person_id, actor="host"):
 
 
 def deletion_history():
+    require_host()  # 13 Dec QA: Admin only (checked on the server)
     conn = get_conn()
     rows = conn.execute("SELECT id, display_name, role, deleted_by, deleted_at FROM deletion_history "
                         "ORDER BY id DESC").fetchall()
@@ -1124,6 +1140,7 @@ def remove_history_name(history_id, actor="host"):
 
 
 def recent_actions(limit=50):
+    require_host()  # 13 Dec QA: Admin only (checked on the server)
     conn = get_conn()
     rows = conn.execute("SELECT actor, action, target_type, target_id, details, created_at FROM audit_log "
                         "ORDER BY id DESC LIMIT ?", (limit,)).fetchall()
@@ -1153,6 +1170,7 @@ def parents_of(student_id):
 
 
 def all_parents():
+    require_host()  # 13 Dec QA: Admin only (checked on the server)
     conn = get_conn()
     rows = conn.execute("SELECT id, first_name, last_name, COALESCE(relation, '') AS relation FROM parents "
                         "ORDER BY first_name, last_name").fetchall()
@@ -1218,6 +1236,7 @@ RELATIONS = ["Father", "Mother", "Grandmother", "Grandfather", "Guardian", "Othe
 
 
 def load_parents():
+    require_host()  # 13 Dec QA: Admin only (checked on the server)
     conn = get_conn()
     df = pd.read_sql_query(
         "SELECT p.id AS _id, p.first_name, p.last_name, COALESCE(p.relation, '') AS relation, "
@@ -1613,6 +1632,7 @@ def parent_support_plans(parent_id, student_id):
 
 def all_action_plans():
     """For the Admin: every action plan, to choose which ones parents may see."""
+    require_host()
     conn = get_conn()
     rows = conn.execute(
         "SELECT ap.id, ap.text, ap.created_at, ap.visible_to_parents, sv.title, "
@@ -1815,6 +1835,7 @@ def autosave_survey_form(form_id, data):
 
 
 def autosaved_survey_forms():
+    require_host()  # 13 Dec QA: Admin only (checked on the server)
     conn = get_conn()
     rows = conn.execute("SELECT id, data, updated_at FROM survey_autosave ORDER BY updated_at DESC").fetchall()
     conn.close()
@@ -1973,6 +1994,7 @@ def update_account(table, person_id, first_name, last_name, username, email, act
 
 def all_accounts():
     """One list of every student, teacher and parent account (no passwords)."""
+    require_host()  # 13 Dec QA: Admin only (checked on the server)
     conn = get_conn()
     rows = conn.execute("""
         SELECT 'Student' AS role, st.id AS _id, st.first_name, st.last_name, COALESCE(st.username, '') AS username,
