@@ -6,7 +6,7 @@ import plotly.graph_objects as go
 import hmac
 import time
 from utils.database import ACADEMIC_YEAR, get_conn
-from utils.styles import BRAND, apply_dark_mode, dark_mode_button, school_name, plural, badge, menu_title, page_title, stat_cards, status_tabs, topbar, welcome_banner
+from utils.styles import BRAND, apply_dark_mode, fill_blanks, dark_mode_button, school_name, plural, badge, menu_title, page_title, stat_cards, status_tabs, topbar, welcome_banner
 
 from utils.auth import hash_password, new_password
 from utils.config import (
@@ -210,14 +210,15 @@ def school_counts():
 
 def host_page():
     if not st.session_state.get("host_ok"):
-        st.markdown("### 👑 Admin Login")
+        st.markdown("###  Admin Login")
         st.caption("Only the school administration can open this panel.")
         with st.form("admin_login"):
             pwd = st.text_input("Admin password", type="password")
             ok = st.form_submit_button("Log in")
-        if ok:
+        if ok and fill_blanks({"Admin password": pwd}):
             if check_admin_password(pwd):
                 st.session_state["host_ok"] = True
+                st.session_state["admin_page"] = "Dashboard"  # 13 Dec: every login starts on the Dashboard
                 st.rerun()
             else:
                 st.error("Wrong password.")

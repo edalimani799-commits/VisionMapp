@@ -22,8 +22,8 @@ from utils.notifications import (
     delete_message_batch, edit_message_batch, message_history, recipients, related_question, send_messages,
     set_inbox_read,
 )
-from utils.storage import NotAllowed, all_accounts, mark_plan_read, plans_for_admin
-from utils.styles import badge, overview_boxes, page_title, plural, stat_cards
+from utils.storage import NotAllowed, all_accounts, mark_plan_read, plans_for_admin, set_plan_visible
+from utils.styles import badge, fill_blanks, overview_boxes, page_title, plural, stat_cards
 
 
 def _done(text):
@@ -95,7 +95,7 @@ def compose_dialog():
         st.rerun()
     used = nonce in st.session_state.get("sm_used", set())
     if b2.button(":material/send: Send message", type="primary", use_container_width=True, key="sm_send",
-                 disabled=not people or used):
+                 disabled=not people or used) and fill_blanks({"Message subject *": title, "Message content *": body}):
         if used:
             return
         try:
@@ -228,8 +228,22 @@ def view_plan_dialog(m):
     st.markdown("**Teacher's action plan**")
     st.markdown(f"<div class='vm-desc vm-qbox'><span class='vm-corner'>{badge('✓ READ', 'grey')}</span>"
                 f"<div style='white-space:pre-wrap'>{html.escape(m['body'])}</div></div>", unsafe_allow_html=True)
-    st.caption("Now that you have read it, the teacher can no longer change or delete it. "
-               "To show it to parents, use Parents → Support plans visible to parents.")
+    st.caption("Now that you have read it, the teacher can no longer change or delete it.")
+    # 13 Dec: the Admin decides whether parents may see it (default: not shared). Teacher names are never shown.
+    st.markdown("**Visible to Parent**")
+    shared_to = f"Parents of class {m['plan_classes']}" if m.get("plan_classes") else "Parents of the survey's classes"
+    opts = ["Not shared (private)", shared_to]
+    c1, c2 = st.columns([2.4, 1])
+    pick = c1.selectbox("Select recipient", opts, index=1 if int(m.get("visible") or 0) else 0,
+                        key=f"plan_vis_{m['plan_id']}", label_visibility="collapsed")
+    if c2.button(":material/save: Save", type="primary", use_container_width=True, key=f"plan_vis_s_{m['plan_id']}"):
+        try:
+            set_plan_visible(int(m["plan_id"]), pick != opts[0])  # Admin only, checked on the server
+            _done("The plan is now shared with the parents." if pick != opts[0] else "The plan is private again.")
+        except NotAllowed as problem:
+            st.error(str(problem))
+    st.caption("Parents see only the plan text and the survey, never the teacher's name, and only for their own "
+               "child's class.")
 
 
 def _answer(m):
@@ -272,11 +286,13 @@ def _inbox_panel(mode="inbox"):
             "name", "cls", "kind"]
     items = [{**m, "kind": "message"} for m in admin_inbox()]
     # 9 Dec: teachers' action plans for AI reports arrive here too ("ACTION PLAN"); opening one marks it read
-    items += [{"id": f"p{p['id']}", "plan_id": p["id"], "from_role": "teacher", "from_id": p["teacher_id"],
+    items += [{"id": f"p{p['id']}", "plan_id": p["id"], "visible": int(p["visible_to_parents"] or 0),
+               "plan_classes": p["classes"] or "", "from_role": "teacher", "from_id": p["teacher_id"],
                "title": f"Action plan: {p['title']}", "body": p["text"], "created_at": p["created_at"],
                "is_read": p["is_read"], "read_at": p["read_at"], "deleted": 0, "edited_at": p["edited_at"],
                "name": p["teacher"], "cls": "", "kind": "plan"} for p in plans_for_admin()]
-    rows = pd.DataFrame(items, columns=cols + ["plan_id"]).sort_values("created_at", ascending=False)
+    rows = pd.DataFrame(items, columns=cols + ["plan_id", "visible", "plan_classes"]).sort_values("created_at",
+                                                                                                    ascending=False)
     unread = int((rows["is_read"] == 0).sum()) if len(rows) else 0
     stat_cards([(len(rows), "Messages received", "navy", "message"), (unread, "Unread", "purple", "bell"),
                 (int((rows["from_role"] == "student").sum()) if len(rows) else 0, "From students", "blue", "users"),

@@ -18,7 +18,8 @@ ROLES = {
     "Student": (svg_icon("book", 34, "#fff"), "Answer your surveys anonymously and ask for help."),
     "Parent":  (svg_icon("users", 34, "#fff"), "Follow your child's survey participation and support plans."),
 }
-LOGIN_KEYS = ["parent_user", "parent_version", "host_ok", "teacher_user", "teacher_version", "student_user", "student_version",
+PAGE_KEYS = ["admin_page", "teacher_page_pick", "student_page", "parent_page"]  # 13 Dec: always start on Dashboard
+LOGIN_KEYS = PAGE_KEYS + ["parent_user", "parent_version", "host_ok", "teacher_user", "teacher_version", "student_user", "student_version",
               "last_code", "student_page", "student_survey", "answer_code", "student_vault_key"]
 
 
@@ -61,6 +62,8 @@ def landing():
                         f'<div class="d">{text}</div></div>', unsafe_allow_html=True)
             if st.button(f"Continue as {role}", key=f"role_{role}", use_container_width=True):
                 st.session_state["role"] = role
+                for key in PAGE_KEYS:  # a panel always opens on its Dashboard
+                    st.session_state.pop(key, None)
                 st.rerun()
 
 

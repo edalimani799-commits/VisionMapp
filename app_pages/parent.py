@@ -20,12 +20,14 @@ from app_pages.common import forgot_password_box
 from app_pages.student import CSS as PANEL_CSS, _h, _small, _status_badge, _subject_cell, _table
 from utils.inbox_view import history_filters, in_period, inbox_or_history, sort_rows
 from utils.notifications import (delete_admin_message, edit_admin_message, mark_message_read,
-                                 message_admin, messages_for, my_admin_messages, request_password)
+                                 message_admin, messages_for, my_admin_messages, parent_delete_message,
+                                 parent_edit_message, parent_sent_messages, parent_teachers, parent_write_teacher,
+                                 request_password)
 from utils.storage import (
     NotAllowed, NotYourChild, children_of, parent_child_info, parent_child_surveys, parent_class_overview,
     parent_support_plans, parent_theme, set_parent_theme,
 )
-from utils.styles import (plural, apply_dark_mode, dark_mode_button, overview_boxes,
+from utils.styles import (plural, apply_dark_mode, fill_blanks, dark_mode_button, overview_boxes,
     GREEN, ORANGE, RED, badge, menu_title, page_title, stat_cards, status_tabs, topbar, welcome_banner,
 )
 
@@ -57,14 +59,14 @@ def parent_name():
 
 
 def parent_login():
-    st.markdown("### 👪 Parent Login")
+    st.markdown("###  Parent Login")
     st.caption("Use the username and password given to you by the school. "
                "Parent accounts are created only by the school Admin.")
     with st.form("parent_login"):
         username = st.text_input("Username")
         password = st.text_input("Password", type="password")
         ok = st.form_submit_button("Log in")
-    if ok:
+    if ok and fill_blanks({"Username": username, "Password": password}):
         row = _find_parent(username.strip().lower())
         if row is None or not check_password(password, row["password_hash"]):
             st.error("Wrong username or password.")
@@ -72,6 +74,7 @@ def parent_login():
             st.error("This account has been disabled. Please contact the school administration.")
         else:
             st.session_state["parent_user"] = row["username"]
+            st.session_state["parent_page"] = "Dashboard"  # every login starts on the Dashboard
             st.session_state["parent_version"] = row["session_version"]
             st.rerun()
     forgot_password_box("parent")
@@ -131,10 +134,11 @@ def parent_page():
     name = f"{me['first_name']} {me['last_name']}"
     pid = int(me["id"])
     everything = messages_for("parent", pid)
-    notes = [m for m in everything if m.get("related_type") != "inbox"]     # school messages
-    replies = [m for m in everything if m.get("related_type") == "inbox"]   # answers to my messages
+    from_teachers = [m for m in everything if m.get("sender_role") == "teacher"]  # 13 Dec: private teacher messages
+    notes = [m for m in everything if m.get("related_type") != "inbox" and m.get("sender_role") != "teacher"]
+    replies = [m for m in everything if m.get("related_type") == "inbox"]   # answers to my messages to the school
     page = _menu({"Notifications": sum(1 for m in notes if not m["is_read"]),
-                  "Messages": sum(1 for m in replies if not m["is_read"])})
+                  "Messages": sum(1 for m in replies + from_teachers if not m["is_read"])})
     dark = parent_theme(pid) == "dark"  # the same Dark mode button as in every panel
     if dark_mode_button(dark, "parent_dark_btn"):
         set_parent_theme(pid, "light" if dark else "dark")
@@ -146,7 +150,7 @@ def parent_page():
     if page == "Notifications":
         return notifications_page(pid, notes)
     if page == "Messages":
-        return messages_page(pid, replies)
+        return messages_page(pid, replies, from_teachers)
     if page == "My Account":
         return account_page(me)
 
@@ -200,7 +204,7 @@ def parent_page():
     elif page == "Surveys":
         surveys_page(child, surveys, completed, pending, closed, due_soon)
     elif page == "Class Overview":
-        class_overview_page(pid, child_id, child)
+        class_overview_page(pid, child_id, child, surveys)
     else:
         support_plans_page(pid, child_id)
 
@@ -264,33 +268,128 @@ def surveys_page(child, surveys, completed, pending, closed, due_soon):
     st.caption("⏰ = the deadline is within 24 hours. Closed = the survey ended without an answer.")
 
 
-# ---------------- Class overview: grouped results of the whole class ----------------
-def class_overview_page(pid, child_id, child):
+# ---------------- Class overview (13 Dec): only MY child's class + participation + AI summary ----------------
+def _chart_layout(fig, height=260):
+    fig.update_layout(height=height, margin=dict(l=10, r=10, t=10, b=10), paper_bgcolor="rgba(0,0,0,0)",
+                      plot_bgcolor="rgba(0,0,0,0)", legend=dict(orientation="h", y=-0.2, title=None))
+    return fig
+
+
+@st.cache_data(ttl=3600, show_spinner=False)
+def _ai_summary(facts_json):
+    """The same AI pipeline as the teacher's AI summary (cached: the same numbers are never sent twice in an hour)."""
+    import json
+    from utils.ai import ask_assistant
+    question = ("Write 3 short, friendly sentences for a parent. Summarise (1) how regularly their child took part "
+                "in the school surveys and (2) how well the child's CLASS understood the lessons, and how that changed "
+                "over time. Use ONLY the numbers in the data, always mention how many responses a number is based "
+                "on, never invent anything, never give a score or ranking, and never talk about single students.")
+    return ask_assistant(question, json.loads(facts_json))[0]
+
+
+def class_overview_page(pid, child_id, child, surveys):
+    import json
+    from utils.ai import AIUnavailable, ai_ready
+    from utils.storage import parent_class_trend
     page_title(f"Class {child['class']} overview", "chart")
-    st.caption("Grouped results of the whole class for the standard question “How well did you understand this "
-               "lesson?”. No individual data. With fewer than 5 responses the result is hidden to protect the students.")
-    overview = parent_class_overview(pid, child_id)
-    if not overview:
-        st.info("No results for this class yet.")
-    for o in overview:
-        with st.container(border=True):
-            st.markdown(f"#### :material/school: {html.escape(o['subject'])} · Class {html.escape(child['class'])}")
-            st.caption(plural(o["responses"], "response"))
+    st.caption(f"Only {child['first_name']}'s participation and the grouped results of class {child['class']}. "
+               "Other classes and other students are never shown. Groups under 5 responses are hidden.")
+    done = [s for s in surveys if s["state"] == "Completed"]
+    answerable = [s for s in surveys if s["state"] in ("Completed", "Pending", "Closed")]
+    rate = round(len(done) / len(answerable) * 100) if answerable else 0
+    overview = parent_class_overview(pid, child_id)     # checked on the server: only this parent's child
+    period = st.segmented_control("Progress by", ["Week", "Month"], default="Week", key="pco_period",
+                                  label_visibility="collapsed") or "Week"
+    trend = parent_class_trend(pid, child_id, "W" if period == "Week" else "M")
+    # ---- AI summary card (the same system as elsewhere; numbers come from the app) ----
+    with st.container(border=True):
+        st.markdown(_h("sparkles", "AI summary"), unsafe_allow_html=True)
+        total = sum(o["responses"] for o in overview if not o["hidden"])
+        if total < 5 and not answerable:
+            st.caption("Not enough responses yet. The summary appears when there are more answers.")
+        elif not ai_ready():
+            st.caption("The AI is switched off or not set up, so there is no AI summary. The charts below still work.")
+        else:
+            facts = {"child_participation": {"completed": len(done), "answerable_surveys": len(answerable),
+                                             "rate_pct": rate},
+                     "class": child["class"], "question": "How well did you understand this lesson?",
+                     "class_results_by_subject": [o for o in overview if not o["hidden"]],
+                     f"class_progress_by_{period.lower()}": trend[-6:]}
+            try:
+                with st.spinner("Writing the summary…"):
+                    st.markdown(_ai_summary(json.dumps(facts, sort_keys=True)))
+                st.caption(f"Based on {plural(total, 'anonymous class response')} and {plural(len(answerable), 'survey')} "
+                           "of your child. The numbers are calculated by the app; the AI only explains them.")
+            except AIUnavailable as problem:
+                st.caption(f"The AI summary is not available right now ({problem}). The charts below still work.")
+            except Exception:  # noqa: BLE001 - never break the page
+                st.caption("The AI summary is not available right now. The charts below still work.")
+    left, right = st.columns(2, gap="large")
+    with left, st.container(border=True):  # participation of MY child
+        st.markdown(f"#### :material/task_alt: {child['first_name']}'s participation")
+        st.caption(f"{len(done)} of {plural(len(answerable), 'survey')} completed ({rate}%). Only whether a survey "
+                   "was completed is shown, never the answers.")
+        counts = {k: sum(1 for s in surveys if s["state"] == k) for k in ("Completed", "Pending", "Closed")}
+        if sum(counts.values()):
+            fig = go.Figure(go.Pie(labels=list(counts), values=list(counts.values()), hole=0.55, sort=False,
+                                   marker=dict(colors=[GREEN, ORANGE, "#9AA3B5"]), textinfo="value"))
+            st.plotly_chart(_chart_layout(fig), use_container_width=True, config={"displayModeBar": False},
+                            key="pco_part")
+        else:
+            st.info("No surveys yet.")
+    with right, st.container(border=True):  # activity: completed surveys per week (my child only)
+        st.markdown(f"#### :material/calendar_month: {child['first_name']}'s activity")
+        st.caption("Surveys completed per week.")
+        weeks = {}
+        for s in done:
+            d = datetime.strptime(str(s["submitted"])[:10], "%Y-%m-%d") if s.get("submitted") else None
+            if d:
+                key = (d - timedelta(days=d.weekday())).strftime("%d %b")
+                weeks[key] = weeks.get(key, 0) + 1
+        if weeks:
+            keys = sorted(weeks, key=lambda k: datetime.strptime(k + " 2000", "%d %b %Y"))[-8:]
+            fig = go.Figure(go.Bar(x=keys, y=[weeks[k] for k in keys], marker_color="#7950D8",
+                                   text=[weeks[k] for k in keys], textposition="outside"))
+            st.plotly_chart(_chart_layout(fig), use_container_width=True, config={"displayModeBar": False},
+                            key="pco_act")
+        else:
+            st.info("No completed surveys yet.")
+    with st.container(border=True):  # understanding vs not understanding, per subject (class, grouped)
+        st.markdown(f"#### :material/donut_large: Class {child['class']}: understanding by subject")
+        st.caption("How well did you understand this lesson? Grouped answers of the whole class.")
+        if not overview:
+            st.info("No results for this class yet.")
+        for o in overview:
             if o["hidden"]:
-                st.info("🔒 Not enough responses (at least 5 are needed).")
+                st.caption(f"🔒 {o['subject']}: not enough responses ({o['responses']} of at least 5).")
                 continue
             fig = go.Figure()
             for label, shown, colour in (("Fully understood", "Fully understood", GREEN),
                                          ("Partially", "Partially understood", ORANGE),
                                          ("Did not understand", "Did not understand", RED)):
-                fig.add_trace(go.Bar(y=[o["subject"]], x=[o[label]], name=shown, orientation="h",
-                                     marker_color=colour, text=f"{o[label]}%", textposition="inside"))
-            fig.update_layout(barmode="stack", height=130, margin=dict(t=10, b=10, l=10, r=10),
-                              xaxis=dict(range=[0, 100], visible=False), yaxis=dict(visible=False),
-                              legend=dict(orientation="h", y=-0.3, traceorder="normal"),
-                              paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)")
-            st.plotly_chart(fig, use_container_width=True, config={"displayModeBar": False},
+                fig.add_trace(go.Bar(y=[f"{o['subject']} (n={o['responses']})"], x=[o[label]], name=shown,
+                                     orientation="h", marker_color=colour, text=f"{o[label]}%", textposition="inside",
+                                     showlegend=o is next(x for x in overview if not x["hidden"])))
+            fig.update_layout(barmode="stack", xaxis=dict(range=[0, 100], visible=False))
+            st.plotly_chart(_chart_layout(fig, 120), use_container_width=True, config={"displayModeBar": False},
                             key=f"pov_{o['subject']}")
+    with st.container(border=True):  # progress over time (class, grouped, 5+ per period)
+        st.markdown(f"#### :material/trending_up: Class {child['class']}: progress by {period.lower()}")
+        st.caption("Share of the class that fully understood. Periods with fewer than 5 answers are left out.")
+        if not trend:
+            st.info("Not enough answers yet to show progress.")
+        else:
+            labels = [t["period"] for t in trend]
+            fig = go.Figure()
+            for label, shown, colour in (("Fully understood", "Fully understood", GREEN),
+                                         ("Did not understand", "Did not understand", RED)):
+                fig.add_trace(go.Scatter(x=labels, y=[t[label] for t in trend], name=shown, mode="lines+markers+text",
+                                         text=[f"{t[label]}%" for t in trend], textposition="top center",
+                                         line=dict(color=colour), customdata=[t["responses"] for t in trend],
+                                         hovertemplate="%{x}: %{y}% (n=%{customdata})<extra></extra>"))
+            fig.update_yaxes(range=[0, 105])
+            st.plotly_chart(_chart_layout(fig, 280), use_container_width=True, config={"displayModeBar": False},
+                            key="pco_trend")
 
 
 # ---------------- Support plans the Admin shared with parents ----------------
@@ -374,7 +473,7 @@ def write_admin_dialog(pid):
     if b1.button("Cancel", use_container_width=True, key="pw_cancel"):
         st.rerun()
     if b2.button(":material/send: Send", type="primary", use_container_width=True, key="pw_send",
-                 disabled=st.session_state.get("pw_done", False)):
+                 disabled=st.session_state.get("pw_done", False)) and fill_blanks({"Subject *": title, "Message *": body}):
         try:
             message_admin("parent", pid, title, body)  # the sender is the logged-in parent (checked on the server)
             st.session_state["pw_done"] = True
@@ -382,6 +481,58 @@ def write_admin_dialog(pid):
             st.rerun()
         except NotAllowed as problem:
             st.error(str(problem))
+
+
+@st.dialog("Write to the Teacher", width="large")
+def write_teacher_dialog(pid):
+    """13 Dec: only the teachers of my child's class (checked on the server). The Admin does not read it."""
+    teachers = parent_teachers(pid)
+    labels = {t["id"]: f"{t['name']} · {t['subject']} (class {t['class']})" for t in teachers}
+    who = st.selectbox("Select recipient *", list(labels), format_func=labels.get, index=None,
+                       placeholder="Choose a teacher…", key="pt_who")
+    title = st.text_input("Subject *", max_chars=120, key="pt_title")
+    body = st.text_area("Message *", max_chars=2000, height=140, key="pt_body")
+    st.caption("Only this teacher reads it (not the School Administration). You can change or delete it until the "
+               "teacher has read it. Never write passwords or survey answers.")
+    b1, b2 = st.columns(2)
+    if b1.button("Cancel", use_container_width=True, key="pt_cancel"):
+        st.rerun()
+    if b2.button(":material/send: Send", type="primary", use_container_width=True, key="pt_send",
+                 disabled=st.session_state.get("pt_done", False)) and fill_blanks(
+            {"Select recipient *": who, "Subject *": title, "Message *": body}):
+        try:
+            parent_write_teacher(pid, who, title, body)
+            st.session_state["pt_done"] = True
+            st.session_state["parent_msg"] = "Your message was sent to the teacher."
+            st.rerun()
+        except NotAllowed as problem:
+            st.error(str(problem))
+
+
+@st.dialog("Message from a teacher", width="large")
+def teacher_msg_dialog(pid, m):
+    st.markdown(f"**{html.escape(m['title'])}** &nbsp;{badge('FROM A TEACHER', 'purple')}", unsafe_allow_html=True)
+    st.markdown(overview_boxes(sender=m.get("sender"), sent_to="You", received=m["created_at"], category=m.get("category"),
+                               status="Read", edited_by=m.get("sender") if m.get("edited_at") and not m.get("deleted")
+                               else None, edited_at=m.get("edited_at")), unsafe_allow_html=True)
+    st.markdown("**Message**")
+    st.markdown(f"<div class='vm-desc' style='white-space:pre-wrap'>{html.escape(m['body'])}</div>",
+                unsafe_allow_html=True)
+    if not m["is_read"]:
+        mark_message_read(m["msg_id"], "parent", pid)
+    st.caption("To answer, use “Write to the Teacher”.")
+
+
+@st.dialog("Sent message", width="large")
+def sent_teacher_dialog(t):
+    state = "Deleted" if t.get("deleted") else "Read by the teacher" if t["admin_read"] else "Not read yet"
+    st.markdown(f"**{html.escape(t['title'])}** &nbsp;{badge('TO A TEACHER', 'purple')}", unsafe_allow_html=True)
+    st.markdown(overview_boxes(sender="You", sent_to=t.get("batch_label"), created_at=t["created_at"], status=state,
+                               edited_by="You" if t.get("edited_at") and not t.get("deleted") else None,
+                               edited_at=t.get("edited_at")), unsafe_allow_html=True)
+    st.markdown("**My message**")
+    st.markdown(f"<div class='vm-desc' style='white-space:pre-wrap'>{html.escape(t['body'])}</div>",
+                unsafe_allow_html=True)
 
 
 @st.dialog("Message", width="large")
@@ -413,7 +564,10 @@ def edit_dialog(pid, q):
         st.rerun()
     if b2.button(":material/save: Save changes", type="primary", use_container_width=True, key=f"pe_s_{q['id']}"):
         try:
-            edit_admin_message("parent", pid, q["id"], title, body)
+            if q.get("kind") == "teacher":
+                parent_edit_message(pid, q["msg_id"], title, body)  # only until the teacher has read it
+            else:
+                edit_admin_message("parent", pid, q["id"], title, body)
             st.session_state["parent_msg"] = "Your message was updated."
             st.rerun()
         except NotAllowed as problem:
@@ -429,17 +583,25 @@ def delete_dialog(pid, q):
         st.rerun()
     if b2.button(":material/delete: Delete", type="primary", use_container_width=True, key=f"pd_d_{q['id']}"):
         try:
-            delete_admin_message("parent", pid, q["id"])
+            if q.get("kind") == "teacher":
+                parent_delete_message(pid, q["msg_id"])
+            else:
+                delete_admin_message("parent", pid, q["id"])
             st.session_state["parent_msg"] = "Your message was deleted."
             st.rerun()
         except NotAllowed as problem:
             st.error(str(problem))
 
 
-def messages_page(pid, replies):
+def messages_page(pid, replies, from_teachers=()):
     page_title("Messages", "message")
-    a, b = st.columns([3, 1.6], vertical_alignment="center")
-    a.caption("Write to the School Administration and read their answers. Never write passwords or survey answers.")
+    a, b, c = st.columns([2.2, 1.6, 1.4], vertical_alignment="center")
+    a.caption("Write to the School Administration or to your child's teachers and read their answers. Never write "
+              "passwords or survey answers.")
+    with c, st.container(key="vm_green_btn2"):  # 13 Dec
+        if st.button(":material/school: Write to the Teacher", type="primary", use_container_width=True, key="p_new_te"):
+            st.session_state["pt_done"] = False
+            write_teacher_dialog(pid)
     with b, st.container(key="vm_green_btn"):
         if st.button(":material/edit: Write to the School Administration", type="primary", use_container_width=True,
                      key="p_new_ad"):
@@ -453,6 +615,8 @@ def messages_page(pid, replies):
                       "is_read": all(r["is_read"] for r in ans) if ans else True,
                       "last": max([r["created_at"] for r in ans] + [q["created_at"]])})
     answered = [t for t in convs if t["answers"]]
+    answered += [{**m, "id": f"tm{m['id']}", "msg_id": m["id"], "kind": "teacher", "last": m["created_at"],
+                  "answers": 1} for m in from_teachers]  # messages from my child's teachers
     unread = sum(1 for t in answered if not t["is_read"])
     status_tabs([("All", len(answered), "navy"), ("Unread", unread, "blue"), ("Read", len(answered) - unread, "grey")])
     inbox = [t for t in answered if not t["is_read"] or _today(t["last"])]
@@ -463,27 +627,34 @@ def messages_page(pid, replies):
         if mode != "inbox":
             period, order = history_filters(f[1], f[2], f"pmv_{mode}")
     if mode == "sent":
-        rows = sort_rows([t for t in convs if in_period(t["created_at"], period) and
+        to_teachers = [{**m, "id": f"st{m['id']}", "msg_id": m["id"], "kind": "teacher", "answers": 0,
+                        "admin_read": bool(m["is_read"])} for m in parent_sent_messages(pid)]
+        rows = sort_rows([t for t in convs + to_teachers if in_period(t["created_at"], period) and
                           (not q or q.lower() in t["title"].lower())], "created_at", order)
 
         def actions(t, cols):
             locked = bool(t.get("deleted") or t["admin_read"])  # only until the school has read it
             why = "Locked: the School Administration has read it" if locked else None
+            if t.get("kind") == "teacher":
+                why = "Locked: the teacher has read it" if locked else None
             if cols[0].button(":material/edit:", key=f"psent_e_{t['id']}", help=why or "Edit", disabled=locked):
                 edit_dialog(pid, t)
             if cols[1].button(":material/delete:", key=f"psent_d_{t['id']}", help=why or "Delete", disabled=locked):
                 delete_dialog(pid, t)
 
         with st.container(border=True):
-            st.markdown(_h("send", "Messages I sent to the School Administration"), unsafe_allow_html=True)
+            st.markdown(_h("send", "Messages I sent"), unsafe_allow_html=True)
             _table("psent", rows, ["Subject", "Type", "Sent to", "Sent", "Status"],
-                   lambda t: [f"<b>{html.escape(t['title'])}</b>", badge("MY MESSAGE", "grey"),
-                              _small("School Administration"), _small(t["created_at"][:16]),
+                   lambda t: [f"<b>{html.escape(t['title'])}</b>",
+                              badge("TO A TEACHER", "purple") if t.get("kind") == "teacher" else badge("TO THE SCHOOL", "grey"),
+                              _small(t.get("batch_label") if t.get("kind") == "teacher" else "School Administration"),
+                              _small(t["created_at"][:16]),
+                              badge("✕ DELETED", "grey") if t.get("kind") == "teacher" and t.get("deleted") else
                               badge("✕ CLOSED BY ADMIN", "grey") if t.get("deleted") == 2 else
                               badge("↩ ANSWERED", "grey") if t["answers"] else
-                              badge("✓ READ BY ADMIN", "grey") if t["admin_read"] else badge("● NOT READ YET", "blue")],
-                   lambda t: conversation_dialog(pid, t, replies),
-                   "You have not written to the School Administration yet.", extra=actions)
+                              badge("✓ READ", "grey") if t["admin_read"] else badge("● NOT READ YET", "blue")],
+                   lambda t: sent_teacher_dialog(t) if t.get("kind") == "teacher" else conversation_dialog(pid, t, replies),
+                   "You have not written to the school or a teacher yet.", extra=actions)
         return
     rows = inbox if mode == "inbox" else [t for t in answered if in_period(t["last"], period)]
     if q:
@@ -492,10 +663,12 @@ def messages_page(pid, replies):
     with st.container(border=True):
         st.markdown(_h("bell" if mode == "inbox" else "clock",
                        "Messages inbox" if mode == "inbox" else "History of messages"), unsafe_allow_html=True)
-        _table("pmsg", rows, ["Subject", "Type", "Sent by", "Last answer", "Status"],
-               lambda t: [_subject_cell(t), badge("REPLY · ADMIN", "blue"), _small("School Admin"),
-                          _small(t["last"][:16]), _status_badge(t["is_read"])],
-               lambda t: conversation_dialog(pid, t, replies),
+        _table("pmsg", rows, ["Subject", "Type", "Sent by", "Received", "Status"],
+               lambda t: [_subject_cell(t), badge("FROM A TEACHER", "purple") if t.get("kind") == "teacher" else
+                          badge("REPLY · ADMIN", "blue"), _small(t.get("sender") if t.get("kind") == "teacher"
+                                                                 else "School Admin"),
+                          _small(t["last"][:16]), _status_badge(t["is_read"], t if t.get("kind") == "teacher" else None)],
+               lambda t: teacher_msg_dialog(pid, t) if t.get("kind") == "teacher" else conversation_dialog(pid, t, replies),
                "No answers from the school yet." if not answered else "No new messages today. Older messages are in "
                "History." if mode == "inbox" and not q else "No messages match these filters.")
 

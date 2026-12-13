@@ -98,7 +98,7 @@ ROLES = [
         ("p", "Their name is never stored with their answers")]),
     ("Parent", "users", PINK, [
         ("y", "Follows their own child's participation"), ("y", "Sees support plans the Admin shares"),
-        ("y", "Receives school messages and can write to the School Administration"),
+        ("y", "Receives school messages; writes to the School Administration and to their child's teachers"),
         ("n", "Never sees any survey question or answer"),
         ("p", "Only children linked by the Admin")]),
 ]

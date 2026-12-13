@@ -415,6 +415,7 @@ def send_message(to_role, to_id, title, body, actor="host", category="General An
 
 DELETED_NOTE = "This message was deleted by the School Administration."
 TEACHER_DELETED_NOTE = "This message was deleted by the teacher."
+PARENT_DELETED_NOTE = "This message was deleted by the parent."
 
 
 def messages_for(role, person_id):
@@ -427,7 +428,8 @@ def messages_for(role, person_id):
         r = dict(r)
         if r.get("deleted"):  # the text is never shown again, only a short note
             r.update(title="Message deleted",
-                     body=TEACHER_DELETED_NOTE if r.get("sender_role") == "teacher" else DELETED_NOTE)
+                     body=TEACHER_DELETED_NOTE if r.get("sender_role") == "teacher" else
+                     PARENT_DELETED_NOTE if r.get("sender_role") == "parent" else DELETED_NOTE)
         out.append(r)
     return out
 
@@ -886,6 +888,25 @@ def teacher_send_message(teacher_id, kind, value, title, body, category="Teacher
             if p is None:
                 raise NotAllowed("You can only write to students of your own classes.")
             people, label = [("student", p["id"])], p["name"]
+        elif kind == "parent":  # 13 Dec: one parent of a student in my classes
+            p = conn.execute("SELECT DISTINCT p.id, p.first_name || ' ' || p.last_name AS name FROM parents p "
+                             "JOIN parent_children pc ON pc.parent_id = p.id JOIN students st ON st.id = pc.student_id "
+                             "JOIN teacher_classes tc ON tc.class_id = st.class_id "
+                             "WHERE p.id = ? AND p.active = 1 AND tc.teacher_id = ?", (int(value), t["id"])).fetchone()
+            if p is None:
+                raise NotAllowed("You can only write to parents of students in your own classes.")
+            people, label = [("parent", p["id"])], p["name"]
+        elif kind == "class_parents":  # 13 Dec: all parents of one of my classes
+            if not conn.execute("SELECT 1 FROM teacher_classes tc JOIN classes c ON c.id = tc.class_id "
+                                "WHERE tc.teacher_id = ? AND c.name = ?", (t["id"], value)).fetchone():
+                raise NotAllowed("You can only write to the parents of your own classes.")
+            people = [("parent", r["id"]) for r in conn.execute(
+                "SELECT DISTINCT p.id FROM parents p JOIN parent_children pc ON pc.parent_id = p.id "
+                "JOIN students st ON st.id = pc.student_id JOIN classes c ON c.id = st.class_id "
+                "WHERE c.name = ? AND p.active = 1", (value,))]
+            if not people:
+                raise NotAllowed("No parent is linked to this class yet.")
+            label = f"Class {value} (parents)"
         elif kind == "class":
             if not conn.execute("SELECT 1 FROM teacher_classes tc JOIN classes c ON c.id = tc.class_id "
                                 "WHERE tc.teacher_id = ? AND c.name = ?", (t["id"], value)).fetchone():
@@ -911,12 +932,13 @@ def teacher_sent_messages(teacher_id):
             "SELECT COALESCE(batch_id, 'm' || id) AS batch, MIN(id) AS id, MAX(created_at) AS created_at, title, body, "
             "category, MAX(batch_label) AS batch_label, COUNT(*) AS sent, SUM(is_read) AS read, "
             "MAX(deleted) AS deleted, MAX(edited_at) AS edited_at, MAX(related_type) AS related_type, "
-            "MAX(related_id) AS related_id, MIN(to_id) AS one_id FROM messages WHERE sender_role = 'teacher' AND sender_id = ? "
+            "MAX(related_id) AS related_id, MIN(to_id) AS one_id, MIN(to_role) AS to_role FROM messages "
+            "WHERE sender_role = 'teacher' AND sender_id = ? "
             "GROUP BY batch ORDER BY id DESC", (int(teacher_id),))]
         for r in rows:  # older messages without a label: the real recipient's name from the database
             if not r["batch_label"]:
-                p = conn.execute("SELECT first_name || ' ' || last_name AS n FROM students WHERE id = ?",
-                                 (r["one_id"],)).fetchone()
+                p = conn.execute(f"SELECT first_name || ' ' || last_name AS n FROM {ROLE_TABLES.get(r['to_role'], 'students')} "
+                                 "WHERE id = ?", (r["one_id"],)).fetchone()
                 r["batch_label"] = p["n"] if p else ""
         return rows
     finally:
@@ -985,3 +1007,100 @@ def teacher_admin_answers(teacher_id, inbox_id):
             "WHERE related_type = 'inbox' AND related_id = ? AND deleted = 0 ORDER BY id", (int(inbox_id),))]
     finally:
         conn.close()
+
+
+# ---- 13 Dec: parents and teachers write to each other (private: the Admin does not read these) ----
+def parent_teachers(parent_id):
+    """The active teachers of the classes of this parent's linked children (the only teachers they may write to)."""
+    conn = get_conn()
+    try:
+        return [dict(r) for r in conn.execute(
+            "SELECT DISTINCT t.id, t.first_name || ' ' || t.last_name AS name, COALESCE(sb.name, '') AS subject, "
+            "c.name AS class FROM parent_children pc JOIN students st ON st.id = pc.student_id "
+            "JOIN teacher_classes tc ON tc.class_id = st.class_id JOIN teachers t ON t.id = tc.teacher_id "
+            "JOIN classes c ON c.id = st.class_id LEFT JOIN subjects sb ON sb.id = tc.subject_id "
+            "WHERE pc.parent_id = ? AND t.active = 1 ORDER BY c.name, sb.name", (int(parent_id),))]
+    finally:
+        conn.close()
+
+
+def teacher_parents(teacher_id):
+    """Parents of students in this teacher's classes (name and class only)."""
+    conn = get_conn()
+    try:
+        return [dict(r) for r in conn.execute(
+            "SELECT DISTINCT p.id, p.first_name || ' ' || p.last_name AS name, c.name AS class "
+            "FROM teacher_classes tc JOIN students st ON st.class_id = tc.class_id "
+            "JOIN parent_children pc ON pc.student_id = st.id JOIN parents p ON p.id = pc.parent_id "
+            "JOIN classes c ON c.id = st.class_id WHERE tc.teacher_id = ? AND p.active = 1 ORDER BY c.name, name",
+            (int(teacher_id),))]
+    finally:
+        conn.close()
+
+
+def parent_write_teacher(parent_id, teacher_id, title, body):
+    """A parent writes to a teacher of their own child's class. Checked on the server."""
+    title, body = (title or "").strip(), (body or "").strip()
+    if not title or not body:
+        raise NotAllowed("Fill the blanks: Subject, Message.")
+    if len(title) > 120 or len(body) > 2000:
+        raise NotAllowed("The subject can have 120 and the message 2000 characters at most.")
+    if not any(t["id"] == int(teacher_id) for t in parent_teachers(parent_id)):
+        raise NotAllowed("You can only write to the teachers of your own child's class.")
+    conn = get_conn()
+    try:
+        p = conn.execute("SELECT first_name || ' ' || last_name AS n FROM parents WHERE id = ? AND active = 1",
+                         (int(parent_id),)).fetchone()
+        t = conn.execute("SELECT first_name || ' ' || last_name AS n FROM teachers WHERE id = ?",
+                         (int(teacher_id),)).fetchone()
+    finally:
+        conn.close()
+    if p is None:
+        raise NotAllowed("Your account is not active.")
+
+    def action(conn):
+        conn.execute("INSERT INTO messages (to_role, to_id, title, body, category, priority, batch_id, batch_label, "
+                     "sender, sender_role, sender_id) VALUES ('teacher', ?, ?, ?, 'Parent Message', 'Normal', ?, ?, ?, "
+                     "'parent', ?)", (int(teacher_id), title, body, secrets.token_hex(6), t["n"], p["n"], int(parent_id)))
+        log_action(conn, f"parent:{int(parent_id)}", "send_message", "teacher", teacher_id, "1 recipient")
+    _run(action)
+
+
+def parent_sent_messages(parent_id):
+    """What this parent wrote to teachers (only their own messages)."""
+    conn = get_conn()
+    try:
+        return [dict(r) for r in conn.execute(
+            "SELECT id, COALESCE(batch_id, 'm' || id) AS batch, title, body, created_at, is_read, edited_at, deleted, "
+            "batch_label FROM messages WHERE sender_role = 'parent' AND sender_id = ? ORDER BY id DESC",
+            (int(parent_id),))]
+    finally:
+        conn.close()
+
+
+def _parent_own_unread(conn, parent_id, message_id):
+    row = conn.execute("SELECT is_read, deleted FROM messages WHERE id = ? AND sender_role = 'parent' AND sender_id = ?",
+                       (int(message_id), int(parent_id))).fetchone()
+    if row is None or row["deleted"]:
+        raise NotAllowed("This message cannot be found.")
+    if row["is_read"]:
+        raise NotAllowed("The teacher has already read this message, so it can no longer be changed or deleted.")
+
+
+def parent_edit_message(parent_id, message_id, title, body):
+    title, body = (title or "").strip(), (body or "").strip()
+    if not title or not body:
+        raise NotAllowed("Fill the blanks: Subject, Message.")
+
+    def action(conn):
+        _parent_own_unread(conn, parent_id, message_id)
+        conn.execute("UPDATE messages SET title = ?, body = ?, edited_at = ? WHERE id = ?",
+                     (title, body, _now(), int(message_id)))
+    _run(action)
+
+
+def parent_delete_message(parent_id, message_id):
+    def action(conn):
+        _parent_own_unread(conn, parent_id, message_id)
+        conn.execute("UPDATE messages SET deleted = 1, edited_at = ? WHERE id = ?", (_now(), int(message_id)))
+    _run(action)

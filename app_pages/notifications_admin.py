@@ -536,11 +536,11 @@ def _reports_panel():
         rows[col] = rows[col].fillna("").astype(str)
     rows["insight_id"] = rows["insight_id"].fillna(0).astype(int)
     n = rows["state"].value_counts().to_dict()
-    stat_cards([(n.get("ready", 0) + n.get("reviewed", 0), "Ready to review", "purple", "sparkles",
+    stat_cards([(n.get("ready", 0) + n.get("reviewed", 0), "Ready to Review", "purple", "sparkles",
                  f"{n.get('reviewed', 0)} reviewed, not sent yet"),
-                (n.get("not_analysed", 0), "Analysis pending", "orange", "clock", "made automatically"),
-                (n.get("sent", 0), "Sent to teacher", "blue", "send", "waiting to be read"),
-                (n.get("read", 0), "Read by teacher", "green", "check")])
+                (n.get("not_analysed", 0), "Analysis Pending", "orange", "clock", "made automatically"),
+                (n.get("sent", 0), "Sent to Teacher", "blue", "send", "waiting to be read"),
+                (n.get("read", 0), "Read by Teacher", "green", "check")])
     st.caption("How it works: students answer → the AI analyses the anonymous results → you review the report → "
                "you send it → the teacher reads it and writes an action plan. Each report goes only to the teacher "
                "of that survey.")

@@ -978,6 +978,8 @@ def plans_for_admin():
     try:
         return [dict(r) for r in conn.execute(
             "SELECT ap.id, ap.teacher_id, ap.text, ap.created_at, ap.is_read, ap.read_at, ap.edited_at, sv.title, "
+            "ap.visible_to_parents, (SELECT GROUP_CONCAT(c.name, ', ') FROM survey_classes sc JOIN classes c "
+            "ON c.id = sc.class_id WHERE sc.survey_id = ap.survey_id) AS classes, "
             "COALESCE(t.first_name || ' ' || t.last_name, 'Deleted account') AS teacher FROM action_plans ap "
             "JOIN surveys sv ON sv.id = ap.survey_id LEFT JOIN teachers t ON t.id = ap.teacher_id "
             "WHERE ap.deleted = 0 AND ap.recipient = 'School Administration' ORDER BY ap.id DESC")]
@@ -1560,6 +1562,36 @@ def parent_class_overview(parent_id, student_id, minimum=5):
                        "Fully understood": pct("Yes, completely"), "Partially": pct("Partly"),
                        "Did not understand": pct("No")})
     return result
+
+
+def parent_class_trend(parent_id, student_id, period="W", minimum=5):
+    """13 Dec: understanding of the child's OWN class over time (grouped by week "W" or month "M").
+    The class comes from the parent ↔ child link on the server, never from the request. Periods with fewer than
+    5 answers are left out. No single answers, no names."""
+    conn = get_conn()
+    try:
+        _check_child(conn, parent_id, student_id)
+        cls = conn.execute("SELECT class_id FROM students WHERE id = ?", (int(student_id),)).fetchone()["class_id"]
+        rows = conn.execute("SELECT answered_on, answers FROM responses WHERE class_id = ?", (cls,)).fetchall()
+    finally:
+        conn.close()
+    groups = {}
+    for r in rows:
+        understood = json.loads(r["answers"] or "{}").get("understood", "")
+        if not understood:
+            continue
+        day = str(r["answered_on"])[:10]
+        key = day[:7] if period == "M" else day  # answered_on is already the Monday of the week
+        groups.setdefault(key, []).append(understood)
+    out = []
+    for key in sorted(groups):
+        vals = groups[key]
+        if len(vals) < minimum:
+            continue
+        pct = lambda v: round(sum(1 for x in vals if x == v) / len(vals) * 100)
+        out.append({"period": key, "responses": len(vals), "Fully understood": pct("Yes, completely"),
+                    "Partially": pct("Partly"), "Did not understand": pct("No")})
+    return out
 
 
 def parent_support_plans(parent_id, student_id):

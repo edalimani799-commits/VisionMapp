@@ -30,14 +30,14 @@ from utils.notifications import (
     HELP_STATUSES, TEACHER_MESSAGE_CATEGORIES, delete_admin_message, edit_admin_message, help_requests, is_answered,
     latest_shared_insights, mark_message_read, message_admin, messages_for, my_admin_messages, request_password,
     send_messages, teacher_admin_answers, teacher_delete_message, teacher_edit_message, teacher_help_answers,
-    teacher_send_message, teacher_sent_messages, update_help_request,
+    teacher_parents, teacher_send_message, teacher_sent_messages, update_help_request,
 )
 from utils.storage import (
     NotAllowed, action_plans, add_report_plan, class_sizes, completions_by_survey_class, delete_action_plan,
     edit_action_plan,
     load_data, session_ok, set_teacher_theme, survey_assigned_dates, teacher_students, survey_state, teacher_classes, teacher_theme,
 )
-from utils.styles import (apply_dark_mode, badge, dark_mode_button, overview_boxes, menu_title, page_title, plural, stat_cards,
+from utils.styles import (apply_dark_mode, fill_blanks, badge, dark_mode_button, overview_boxes, menu_title, page_title, plural, stat_cards,
                           status_tabs, topbar, welcome_banner)
 
 GREEN, AMBER, RED, PURPLE = "#20B486", "#F4A340", "#E45B65", "#7950D8"
@@ -91,7 +91,7 @@ def teacher_login():
         password = st.text_input("Password", type="password")
         ok = st.form_submit_button("Log in")
 
-    if ok:
+    if ok and fill_blanks({"Username": username, "Password": password}):
         row = teachers[teachers["username"] == username.strip().lower()]
         if row.empty or not check_password(password, row.iloc[0]["password"]):
             st.error("Wrong username or password.")
@@ -99,6 +99,7 @@ def teacher_login():
             st.error("This account has been disabled. Please contact the school administration.")
         else:
             st.session_state["teacher_user"] = row.iloc[0]["username"]
+            st.session_state["teacher_page_pick"] = "Dashboard"  # every login starts on the Dashboard
             st.session_state["teacher_version"] = row.iloc[0]["session_version"]
             st.rerun()
     forgot_password_box("teacher")
@@ -136,11 +137,12 @@ def teacher_page():
     me = f"{my_row['first_name']} {my_row['last_name']}"
 
     everything = messages_for("teacher", tid)
-    notes = [m for m in everything if m.get("related_type") != "inbox"]   # school messages and AI reports
+    from_parents = [m for m in everything if m.get("sender_role") == "parent"]  # 13 Dec: private, not for the Admin
+    notes = [m for m in everything if m.get("related_type") != "inbox" and m.get("sender_role") != "parent"]
     replies = [m for m in everything if m.get("related_type") == "inbox"]  # answers to my messages to the school
     my_help = help_requests("teacher", tid)
     page = _menu({"Notifications": sum(1 for m in notes if not m["is_read"]),
-                  "Messages": sum(1 for m in replies if not m["is_read"]),
+                  "Messages": sum(1 for m in replies + from_parents if not m["is_read"]),
                   "Help Requests": sum(1 for h in my_help if h["status"] == "new")})
     dark = teacher_theme(tid) == "dark"  # each teacher's own choice, the same button as in every panel
     if dark_mode_button(dark, "teacher_dark_btn"):
@@ -154,7 +156,7 @@ def teacher_page():
     if page == "Notifications":
         return notifications_page(tid, notes)
     if page == "Messages":
-        return messages_page(my_row, replies)
+        return messages_page(my_row, replies, from_parents)
     if page == "Help Requests":
         return help_page(my_row, my_help)
     if page == "My Account":
@@ -411,7 +413,7 @@ def plan_dialog(tid, m):
     if b1.button("Cancel", use_container_width=True, key=f"tap_c_{m['id']}"):
         st.rerun()
     if b2.button(":material/send: Send action plan", type="primary", use_container_width=True, key=f"tap_s_{m['id']}",
-                 disabled=st.session_state.get("tap_done", False)):
+                 disabled=st.session_state.get("tap_done", False)) and fill_blanks({"My Action Plan *": text}):
         try:
             add_report_plan(tid, m["id"], text, "School Administration")  # checked on the server
             st.session_state["tap_done"] = True
@@ -452,7 +454,7 @@ def write_students_dialog(my_row):
     with b2, st.container(key="vm_green_btn_tw"):
         send = st.button(":material/send: Send message", type="primary", use_container_width=True, key="tw_send",
                          disabled=st.session_state.get("tw_done", False))
-    if send:
+    if send and fill_blanks({"Subject *": title, "Message *": body}):
         try:
             if kind == "One student" and who is None:
                 raise NotAllowed("Please choose a student.")
@@ -465,6 +467,56 @@ def write_students_dialog(my_row):
             st.error(str(problem))
 
 
+@st.dialog("Write to the parents", width="large")
+def write_parents_dialog(my_row, parent_id=None, subject=""):
+    """13 Dec: one parent or all parents of one of MY classes (checked on the server). The Admin does not read it."""
+    tid = int(my_row["_id"])
+    parents = teacher_parents(tid)
+    labels = {p["id"]: f"{p['name']} (class {p['class']})" for p in parents}
+    c1, c2 = st.columns(2)
+    kind = c1.radio("Send to", ["One parent", "Parents of a class"], horizontal=True, key="tpw_kind")
+    who, cls = None, None
+    if kind == "One parent":
+        ids = list(labels)
+        who = c2.selectbox("Select recipient *", ids, format_func=labels.get, key="tpw_who",
+                           index=ids.index(parent_id) if parent_id in ids else None, placeholder="Choose a parent…")
+    else:
+        cls = c2.selectbox("Class selection *", teacher_classes(tid), key="tpw_cls")
+    category = st.selectbox("Category", TEACHER_MESSAGE_CATEGORIES, key="tpw_cat")
+    title = st.text_input("Subject *", value=subject, max_chars=120, key="tpw_title")
+    body = st.text_area("Message *", max_chars=2000, height=140, key="tpw_body")
+    st.caption("Never write survey answers or passwords. You can change or delete it until the parent has read it.")
+    b1, b2 = st.columns(2)
+    if b1.button("Cancel", use_container_width=True, key="tpw_cancel"):
+        st.rerun()
+    if b2.button(":material/send: Send message", type="primary", use_container_width=True, key="tpw_send",
+                 disabled=st.session_state.get("tpw_done", False)) and fill_blanks(
+            {"Select recipient *": who if kind == "One parent" else "ok", "Subject *": title, "Message *": body}):
+        try:
+            n = teacher_send_message(tid, "parent" if kind == "One parent" else "class_parents",
+                                     who if kind == "One parent" else cls, title, body, category)
+            st.session_state["tpw_done"] = True
+            st.session_state["teacher_msg"] = f"Your message was sent to {plural(n, 'parent')}."
+            st.rerun()
+        except NotAllowed as problem:
+            st.error(str(problem))
+
+
+@st.dialog("Message from a parent", width="large")
+def parent_msg_dialog(my_row, m):
+    st.markdown(f"**{html.escape(m['title'])}** &nbsp;{badge('FROM A PARENT', 'pink')}", unsafe_allow_html=True)
+    st.markdown(overview_boxes(sender=m.get("sender"), sent_to="You", received=m["created_at"], category=m.get("category"),
+                               status="Read", edited_by=m.get("sender") if m.get("edited_at") and not m.get("deleted")
+                               else None, edited_at=m.get("edited_at")), unsafe_allow_html=True)
+    st.markdown("**Message**")
+    st.markdown(f"<div class='vm-desc' style='white-space:pre-wrap'>{html.escape(m['body'])}</div>",
+                unsafe_allow_html=True)
+    if not m["is_read"]:
+        mark_message_read(m["msg_id"], "teacher", int(my_row["_id"]))
+    st.caption("🔒 Private between you and this parent: the School Administration does not read it. To answer, use "
+               "“Write to the parents”.")
+
+
 @st.dialog("Write to the School Administration", width="large")
 def write_admin_dialog(my_row):
     title = st.text_input("Subject *", max_chars=120, key="ta_title")
@@ -475,7 +527,7 @@ def write_admin_dialog(my_row):
     if b1.button("Cancel", use_container_width=True, key="ta_cancel"):
         st.rerun()
     if b2.button(":material/send: Send", type="primary", use_container_width=True, key="ta_send",
-                 disabled=st.session_state.get("ta_done", False)):
+                 disabled=st.session_state.get("ta_done", False)) and fill_blanks({"Subject *": title, "Message *": body}):
         try:
             message_admin("teacher", my_row["_id"], title, body)
             st.session_state["ta_done"] = True
@@ -586,12 +638,17 @@ def _sent_status(m):
     return out + ("<div class='vm-small'>✎ Edited</div>" if m.get("edited_at") else "")
 
 
-def messages_page(my_row, replies):
+def messages_page(my_row, replies, from_parents=()):
     page_title("Messages", "message")
     tid = int(my_row["_id"])
-    a, b, c = st.columns([2.4, 1.3, 1.6], vertical_alignment="center")
-    a.caption("Answers from the School Administration and the messages you sent. Messages between you and your "
-              "students stay private: the Admin does not read them.")
+    st.caption("Answers from the School Administration, messages from parents, and the messages you sent. Messages "
+               "between you and your students or their parents stay private: the Admin does not read them.")
+    b, d, c = st.columns(3, vertical_alignment="center")
+    with d, st.container(key="vm_green_btn3"):  # 13 Dec
+        if st.button(":material/family_restroom: Write to the parents", type="primary", use_container_width=True,
+                     key="t_new_pa"):
+            st.session_state["tpw_done"] = False
+            write_parents_dialog(my_row)
     with b, st.container(key="vm_green_btn"):
         if st.button(":material/edit: Write to students", type="primary", use_container_width=True, key="t_new_st"):
             st.session_state["tw_done"] = False
@@ -608,6 +665,7 @@ def messages_page(my_row, replies):
         if ans:
             convs.append({**q, "answers": len(ans), "is_read": all(r["is_read"] for r in ans),
                           "created_at": max(r["created_at"] for r in ans), "sender": ans[-1].get("sender")})
+    convs += [{**m, "id": f"pm{m['id']}", "msg_id": m["id"], "kind": "parent"} for m in from_parents]
     sent = _sent_rows(tid)
     unread = sum(1 for t in convs if not t["is_read"])
     status_tabs([("All", len(convs), "navy"), ("Unread", unread, "blue"), ("Read", len(convs) - unread, "grey")])
@@ -637,6 +695,7 @@ def messages_page(my_row, replies):
                    lambda m: [f"<b>{html.escape(m['title'])}</b>",
                               badge("TO THE SCHOOL", "grey") if m["kind"] == "admin" else
                               badge("HELP ANSWER", "purple") if m.get("related_type") == "help" else
+                              badge("TO PARENTS", "pink") if m.get("to_role") == "parent" else
                               badge("TO STUDENTS", "blue"), _small(m["to"]), _small(m["created_at"][:16]),
                               _sent_status(m)],
                    lambda m: conversation_dialog(tid, m) if m["kind"] == "admin" else sent_dialog(m),
@@ -649,10 +708,11 @@ def messages_page(my_row, replies):
     with st.container(border=True):
         st.markdown(_h("bell" if mode == "inbox" else "clock",
                        "Messages inbox" if mode == "inbox" else "History of messages"), unsafe_allow_html=True)
-        _table("tmsg", rows, ["Subject", "Type", "Sent by", "Last answer", "Status"],
-               lambda t: [_subject_cell(t), badge("REPLY · ADMIN", "blue"), _small(t.get("sender") or "School Admin"),
-                          _small(t["created_at"][:16]), _status_badge(t["is_read"])],
-               lambda t: conversation_dialog(tid, t),
+        _table("tmsg", rows, ["Subject", "Type", "Sent by", "Received", "Status"],
+               lambda t: [_subject_cell(t), badge("FROM A PARENT", "pink") if t.get("kind") == "parent" else
+                          badge("REPLY · ADMIN", "blue"), _small(t.get("sender") or "School Admin"),
+                          _small(t["created_at"][:16]), _status_badge(t["is_read"], t if t.get("kind") == "parent" else None)],
+               lambda t: parent_msg_dialog(my_row, t) if t.get("kind") == "parent" else conversation_dialog(tid, t),
                "No answers from the school yet." if not convs else "No new messages today. Older messages are in "
                "History." if mode == "inbox" and not q else "No messages match these filters.")
 
@@ -711,7 +771,7 @@ def answer_dialog(h, my_row):
     if b1.button("Cancel", use_container_width=True, key=f"tha_c_{h['id']}"):
         st.rerun()
     if b2.button(":material/send: Send answer", type="primary", use_container_width=True, key=f"tha_s_{h['id']}",
-                 disabled=st.session_state.get(f"tha_done_{h['id']}", False)):
+                 disabled=st.session_state.get(f"tha_done_{h['id']}", False)) and fill_blanks({"Your answer *": body}):
         try:
             send_messages([("student", h["student_id"])], h["student"],
                           f"About your help request: {h['title'] or h['category']}", body, "Help Request Response",

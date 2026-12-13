@@ -30,7 +30,7 @@ from utils.storage import AlreadySubmitted, NotAllowed, SurveyChanged, SurveyNot
     check_answer_code, set_student_theme, student_theme, submit_survey, update_answers
 from utils.student_data import student_help_requests, student_password_requests, student_profile, student_surveys
 from utils.vault import make_key, save_code
-from utils.styles import BLUE, GREEN, NAVY, ORANGE, PURPLE, RED, _html, badge, menu_title, page_title, plural, \
+from utils.styles import BLUE, GREEN, NAVY, ORANGE, PURPLE, RED, _html, fill_blanks, badge, menu_title, page_title, plural, \
     apply_dark_mode, dark_mode_button, overview_boxes, stat_cards, status_tabs, svg_icon, topbar
 
 PAGES = ["Dashboard", "My Surveys", "Notifications", "Messages", "Help Request", "My Account"]
@@ -169,7 +169,7 @@ def student_login():
             username = st.text_input("Username", placeholder="e.g. student12")
             password = st.text_input("Password", type="password")
             ok = st.form_submit_button(":material/login: Log in", type="primary", use_container_width=True)
-        if ok:
+        if ok and fill_blanks({"Username": username, "Password": password}):
             me = students[students["username"] == username.strip().lower()]
             if me.empty or not check_password(password, me.iloc[0]["password"]):
                 st.error("Wrong username or password.")
@@ -177,6 +177,7 @@ def student_login():
                 st.error("This account has been disabled. Please contact the school administration.")
             else:
                 st.session_state["student_user"] = me.iloc[0]["username"]
+                st.session_state["student_page"] = "Dashboard"  # every login starts on the Dashboard
                 st.session_state["student_version"] = me.iloc[0]["session_version"]
                 st.session_state["student_vault_key"] = make_key(password, me.iloc[0]["_id"])  # only in this session
                 st.session_state["student_page"] = "Dashboard"
@@ -834,7 +835,7 @@ def write_admin_dialog(me):
         send = b2.form_submit_button(":material/send: Send message", type="primary", use_container_width=True)
     if cancel:
         st.rerun()
-    if send and not st.session_state.get("wa_sent"):  # a double click never sends twice
+    if send and fill_blanks({"Subject *": title, "Message *": body}) and not st.session_state.get("wa_sent"):
         try:
             st.session_state["wa_sent"] = True
             message_admin("student", me["_id"], title, body)
@@ -1089,7 +1090,7 @@ def create_help_dialog(me):
     if b1.button("Cancel", use_container_width=True, key="nh_cancel"):
         st.rerun()
     if b2.button(":material/send: Submit Request", type="primary", use_container_width=True, key="nh_send",
-                 disabled=st.session_state.get("nh_sent", False)):
+                 disabled=st.session_state.get("nh_sent", False)) and fill_blanks({"Subject *": title}):
         try:
             st.session_state["nh_sent"] = True  # a double click never creates two requests
             ask_for_help(me["_id"], category, text, "", priority, title,

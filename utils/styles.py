@@ -476,3 +476,21 @@ def overview_boxes(sender=None, sent_to=None, received=None, created_at=None, up
     cells = "".join(f"<div><span>{_e(k)}</span><b>{_e(str(v))}</b></div>" for k, v in pairs
                     if v not in (None, "", "nan", "None"))
     return f"<div class='vm-ov'>{cells}</div>"
+
+
+def fill_blanks(fields):
+    """13 Dec: the ONE check for required fields in every panel. fields = {label shown on the field: value}.
+    Empty fields block the submit: the message "Fill the blanks" appears and the empty fields get a red frame.
+    Returns True when everything is filled in."""
+    empty = [label for label, value in fields.items() if not str(value or "").strip()]
+    if not empty:
+        return True
+    safe = [label.replace("\\", "").replace('"', '\\"').replace("<", "") for label in empty]
+    css = "".join(
+        f'[data-baseweb="input"]:has(input[aria-label="{label}"]), '
+        f'[data-baseweb="textarea"]:has(textarea[aria-label="{label}"]), '
+        f'[data-baseweb="select"]:has(input[aria-label="{label}"]) '
+        "{ border:2px solid #E53935 !important; border-radius:8px; }" for label in safe)
+    st.markdown(f"<style>{css}</style>", unsafe_allow_html=True)
+    st.error("Fill the blanks: " + ", ".join(label.rstrip(" *") for label in empty), icon=":material/error:")
+    return False

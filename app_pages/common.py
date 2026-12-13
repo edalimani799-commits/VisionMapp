@@ -6,6 +6,7 @@ import streamlit as st
 from utils.notifications import (HELP_CATEGORIES, ask_for_help, mark_all_read, mark_message_read, messages_for,
                                  request_password)
 from utils.storage import NotAllowed
+from utils.styles import fill_blanks
 
 
 def forgot_password_box(role):
@@ -14,7 +15,7 @@ def forgot_password_box(role):
         st.caption("Only the school Admin can give you a new password. "
                    "Send a request and the Admin will contact you.")
         user = st.text_input("Your username", key=f"forgot_{role}")
-        if st.button("Send request to the Admin", key=f"forgot_btn_{role}"):
+        if st.button("Send request to the Admin", key=f"forgot_btn_{role}") and fill_blanks({"Your username": user}):
             request_password(role, user)
             st.success("Thank you. If this username exists, the Admin has received your request.")
 

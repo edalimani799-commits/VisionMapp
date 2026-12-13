@@ -55,7 +55,7 @@ VisionMap AI collects short anonymous surveys from students after a lesson. The 
 - Teachers only see grouped numbers and AI summaries.
 - **Nobody opens single anonymous answers in the app, not even the Admin** (decision of 9 Dec). Everyone sees only grouped results; written answers are only summarised by the AI.
 - Help requests and messages never contain survey answers. Students are reminded not to write passwords or personal data.
-- **Messages between a teacher and their students stay private.** The Admin does not see them. The Admin sees only:
+- **Messages between a teacher and their students, or between a teacher and parents, stay private.** The Admin does not see them. A parent can write only to the teachers of their own child's class; a teacher only to students and parents of their own classes (checked on the server). The Admin sees only:
   - the messages it sent itself,
   - the messages students and teachers write to the School Administration (Messages → Inbox).
 - A help request deleted by a student also disappears for the Admin and the teacher.
@@ -125,8 +125,11 @@ student sends a new request. There is no "Waiting for response" status any more.
 
 - **Classes and grade levels are compared, never teachers.** Analytics shows a class comparison (1A, 1B …) and a **grade level comparison** (1st–4th grade, e.g. 1st grade = 1A + 1B). Both use the same standard question and the same three answers. Groups under 5 responses are hidden.
 - **There is no combined teacher score and no teacher ranking.**
+- **Sharing an action plan with parents:** in the Admin's Action plan window, "Visible to Parent" (default: Not shared). When shared, parents of the survey's classes see the plan text and the survey, never the teacher's name. Only the Admin can change this (server check).
+- **Parent → Class Overview:** only their own child's participation and activity, and the grouped results of the child's own class (understanding by subject, progress by week or month, groups under 5 hidden), plus an AI summary made the same way as the teacher's (the charts work without AI). The class comes from the parent ↔ child link on the server.
 - **Teacher action plans** are written for an AI report the Admin sent to that teacher (Notifications → 🎯), for the teacher's own survey only, and go to the **School Administration** (Admin: Messages → Inbox, "ACTION PLAN"). Like a message, the teacher can edit or delete a plan only until the Admin has read it. Parents see a plan only if the Admin marks it **"Visible to parents"**, and only for their child's class.
 - **Teacher panel:** My Surveys shows only Active and Closed surveys (never Draft or Archived), sortable by every column. The Dashboard has an **AI summary** card: based only on numbers the app calculated for the same standard question, with the number of responses, no score or ranking; under 5 responses it says "not enough responses"; if the AI is off, the rest of the dashboard still works. A teacher can **Close** a help request that is In Progress or Resolved (the student is told; written to the log without text).
+- **Start page and forms:** every panel always opens on its **Dashboard** (after login too). Empty required fields block a form and show **"Fill the blanks"** with the empty fields framed in red.
 - **Dark mode:** one Dark / Light mode button in every panel (Admin, Teacher, Student, Parent). Each person's choice is saved.
 
 ## 4. Automatic AI analysis

@@ -425,6 +425,50 @@ if par:
     check("A parent never gets questions or answers of a survey", "no answers",
           lambda: "no answers" if not ({"answers", "questions"} & set(S.parent_child_surveys(pp["id"], pp["kid"])[0]))
           else "answers leaked")
+    # ---------- 13 Dec: parents and teachers write to each other; class overview only for my child ----------
+    kid_cls = q("SELECT c.name FROM students st JOIN classes c ON c.id = st.class_id WHERE st.id = ?", pp["kid"])[0]["name"]
+    pt = N.parent_teachers(pp["id"])
+    kid_classes = ",".join(sorted({r["name"] for r in q("SELECT DISTINCT c.name FROM parent_children pc JOIN students st "
+                                                         "ON st.id = pc.student_id JOIN classes c ON c.id = st.class_id "
+                                                         "WHERE pc.parent_id = ?", pp["id"])}))
+    check("A parent sees only the teachers of their own children's classes", kid_classes,
+          lambda: ",".join(sorted({t["class"] for t in pt})) if pt else "none")
+    if pt:
+        N.parent_write_teacher(pp["id"], pt[0]["id"], "Question from a parent", "Hello")
+        tmsg = next(m for m in N.messages_for("teacher", pt[0]["id"]) if m["title"] == "Question from a parent")
+        check("The teacher receives the parent's message", "parent", lambda: tmsg["sender_role"])
+        not_teacher = q("SELECT id FROM teachers WHERE id NOT IN (SELECT tc.teacher_id FROM teacher_classes tc "
+                        "JOIN students st ON st.class_id = tc.class_id WHERE st.id = ?) LIMIT 1", pp["kid"])
+        if not_teacher:
+            check("A parent cannot write to a teacher of another class", "refused",
+                  lambda: N.parent_write_teacher(pp["id"], not_teacher[0]["id"], "x", "y"))
+        check("The parent edits it while unread", "OK",
+              lambda: N.parent_edit_message(pp["id"], tmsg["id"], "Question from a parent", "Changed") or True)
+        N.mark_message_read(tmsg["id"], "teacher", pt[0]["id"])
+        check("Read by the teacher: the parent cannot delete it", "refused",
+              lambda: N.parent_delete_message(pp["id"], tmsg["id"]))
+        st.session_state["host_ok"] = True
+        check("The Admin's message history does not contain parent ↔ teacher messages", "private",
+              lambda: "private" if not any(h["title"] == "Question from a parent" for h in N.message_history())
+              else "visible to Admin")
+        st.session_state["host_ok"] = False
+        n_par = N.teacher_send_message(pt[0]["id"], "parent", pp["id"], "To a parent", "Hi",
+                                       N.TEACHER_MESSAGE_CATEGORIES[0])
+        check("The teacher writes to one parent of their class", "1", lambda: str(n_par))
+    foreign_t = q("SELECT t.id FROM teachers t WHERE t.id NOT IN (SELECT tc.teacher_id FROM teacher_classes tc "
+                  "JOIN classes c ON c.id = tc.class_id WHERE c.name = ?) LIMIT 1", kid_cls)
+    if foreign_t:
+        check("A teacher cannot write to parents of another class", "refused",
+              lambda: N.teacher_send_message(foreign_t[0]["id"], "class_parents", kid_cls, "x", "y",
+                                             N.TEACHER_MESSAGE_CATEGORIES[0]))
+    check("Class trend of another child is refused", "refused", lambda: S.parent_class_trend(pp["id"], stranger))
+    check("Class trend hides periods with fewer than 5 answers", "5+",
+          lambda: "5+" if all(t["responses"] >= 5 for t in S.parent_class_trend(pp["id"], pp["kid"])) else "small")
+    from utils.styles import fill_blanks
+    st.markdown = st.error = lambda *a, **k: None  # no web page in the tests
+    check("Empty required fields block the form (Fill the blanks)", "blocked",
+          lambda: "blocked" if not fill_blanks({"Username": "", "Password": "x"}) and fill_blanks({"Username": "a"})
+          else "not blocked")
     S.set_parent_theme(pp["id"], "dark")
     check("Parent dark mode choice is saved", "dark", lambda: S.parent_theme(pp["id"]))
 
