@@ -492,6 +492,24 @@ def teacher_theme(teacher_id):
         conn.close()
 
 
+def parent_theme(parent_id):
+    conn = get_conn()
+    try:
+        row = conn.execute("SELECT theme FROM parents WHERE id = ?", (int(parent_id),)).fetchone()
+        return (row["theme"] if row else "light") or "light"
+    finally:
+        conn.close()
+
+
+def set_parent_theme(parent_id, theme):
+    if theme not in ("light", "dark"):
+        raise NotAllowed("Unknown theme.")
+
+    def action(conn):
+        conn.execute("UPDATE parents SET theme = ? WHERE id = ?", (theme, int(parent_id)))
+    _run(action)
+
+
 def set_teacher_theme(teacher_id, theme):
     if theme not in ("light", "dark"):
         raise NotAllowed("Unknown theme.")
@@ -1581,15 +1599,6 @@ def set_plan_visible(plan_id, visible, actor="host"):
     _run(action)
 
 
-def set_parent_email_notifications(parent_id, on):
-    def action(conn):
-        conn.execute("UPDATE parents SET email_notifications = ? WHERE id = ?", (1 if on else 0, int(parent_id)))
-    _run(action)
-
-
-# =====================================================================
-#  SETTINGS (e.g. AI on/off) and access logging
-# =====================================================================
 def get_setting(key, default=""):
     conn = get_conn()
     row = conn.execute("SELECT value FROM settings WHERE key = ?", (key,)).fetchone()

@@ -263,7 +263,7 @@ CREATE TABLE IF NOT EXISTS messages (
 -- messages from students and teachers to the School Administration (8 Dec). Only the Admin reads them.
 CREATE TABLE IF NOT EXISTS admin_inbox (
     id         INTEGER PRIMARY KEY,
-    from_role  TEXT NOT NULL CHECK (from_role IN ('student', 'teacher')),
+    from_role  TEXT NOT NULL CHECK (from_role IN ('student', 'teacher', 'parent')),
     from_id    INTEGER NOT NULL,
     title      TEXT NOT NULL,
     body       TEXT NOT NULL,
@@ -435,6 +435,20 @@ def init_db(path=DB_PATH):
         conn.execute("CREATE TRIGGER IF NOT EXISTS responses_week_only AFTER INSERT ON responses BEGIN "
                      "UPDATE responses SET answered_on = date(NEW.answered_on, '-6 days', 'weekday 1') "
                      "WHERE id = NEW.id; END")
+        # 13 Dec: parents can write to the School Administration too: rebuild the inbox table with the new rule
+        old = conn.execute("SELECT sql FROM sqlite_master WHERE name = 'admin_inbox'").fetchone()
+        if old and "'parent'" not in old["sql"]:
+            conn.execute("ALTER TABLE admin_inbox RENAME TO admin_inbox_old")
+            conn.execute("CREATE TABLE admin_inbox (id INTEGER PRIMARY KEY, "
+                         "from_role TEXT NOT NULL CHECK (from_role IN ('student', 'teacher', 'parent')), "
+                         "from_id INTEGER NOT NULL, title TEXT NOT NULL, body TEXT NOT NULL, "
+                         "created_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime')), "
+                         "is_read INTEGER NOT NULL DEFAULT 0, read_at TEXT, deleted INTEGER NOT NULL DEFAULT 0, "
+                         "edited_at TEXT)")
+            conn.execute("INSERT INTO admin_inbox (id, from_role, from_id, title, body, created_at, is_read, read_at, "
+                         "deleted, edited_at) SELECT id, from_role, from_id, title, body, created_at, is_read, read_at, "
+                         "deleted, edited_at FROM admin_inbox_old")
+            conn.execute("DROP TABLE admin_inbox_old")
         # 9 Dec: a survey's AI report can be sent to the teacher only ONCE (checked by the database itself)
         conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS one_sent_report_per_survey ON ai_insights(survey_id) "
                      "WHERE shared_at IS NOT NULL")
@@ -445,6 +459,8 @@ def init_db(path=DB_PATH):
             conn.execute("ALTER TABLE students ADD COLUMN theme TEXT NOT NULL DEFAULT 'light'")
         if "theme" not in [r["name"] for r in conn.execute("PRAGMA table_info(teachers)")]:  # teachers too (8 Dec)
             conn.execute("ALTER TABLE teachers ADD COLUMN theme TEXT NOT NULL DEFAULT 'light'")
+        if "theme" not in [r["name"] for r in conn.execute("PRAGMA table_info(parents)")]:  # and parents (13 Dec)
+            conn.execute("ALTER TABLE parents ADD COLUMN theme TEXT NOT NULL DEFAULT 'light'")
         # Teacher Reports: the Admin reviews an AI analysis and sends it to the teacher
         icols = [r["name"] for r in conn.execute("PRAGMA table_info(ai_insights)")]
         for col in ("shared_at", "shared_batch", "data_hash"):  # data_hash: which answers the analysis was made from

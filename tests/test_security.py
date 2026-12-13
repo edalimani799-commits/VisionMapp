@@ -101,8 +101,8 @@ check("Student writes to the School Administration", "OK",
       lambda: N.message_admin("student", student, "Question", "When is the next survey?") or True)
 check("Teacher writes to the School Administration", "OK",
       lambda: N.message_admin("teacher", teacher, "Room", "Can we change the room?") or True)
-check("A parent cannot use the student/teacher inbox function", "refused",
-      lambda: N.message_admin("parent", 1, "x", "y"))
+check("An unknown sender type cannot write to the School Administration", "refused",
+      lambda: N.message_admin("admin", 1, "x", "y"))  # 13 Dec: students, teachers and parents may write
 new_q = [m["id"] for m in N.my_admin_messages("student", student) if m["id"] not in own_before]
 check("Student sees only own messages to the Admin", "own only",
       lambda: "own only" if len(new_q) == 1 and

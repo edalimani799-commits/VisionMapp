@@ -504,7 +504,7 @@ def delete_message_batch(batch):
 # ---- messages to the School Administration (students and teachers write, only the Admin reads) ----
 def message_admin(role, person_id, title, body):
     """A student or teacher writes to the School Administration. The sender is the logged-in person (checked)."""
-    if role not in ("student", "teacher"):
+    if role not in ("student", "teacher", "parent"):  # 13 Dec: parents can write to the school too
         raise NotAllowed("Unknown sender.")
     title, body = (title or "").strip(), (body or "").strip()
     if not title or not body:
@@ -551,7 +551,8 @@ def admin_inbox():
                                  "FROM students st LEFT JOIN classes c ON c.id = st.class_id WHERE st.id = ?",
                                  (r["from_id"],)).fetchone()
             else:
-                p = conn.execute("SELECT first_name || ' ' || last_name AS name, '' AS cls FROM teachers WHERE id = ?",
+                table = "parents" if r["from_role"] == "parent" else "teachers"
+                p = conn.execute(f"SELECT first_name || ' ' || last_name AS name, '' AS cls FROM {table} WHERE id = ?",
                                  (r["from_id"],)).fetchone()
             r["name"], r["cls"] = (p["name"], p["cls"]) if p else ("Deleted account", "")
             out.append(r)

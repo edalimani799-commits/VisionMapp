@@ -207,7 +207,7 @@ def view_inbox_dialog(m):
                                status="Answered" if answers else "Read",
                                edited_by=m["name"] if edited else None, edited_at=m.get("edited_at")),
                 unsafe_allow_html=True)
-    st.markdown(f"**{'Student' if m['from_role'] == 'student' else 'Teacher'}'s message**")
+    st.markdown(f"**{m['from_role'].title()}'s message**")
     question_and_answers(m["body"], badge("✓ READ", "grey"), answers,
                          empty="No answer yet. Use the ✉ icon in the table to answer.")
 
@@ -235,7 +235,7 @@ def view_plan_dialog(m):
 def _answer(m):
     """✉ in the Inbox: the message window, already filled in and linked to this question."""
     _clear_compose()
-    st.session_state["sm_type"] = "One student" if m["from_role"] == "student" else "One teacher"
+    st.session_state["sm_type"] = {"student": "One student", "parent": "One parent"}.get(m["from_role"], "One teacher")
     st.session_state["sm_pick"] = int(m["from_id"])
     st.session_state["sm_title"] = f"Re: {m['title']}"[:120]
     if m.get("kind") == "plan":  # a plan needs no "one answer" link: a normal message to the teacher
@@ -280,11 +280,11 @@ def _inbox_panel(mode="inbox"):
     unread = int((rows["is_read"] == 0).sum()) if len(rows) else 0
     stat_cards([(len(rows), "Messages received", "navy", "message"), (unread, "Unread", "purple", "bell"),
                 (int((rows["from_role"] == "student").sum()) if len(rows) else 0, "From students", "blue", "users"),
-                (int((rows["from_role"] == "teacher").sum()) if len(rows) else 0, "From teachers", "green", "teacher")])
+                (int((rows["from_role"] != "student").sum()) if len(rows) else 0, "From teachers and parents", "green", "teacher")])
     with st.container(border=True):
         f = st.columns([2, 1, 1, 1.2, 1.2] if mode == "history" else [2, 1, 1])
         q = f[0].text_input("Search", placeholder="Name or subject…", key=f"ib_q_{mode}")
-        role = f[1].selectbox("Role", ["All", "Student", "Teacher"], key=f"ib_role_{mode}")
+        role = f[1].selectbox("Role", ["All", "Student", "Teacher", "Parent"], key=f"ib_role_{mode}")
         cls = f[2].selectbox("Class", ["All"] + CLASSES, key=f"ib_cls_{mode}")
         if mode == "history":
             period, order = history_filters(f[3], f[4], "ibh")

@@ -16,12 +16,16 @@ from datetime import datetime, timedelta
 
 import plotly.graph_objects as go
 
-from app_pages.common import forgot_password_box, messages_box
+from app_pages.common import forgot_password_box
+from app_pages.student import CSS as PANEL_CSS, _h, _small, _status_badge, _subject_cell, _table
+from utils.inbox_view import history_filters, in_period, inbox_or_history, sort_rows
+from utils.notifications import (delete_admin_message, edit_admin_message, mark_message_read,
+                                 message_admin, messages_for, my_admin_messages, request_password)
 from utils.storage import (
-    NotYourChild, children_of, parent_child_info, parent_child_surveys, parent_class_overview,
-    parent_support_plans, set_parent_email_notifications,
+    NotAllowed, NotYourChild, children_of, parent_child_info, parent_child_surveys, parent_class_overview,
+    parent_support_plans, parent_theme, set_parent_theme,
 )
-from utils.styles import (plural,
+from utils.styles import (plural, apply_dark_mode, dark_mode_button, overview_boxes,
     GREEN, ORANGE, RED, badge, menu_title, page_title, stat_cards, status_tabs, topbar, welcome_banner,
 )
 
@@ -73,16 +77,28 @@ def parent_login():
     forgot_password_box("parent")
 
 
-PARENT_MENU = {"Dashboard": "📊", "Surveys": "📝", "Class Overview": "🏫", "Support Plans": "🎯",
-               "Notifications": "🔔", "Settings": "⚙️"}
+PAGES = ["Dashboard", "Surveys", "Class Overview", "Support Plans", "Notifications", "Messages", "My Account"]
+ICONS = {"Dashboard": ":material/dashboard:", "Surveys": ":material/assignment:",
+         "Class Overview": ":material/apartment:", "Support Plans": ":material/flag:",
+         "Notifications": ":material/notifications:", "Messages": ":material/mail:",
+         "My Account": ":material/account_circle:"}
+STATE_BADGE = {"Completed": ("✓ COMPLETED", "grey"), "Pending": ("● PENDING", "blue"), "Closed": ("✕ CLOSED", "grey")}
 
 
-def _parent_menu():
+def _menu(counts):
+    """13 Dec: the same left menu as the Admin, Teacher and Student panels."""
     current = st.session_state.get("parent_page", "Dashboard")
+    if current not in PAGES:
+        current = "Dashboard"
     menu_title("MY CHILD")
-    for page, icon in PARENT_MENU.items():
-        if st.sidebar.button(f"{icon}  {page}", key=f"pmenu_{page}", use_container_width=True,
-                             type="primary" if page == current else "secondary"):
+    for page in PAGES:
+        if page == "Notifications":
+            menu_title("COMMUNICATION")
+        elif page == "My Account":
+            menu_title("ACCOUNT")
+        n = counts.get(page, 0)
+        if st.sidebar.button(f"{ICONS[page]}  {page}" + (f"  ({n})" if n else ""), key=f"pmenu_{page}",
+                             use_container_width=True, type="primary" if page == current else "secondary"):
             st.session_state["parent_page"] = page
             st.rerun()
     return current
@@ -95,160 +111,425 @@ def _nice(deadline):
         return "No deadline"
 
 
+def _today(when):
+    return str(when or "")[:10] == datetime.now().strftime("%Y-%m-%d")
+
+
+def _flash():
+    if st.session_state.get("parent_msg"):
+        text = st.session_state.pop("parent_msg")
+        st.toast(text, icon=":material/check_circle:")
+        st.success(text)
+
+
 def parent_page():
     me = _logged_in_parent()
     if me is None:
         parent_login()
         return
+    st.markdown(PANEL_CSS, unsafe_allow_html=True)
     name = f"{me['first_name']} {me['last_name']}"
-    page = _parent_menu()
+    pid = int(me["id"])
+    everything = messages_for("parent", pid)
+    notes = [m for m in everything if m.get("related_type") != "inbox"]     # school messages
+    replies = [m for m in everything if m.get("related_type") == "inbox"]   # answers to my messages
+    page = _menu({"Notifications": sum(1 for m in notes if not m["is_read"]),
+                  "Messages": sum(1 for m in replies if not m["is_read"])})
+    dark = parent_theme(pid) == "dark"  # the same Dark mode button as in every panel
+    if dark_mode_button(dark, "parent_dark_btn"):
+        set_parent_theme(pid, "light" if dark else "dark")
+        st.rerun()
+    if dark:
+        apply_dark_mode()
     topbar(page, name)
+    _flash()
+    if page == "Notifications":
+        return notifications_page(pid, notes)
+    if page == "Messages":
+        return messages_page(pid, replies)
+    if page == "My Account":
+        return account_page(me)
 
-    kids = children_of(me["id"])
+    kids = children_of(pid)
     if not kids:
         welcome_banner(name, "No child is linked to your account yet.")
-        st.info("The school Admin has not linked a child to your account yet. Please contact the school.")
+        st.info("The school has not linked a child to your account yet. Please contact the School Administration.")
         return
     labels = [f"{k['first_name']} {k['last_name']} ({k['class']})" for k in kids]
     pick = 0
     if len(kids) > 1:
-        pick = labels.index(st.selectbox("👧 Choose your child", labels, key="parent_child"))
+        pick = labels.index(st.selectbox("Choose your child", labels, key="parent_child"))
     child_id = kids[pick]["id"]
-    try:
-        child = parent_child_info(me["id"], child_id)
-        surveys = parent_child_surveys(me["id"], child_id)
+    try:  # the link parent ↔ child is checked on the server every time
+        child = parent_child_info(pid, child_id)
+        surveys = parent_child_surveys(pid, child_id)
     except NotYourChild as problem:
         st.error(str(problem))
         return
-
-    now = datetime.now()
-    soon = (now + timedelta(hours=24)).strftime("%Y-%m-%d %H:%M")
+    soon = (datetime.now() + timedelta(hours=24)).strftime("%Y-%m-%d %H:%M")
     pending = [s for s in surveys if s["state"] == "Pending"]
     completed = [s for s in surveys if s["state"] == "Completed"]
+    closed = [s for s in surveys if s["state"] == "Closed"]
     due_soon = [s for s in pending if s["deadline"] and s["deadline"] <= soon]
 
     if page == "Dashboard":
         welcome_banner(name, f"Here is how {child['first_name']} is doing with the school surveys.")
-        messages_box("parent", me["id"])
-        stat_cards([
-            (f"{child['first_name']} {child['last_name']}", "Child", "navy", "🎓", f"Class {child['class']}"),
-            (child["class_teacher"] or "—", "Class teacher", "blue", "✔", child["academic_year"]),
-            (len(pending), "Pending surveys", "orange", "⏳"),
-            (len(completed), "Completed surveys", "green", "✅"),
-        ])
-        answerable = len(completed) + len(pending) + len([s for s in surveys if s["state"] == "Closed"])
+        stat_cards([(f"{child['first_name']} {child['last_name']}", "Child", "navy", "cap", f"Class {child['class']}"),
+                    (child["class_teacher"] or "—", "Class teacher", "blue", "teacher", child["academic_year"]),
+                    (len(pending), "Pending surveys", "orange", "clock", "still open"),
+                    (len(completed), "Completed surveys", "green", "check", f"of {len(surveys)}")])
+        answerable = len(completed) + len(pending) + len(closed)
         rate = round(len(completed) / answerable * 100) if answerable else 0
-        st.markdown(f"#### ✅ {len(completed)} of {plural(answerable, 'survey')} completed ({rate}%)")
-        st.progress(rate / 100)
-        for s in due_soon:
-            st.warning(f"⏰ **{html.escape(s['title'])}** ({html.escape(s['subject'])}): the deadline is approaching "
-                       f"({_nice(s['deadline'])}).")
-        st.markdown("#### 📅 Open surveys and deadlines")
-        upcoming = sorted(pending, key=lambda s: s["deadline"] or "9999")[:6]
-        if not upcoming:
-            st.success("No open surveys at the moment.")
-        for s in upcoming:
-            when = f"until {_nice(s['deadline'])}" if s["deadline"] else "no deadline"
-            st.markdown(f"- **{html.escape(s['title'])}** · {html.escape(s['subject'])} · {when}")
-        st.info("🔒 For privacy, individual answers are not shown. You only see whether a survey was completed.")
-
+        left, right = st.columns([1.2, 1], gap="large")
+        with left, st.container(border=True):
+            st.markdown(_h("check", "Survey participation"), unsafe_allow_html=True)
+            st.markdown(f"**{len(completed)} of {plural(answerable, 'survey')} completed ({rate}%)**")
+            st.progress(rate / 100)
+            st.caption("🔒 For privacy you only see whether a survey was completed, never the questions or answers.")
+        with right, st.container(border=True):
+            todo = [f"⏰ **{html.escape(s['title'])}** ({html.escape(s['subject'])}) closes soon "
+                    f"({_nice(s['deadline'])})." for s in due_soon]
+            todo += [f"📝 Open survey: **{html.escape(s['title'])}** ({html.escape(s['subject'])}), "
+                     f"{'until ' + _nice(s['deadline']) if s['deadline'] else 'no deadline'}."
+                     for s in sorted(pending, key=lambda s: s["deadline"] or "9999") if s not in due_soon][:5]
+            st.markdown(_h("bell", f"To do ({len(todo)})"), unsafe_allow_html=True)
+            if not todo:
+                st.caption("No open surveys at the moment.")
+            for t in todo:
+                st.markdown(t)
     elif page == "Surveys":
-        page_title(f"Surveys of {child['first_name']}", "📝")
-        status_tabs([("All", len(surveys), "navy"), ("Completed", len(completed), "green"),
-                     ("Pending", len(pending), "orange"),
-                     ("Closed", len([s for s in surveys if s["state"] == "Closed"]), "grey")])
-        f1, f2, _ = st.columns([2, 2, 4])
-        subjects = sorted({s["subject"] for s in surveys if s["subject"]})
-        subj = f1.selectbox("Subject", ["All subjects"] + subjects, key="ps_subj")
-        state = f2.selectbox("Status", ["All", "Completed", "Pending", "Closed"], key="ps_state")
-        view = [s for s in surveys if (subj == "All subjects" or s["subject"] == subj)
-                and (state == "All" or s["state"] == state)]
-        colours = {"Completed": "green", "Pending": "orange", "Closed": "grey"}
-        rows = "".join(
-            f"<tr><td><b>{html.escape(s['title'])}</b></td><td>{html.escape(s['subject'])}</td>"
-            f"<td>{html.escape(s['teacher'] or '—')}</td><td>{_nice(s['deadline'])}</td>"
-            f"<td>{badge(s['state'].upper(), colours[s['state']])}"
-            f"{' ⏰' if s in due_soon else ''}</td></tr>" for s in view)
-        st.markdown(f'<table class="vm-table"><tr><th>Survey</th><th>Subject</th><th>Teacher</th>'
-                    f'<th>Deadline</th><th>Status</th></tr>{rows}</table>', unsafe_allow_html=True)
-        if not view:
-            st.info("No surveys match these filters.")
-        st.caption("Questions and answers are never shown to parents. Closed = the survey ended without an answer.")
-
+        surveys_page(child, surveys, completed, pending, closed, due_soon)
     elif page == "Class Overview":
-        page_title(f"Class {child['class']} overview", "🏫")
-        st.caption("Grouped results of the whole class. No individual data. "
-                   "With fewer than 5 responses the result is hidden to protect the students.")
-        overview = parent_class_overview(me["id"], child_id)
-        if not overview:
-            st.info("No results for this class yet.")
-        for o in overview:
-            st.markdown(f"**{html.escape(o['subject'])} · Class {html.escape(child['class'])}** "
-                        f"<span style='color:#6B7488'>({plural(o['responses'], 'response')})</span>", unsafe_allow_html=True)
+        class_overview_page(pid, child_id, child)
+    else:
+        support_plans_page(pid, child_id)
+
+
+# ---------------- Surveys: participation only, never questions or answers ----------------
+SV_COLS = [("title", "Survey"), ("subject", "Subject"), ("teacher", "Teacher"), ("deadline", "Deadline"),
+           ("state", "Status")]
+
+
+@st.dialog("Survey", width="large")
+def survey_dialog(s, child):
+    text, colour = STATE_BADGE[s["state"]]
+    st.markdown(f"**{html.escape(s['title'])}** &nbsp;{badge(text, colour)}", unsafe_allow_html=True)
+    st.markdown(overview_boxes(sender="School Administration", sent_to=f"Class {child['class']}",
+                               category=s["subject"], status=s["state"],
+                               extra=[("Teacher", s["teacher"] or None), ("Deadline", _nice(s["deadline"]))]),
+                unsafe_allow_html=True)
+    st.caption("🔒 Questions and answers are never shown to parents. You only see whether your child completed it.")
+
+
+def surveys_page(child, surveys, completed, pending, closed, due_soon):
+    page_title(f"Surveys of {child['first_name']}", "clipboard")
+    status_tabs([("All", len(surveys), "navy"), ("Completed", len(completed), "green"),
+                 ("Pending", len(pending), "orange"), ("Closed", len(closed), "grey")])
+    with st.container(border=True):
+        f1, f2, f3 = st.columns([2.2, 1.5, 1.3])
+        q = f1.text_input("Search", placeholder="Survey or teacher…", key="ps_q")
+        subj = f2.selectbox("Subject", ["All subjects"] + sorted({s["subject"] for s in surveys if s["subject"]}),
+                            key="ps_subj")
+        state = f3.selectbox("Status", ["All", "Completed", "Pending", "Closed"], key="ps_state")
+    view = [s for s in surveys if (subj == "All subjects" or s["subject"] == subj)
+            and (state == "All" or s["state"] == state)
+            and (not q or q.lower() in f"{s['title']} {s['teacher']}".lower())]
+    key, asc = st.session_state.get("ps_sort", ("deadline", False))
+    view = sorted(view, key=lambda s: str(s.get(key) or "").lower(), reverse=not asc)
+    w = [2.6, 1.3, 1.6, 1.6, 1.2, 0.6]
+    st.markdown("<style>.st-key-vm_thead_psv button { color:#FFFFFF !important; font-size:.74rem !important; "
+                "font-weight:700 !important; letter-spacing:.6px; padding:0 !important; min-height:0 !important; "
+                "justify-content:flex-start; } .st-key-vm_thead_psv button p { color:#FFFFFF !important; "
+                "font-weight:700 !important; }</style>", unsafe_allow_html=True)
+    with st.container(key="vm_thead_psv"):
+        cols = st.columns(w)
+        for col, (k, title) in zip(cols, SV_COLS):  # click a heading to sort
+            arrow = (" ↑" if asc else " ↓") if k == key else ""
+            if col.button(f"{title.upper()}{arrow}", key=f"ps_h_{k}", type="tertiary"):
+                st.session_state["ps_sort"] = (k, not asc if k == key else True)
+                st.rerun()
+        cols[-1].markdown("**ACTIONS**")
+    if not view:
+        st.info("No surveys match these filters.")
+    for s in view:
+        with st.container(key=f"vm_row_psv_{s['id']}"):
+            c = st.columns(w, vertical_alignment="center")
+            c[0].markdown(f"<b>{html.escape(s['title'])}</b>" + (" ⏰" if s in due_soon else ""), unsafe_allow_html=True)
+            c[1].markdown(_small(s["subject"]), unsafe_allow_html=True)
+            c[2].markdown(_small(s["teacher"] or "—"), unsafe_allow_html=True)
+            c[3].markdown(_small(_nice(s["deadline"])), unsafe_allow_html=True)
+            c[4].markdown(badge(*STATE_BADGE[s["state"]]), unsafe_allow_html=True)
+            if c[5].button(":material/visibility:", key=f"ps_v_{s['id']}", help="Overview"):
+                survey_dialog(s, child)
+    st.caption("⏰ = the deadline is within 24 hours. Closed = the survey ended without an answer.")
+
+
+# ---------------- Class overview: grouped results of the whole class ----------------
+def class_overview_page(pid, child_id, child):
+    page_title(f"Class {child['class']} overview", "chart")
+    st.caption("Grouped results of the whole class for the standard question “How well did you understand this "
+               "lesson?”. No individual data. With fewer than 5 responses the result is hidden to protect the students.")
+    overview = parent_class_overview(pid, child_id)
+    if not overview:
+        st.info("No results for this class yet.")
+    for o in overview:
+        with st.container(border=True):
+            st.markdown(f"#### :material/school: {html.escape(o['subject'])} · Class {html.escape(child['class'])}")
+            st.caption(plural(o["responses"], "response"))
             if o["hidden"]:
-                st.info("🔒 Not enough responses.")
+                st.info("🔒 Not enough responses (at least 5 are needed).")
                 continue
             fig = go.Figure()
-            for label, colour in (("Fully understood", GREEN), ("Partially", ORANGE), ("Did not understand", RED)):
-                fig.add_trace(go.Bar(y=[o["subject"]], x=[o[label]], name=label, orientation="h",
+            for label, shown, colour in (("Fully understood", "Fully understood", GREEN),
+                                         ("Partially", "Partially understood", ORANGE),
+                                         ("Did not understand", "Did not understand", RED)):
+                fig.add_trace(go.Bar(y=[o["subject"]], x=[o[label]], name=shown, orientation="h",
                                      marker_color=colour, text=f"{o[label]}%", textposition="inside"))
             fig.update_layout(barmode="stack", height=130, margin=dict(t=10, b=10, l=10, r=10),
                               xaxis=dict(range=[0, 100], visible=False), yaxis=dict(visible=False),
                               legend=dict(orientation="h", y=-0.3, traceorder="normal"),
-                              paper_bgcolor="rgba(0,0,0,0)",
-                              plot_bgcolor="rgba(0,0,0,0)")
+                              paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)")
             st.plotly_chart(fig, use_container_width=True, config={"displayModeBar": False},
                             key=f"pov_{o['subject']}")
 
-    elif page == "Support Plans":
-        page_title("Support plans", "🎯")
-        st.caption("What the teachers plan for your child's class after reading the anonymous feedback.")
-        plans = parent_support_plans(me["id"], child_id)
-        if not plans:
-            st.info("No support plans have been shared yet.")
-        for p in plans:
-            with st.container(border=True):
-                st.markdown(f"{badge(p['subject'] or 'Plan', 'purple')} · "
-                            f"<span style='color:#6B7488;font-size:0.8rem'>{p['created_at'][:10]}</span>",
-                            unsafe_allow_html=True)
-                st.write(p["text"])
 
-    elif page == "Notifications":
-        page_title("Notifications", "🔔")
-        messages_box("parent", me["id"])
-        notes = [f"⏰ **{html.escape(s['title'])}** ({html.escape(s['subject'])}) closes within 24 hours "
-                 f"and is still pending." for s in due_soon]
-        notes += [f"📝 New survey for {html.escape(child['first_name'])}: **{html.escape(s['title'])}** "
-                  f"({html.escape(s['subject'])})" for s in pending if s not in due_soon][:5]
-        plans = parent_support_plans(me["id"], child_id)
-        if plans:
-            notes.append(f"🎯 {len(plans)} support plan(s) shared with parents. See Support Plans.")
-        if not notes:
-            st.success("No new notifications.")
-        for n in notes:
-            st.markdown(n)
-        st.caption("Notifications never contain answers. Email reminders follow your Settings.")
+# ---------------- Support plans the Admin shared with parents ----------------
+@st.dialog("Support plan", width="large")
+def plan_dialog(p):
+    st.markdown(f"**{html.escape(p['title'])}** &nbsp;{badge('SUPPORT PLAN', 'purple')}", unsafe_allow_html=True)
+    st.markdown(overview_boxes(sender="Teacher (shared by the School Administration)", sent_to="Parents of the class",
+                               created_at=p["created_at"], category=p["subject"] or None), unsafe_allow_html=True)
+    st.markdown("**The plan**")
+    st.markdown(f"<div class='vm-desc' style='white-space:pre-wrap'>{html.escape(p['text'])}</div>",
+                unsafe_allow_html=True)
 
-    else:  # Settings
-        page_title("Settings", "⚙️")
+
+def support_plans_page(pid, child_id):
+    page_title("Support plans", "trophy")
+    st.caption("What the teachers plan for your child's class after reading the anonymous feedback. "
+               "Only plans the school chose to share with parents are shown.")
+    plans = [{**p, "id": i, "is_read": True} for i, p in enumerate(parent_support_plans(pid, child_id))]
+    with st.container(border=True):
+        st.markdown(_h("clock", "Shared support plans"), unsafe_allow_html=True)
+        _table("ppl", plans, ["Survey", "Subject", "Shared by", "Date", "Type"],
+               lambda p: [f"<b>{html.escape(p['title'])}</b>", _small(p["subject"] or "—"),
+                          _small("School Administration"), _small(p["created_at"][:10]), badge("PLAN", "purple")],
+               plan_dialog, "No support plans have been shared yet.")
+
+
+# ---------------- Notifications: school messages (Inbox | History) ----------------
+@st.dialog("Notification", width="large")
+def note_dialog(pid, m):
+    st.markdown(f"**{html.escape(m['title'])}** &nbsp;{badge('MESSAGE', 'blue')}", unsafe_allow_html=True)
+    st.markdown(overview_boxes(sender=m.get("sender") or "School Administration", sent_to="You",
+                               received=m["created_at"], category=m.get("category"), priority=m.get("priority"),
+                               status="Read", edited_by=(m.get("sender") or "School Administration")
+                               if m.get("edited_at") and not m.get("deleted") else None,
+                               edited_at=m.get("edited_at")), unsafe_allow_html=True)
+    st.markdown("**Message**")
+    st.markdown(f"<div class='vm-desc' style='white-space:pre-wrap'>{html.escape(m['body'])}</div>",
+                unsafe_allow_html=True)
+    if not m["is_read"]:
+        mark_message_read(m["id"], "parent", pid)
+        st.caption("Marked as read.")
+
+
+def notifications_page(pid, notes):
+    page_title("Notifications", "bell")
+    unread = [m for m in notes if not m["is_read"]]
+    st.caption(f"Messages from the School Administration · {plural(len(unread), 'unread notification')}. "
+               "Notifications never contain survey answers.")
+    status_tabs([("All", len(notes), "navy"), ("Unread", len(unread), "blue"), ("Read", len(notes) - len(unread), "grey")])
+    inbox = [m for m in notes if not m["is_read"] or _today(m["created_at"])]
+    mode = inbox_or_history("pnt", len(inbox), len(notes))
+    with st.container(border=True):
+        f = st.columns([2.2, 1.2, 1.2] if mode == "history" else [1])
+        q = f[0].text_input("Search", placeholder="Subject or text…", key="pnt_q")
+        if mode == "history":
+            period, order = history_filters(f[1], f[2], "pnt")
+    rows = inbox if mode == "inbox" else [m for m in notes if in_period(m["created_at"], period)]
+    if q:
+        rows = [m for m in rows if q.lower() in f"{m['title']} {m['body']}".lower()]
+    rows = sort_rows(rows, "created_at", order if mode == "history" else "Newest first")
+    with st.container(border=True):
+        st.markdown(_h("bell" if mode == "inbox" else "clock",
+                       "Notifications inbox" if mode == "inbox" else "History of notifications"), unsafe_allow_html=True)
+        _table("pnote", rows, ["Subject", "Category", "Sent by", "Received", "Status"],
+               lambda m: [_subject_cell(m), _small(m.get("category") or "Message"),
+                          _small(m.get("sender") or "School Admin"), _small(m["created_at"][:16]),
+                          _status_badge(m["is_read"], m)],
+               lambda m: note_dialog(pid, m),
+               "No notifications yet." if not notes else "Nothing new today. Older notifications are in History."
+               if mode == "inbox" and not q else "No notifications match these filters.")
+
+
+# ---------------- Messages: write to the School Administration (13 Dec) ----------------
+@st.dialog("Write to the School Administration", width="large")
+def write_admin_dialog(pid):
+    title = st.text_input("Subject *", max_chars=120, key="pw_title")
+    body = st.text_area("Message *", max_chars=2000, height=140, key="pw_body")
+    st.caption("Only the School Administration reads it. You can change or delete it until it has been read. "
+               "You get one answer. Never write passwords here.")
+    b1, b2 = st.columns(2)
+    if b1.button("Cancel", use_container_width=True, key="pw_cancel"):
+        st.rerun()
+    if b2.button(":material/send: Send", type="primary", use_container_width=True, key="pw_send",
+                 disabled=st.session_state.get("pw_done", False)):
+        try:
+            message_admin("parent", pid, title, body)  # the sender is the logged-in parent (checked on the server)
+            st.session_state["pw_done"] = True
+            st.session_state["parent_msg"] = "Your message was sent to the School Administration."
+            st.rerun()
+        except NotAllowed as problem:
+            st.error(str(problem))
+
+
+@st.dialog("Message", width="large")
+def conversation_dialog(pid, q, replies):
+    from app_pages.notifications_admin import question_and_answers
+    answers = [r for r in replies if r.get("related_id") == q["id"]]
+    read = q.get("admin_read", q["is_read"])
+    corner = (badge("✕ CLOSED BY ADMIN", "grey") if q.get("deleted") == 2 else badge("↩ ANSWERED", "grey") if answers
+              else badge("✓ READ BY ADMIN", "grey") if read else badge("● NOT READ YET", "blue"))
+    st.markdown(f"**{html.escape(q['title'])}** &nbsp;{corner}", unsafe_allow_html=True)
+    st.markdown(overview_boxes(sender="You", sent_to="School Administration", created_at=q["created_at"],
+                               status="Answered" if answers else "Read by Admin" if read else "Not read yet",
+                               edited_by="You" if q.get("edited_at") else None, edited_at=q.get("edited_at")),
+                unsafe_allow_html=True)
+    st.markdown("**My message**")
+    question_and_answers(q["body"], corner, answers, empty="No answer yet. You get a message when the school answers.")
+    for a in answers:
+        if not a["is_read"]:
+            mark_message_read(a["id"], "parent", pid)
+
+
+@st.dialog("Edit my message", width="large")
+def edit_dialog(pid, q):
+    title = st.text_input("Subject *", value=q["title"], max_chars=120, key=f"pe_t_{q['id']}")
+    body = st.text_area("Message *", value=q["body"], max_chars=2000, height=150, key=f"pe_b_{q['id']}")
+    st.caption("Possible until the School Administration reads it. They see that it was edited.")
+    b1, b2 = st.columns(2)
+    if b1.button("Cancel", use_container_width=True, key=f"pe_c_{q['id']}"):
+        st.rerun()
+    if b2.button(":material/save: Save changes", type="primary", use_container_width=True, key=f"pe_s_{q['id']}"):
+        try:
+            edit_admin_message("parent", pid, q["id"], title, body)
+            st.session_state["parent_msg"] = "Your message was updated."
+            st.rerun()
+        except NotAllowed as problem:
+            st.error(str(problem))
+
+
+@st.dialog("Delete my message")
+def delete_dialog(pid, q):
+    st.markdown(f"**Are you sure you want to delete “{html.escape(q['title'])}”?**")
+    st.caption("It disappears for you and for the School Administration. This cannot be undone.")
+    b1, b2 = st.columns(2)
+    if b1.button("Cancel", use_container_width=True, key=f"pd_c_{q['id']}"):
+        st.rerun()
+    if b2.button(":material/delete: Delete", type="primary", use_container_width=True, key=f"pd_d_{q['id']}"):
+        try:
+            delete_admin_message("parent", pid, q["id"])
+            st.session_state["parent_msg"] = "Your message was deleted."
+            st.rerun()
+        except NotAllowed as problem:
+            st.error(str(problem))
+
+
+def messages_page(pid, replies):
+    page_title("Messages", "message")
+    a, b = st.columns([3, 1.6], vertical_alignment="center")
+    a.caption("Write to the School Administration and read their answers. Never write passwords or survey answers.")
+    with b, st.container(key="vm_green_btn"):
+        if st.button(":material/edit: Write to the School Administration", type="primary", use_container_width=True,
+                     key="p_new_ad"):
+            st.session_state["pw_done"] = False
+            write_admin_dialog(pid)
+    mine = my_admin_messages("parent", pid)
+    convs = []
+    for q in mine:  # one row per message I wrote; answered ones are conversations
+        ans = [r for r in replies if r.get("related_id") == q["id"]]
+        convs.append({**q, "admin_read": bool(q["is_read"]), "answers": len(ans),
+                      "is_read": all(r["is_read"] for r in ans) if ans else True,
+                      "last": max([r["created_at"] for r in ans] + [q["created_at"]])})
+    answered = [t for t in convs if t["answers"]]
+    unread = sum(1 for t in answered if not t["is_read"])
+    status_tabs([("All", len(answered), "navy"), ("Unread", unread, "blue"), ("Read", len(answered) - unread, "grey")])
+    inbox = [t for t in answered if not t["is_read"] or _today(t["last"])]
+    mode = inbox_or_history("pmv", len(inbox), len(answered), extra=("sent", f":material/send: Sent Messages ({len(mine)})"))
+    with st.container(border=True):
+        f = st.columns([2.2, 1.2, 1.2] if mode != "inbox" else [1])
+        q = f[0].text_input("Search", placeholder="Subject…", key=f"pmv_q_{mode}")
+        if mode != "inbox":
+            period, order = history_filters(f[1], f[2], f"pmv_{mode}")
+    if mode == "sent":
+        rows = sort_rows([t for t in convs if in_period(t["created_at"], period) and
+                          (not q or q.lower() in t["title"].lower())], "created_at", order)
+
+        def actions(t, cols):
+            locked = bool(t.get("deleted") or t["admin_read"])  # only until the school has read it
+            why = "Locked: the School Administration has read it" if locked else None
+            if cols[0].button(":material/edit:", key=f"psent_e_{t['id']}", help=why or "Edit", disabled=locked):
+                edit_dialog(pid, t)
+            if cols[1].button(":material/delete:", key=f"psent_d_{t['id']}", help=why or "Delete", disabled=locked):
+                delete_dialog(pid, t)
+
         with st.container(border=True):
-            st.markdown("**👤 Profile**")
-            st.write(f"Name: {name}")
-            st.write(f"Relation: {me['relation'] or 'Parent'}")
-            st.write(f"Email: {me['email'] or '—'}")
-            st.write(f"Username: {me['username']}")
-            st.caption("To change these details, please contact the school Admin.")
-        with st.container(border=True):
-            st.markdown("**🔔 Email notifications**")
-            on = st.toggle("Send me emails about new surveys and deadlines",
-                           value=bool(me["email_notifications"]), key="parent_mail_toggle")
-            if on != bool(me["email_notifications"]):
-                set_parent_email_notifications(me["id"], on)
-                st.rerun()
-        with st.container(border=True):
-            st.markdown("**🌐 Language**")
-            st.selectbox("Language", ["English"], key="parent_lang", disabled=True)
-        with st.container(border=True):
-            st.markdown("**🔑 Password**")
-            st.caption("Only the school Admin can change passwords. Use 'Forgot your password?' "
-                       "on the login page, or contact the school.")
+            st.markdown(_h("send", "Messages I sent to the School Administration"), unsafe_allow_html=True)
+            _table("psent", rows, ["Subject", "Type", "Sent to", "Sent", "Status"],
+                   lambda t: [f"<b>{html.escape(t['title'])}</b>", badge("MY MESSAGE", "grey"),
+                              _small("School Administration"), _small(t["created_at"][:16]),
+                              badge("✕ CLOSED BY ADMIN", "grey") if t.get("deleted") == 2 else
+                              badge("↩ ANSWERED", "grey") if t["answers"] else
+                              badge("✓ READ BY ADMIN", "grey") if t["admin_read"] else badge("● NOT READ YET", "blue")],
+                   lambda t: conversation_dialog(pid, t, replies),
+                   "You have not written to the School Administration yet.", extra=actions)
+        return
+    rows = inbox if mode == "inbox" else [t for t in answered if in_period(t["last"], period)]
+    if q:
+        rows = [t for t in rows if q.lower() in t["title"].lower()]
+    rows = sort_rows(rows, "last", order if mode == "history" else "Newest first")
+    with st.container(border=True):
+        st.markdown(_h("bell" if mode == "inbox" else "clock",
+                       "Messages inbox" if mode == "inbox" else "History of messages"), unsafe_allow_html=True)
+        _table("pmsg", rows, ["Subject", "Type", "Sent by", "Last answer", "Status"],
+               lambda t: [_subject_cell(t), badge("REPLY · ADMIN", "blue"), _small("School Admin"),
+                          _small(t["last"][:16]), _status_badge(t["is_read"])],
+               lambda t: conversation_dialog(pid, t, replies),
+               "No answers from the school yet." if not answered else "No new messages today. Older messages are in "
+               "History." if mode == "inbox" and not q else "No messages match these filters.")
+
+
+# ---------------- My Account ----------------
+@st.dialog("Request a new password")
+def password_dialog(username):
+    st.markdown("**Send a password request to the School Administration?**")
+    st.caption("The school makes a new password and gives it to you. Your current password works until then. "
+               "You get a notification about every decision.")
+    b1, b2 = st.columns(2)
+    if b1.button("Cancel", use_container_width=True, key="ppw_c"):
+        st.rerun()
+    if b2.button("Send request", type="primary", use_container_width=True, key="ppw_ok"):
+        request_password("parent", username)
+        st.session_state["parent_msg"] = "Your password request was sent to the School Administration."
+        st.rerun()
+
+
+def account_page(me):
+    page_title("My Account", "users")
+    left, right = st.columns([1.3, 1], gap="large")
+    with left, st.container(border=True):
+        st.markdown(_h("users", "My information"), unsafe_allow_html=True)
+        kids = children_of(int(me["id"]))
+        st.markdown(overview_boxes(extra=[("First name", me["first_name"]), ("Last name", me["last_name"]),
+                                          ("Username", me["username"]), ("Relation", me["relation"] or "Parent"),
+                                          ("Email", me["email"] or None),
+                                          ("Children", ", ".join(f"{k['first_name']} {k['last_name']} ({k['class']})"
+                                                                 for k in kids) or None)]), unsafe_allow_html=True)
+        st.caption("Your details and linked children are managed by the School Administration. To change something, "
+                   "write to them in Messages.")
+    with right, st.container(border=True):
+        st.markdown(_h("key", "Password"), unsafe_allow_html=True)
+        st.caption("For your security, only the School Administration can set a new password.")
+        if st.button(":material/key: Request a new password", type="primary", use_container_width=True, key="p_pw"):
+            password_dialog(me["username"])

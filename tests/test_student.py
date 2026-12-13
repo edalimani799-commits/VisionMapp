@@ -395,6 +395,39 @@ check("Approved and completed: the student is told both", "approved + closed",
       lambda: "approved + closed" if "Password request approved" in titles and "Password request closed" in titles
       else str(titles))
 
+# ---------- Parent panel (13 Dec) ----------
+par = q("SELECT pc.parent_id AS id, pc.student_id AS kid FROM parent_children pc JOIN parents p ON p.id = pc.parent_id "
+        "WHERE p.active = 1 LIMIT 1")
+if par:
+    pp = par[0]
+    st.session_state["host_ok"] = False
+    N.message_admin("parent", pp["id"], "Parent question", "When is the next meeting?")
+    pq = N.my_admin_messages("parent", pp["id"])[0]
+    check("A parent can write to the School Administration", "Parent question", lambda: pq["title"])
+    other_par = q("SELECT id FROM parents WHERE id != ? LIMIT 1", pp["id"])
+    if other_par:
+        check("Another parent cannot edit it", "refused",
+              lambda: N.edit_admin_message("parent", other_par[0]["id"], pq["id"], "x", "y"))
+    check("The parent edits it while unread", "OK",
+          lambda: N.edit_admin_message("parent", pp["id"], pq["id"], "Parent question", "Changed") or True)
+    st.session_state["host_ok"] = True
+    seen_p = next(m for m in N.admin_inbox() if m["id"] == pq["id"])
+    check("The Admin sees the parent's real name and role", "parent",
+          lambda: seen_p["from_role"] if seen_p["name"] != "Deleted account" else "no name")
+    N.set_inbox_read(pq["id"], True)
+    st.session_state["host_ok"] = False
+    check("Read by the Admin: the parent cannot delete it", "refused",
+          lambda: N.delete_admin_message("parent", pp["id"], pq["id"]))
+    stranger = q("SELECT id FROM students WHERE id NOT IN (SELECT student_id FROM parent_children WHERE parent_id = ?) "
+                 "LIMIT 1", pp["id"])[0]["id"]
+    check("A parent cannot see the surveys of another child", "refused",
+          lambda: S.parent_child_surveys(pp["id"], stranger))
+    check("A parent never gets questions or answers of a survey", "no answers",
+          lambda: "no answers" if not ({"answers", "questions"} & set(S.parent_child_surveys(pp["id"], pp["kid"])[0]))
+          else "answers leaked")
+    S.set_parent_theme(pp["id"], "dark")
+    check("Parent dark mode choice is saved", "dark", lambda: S.parent_theme(pp["id"]))
+
 # ---------- Dark mode preference ----------
 S.set_student_theme(a["id"], "dark")
 check("Dark mode choice is saved for this student", "dark", lambda: S.student_theme(a["id"]))

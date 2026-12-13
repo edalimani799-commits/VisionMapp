@@ -11,7 +11,7 @@ VisionMap AI collects short anonymous surveys from students after a lesson. The 
 | **Admin (School Administration)** | Manage students, parents, teachers and classes. Create, publish, close, reopen, archive, restore and delete surveys. Review the AI analyses and send each one to the right teacher. Send messages, read the Messages inbox, handle help and password requests, and change settings. | See which student gave which answer. Answers are stored without names. |
 | **Teacher** | See grouped results and AI reports for their **own** surveys and classes. Write action plans, answer help requests sent to them, and message their own classes. | See individual answers or student identities. See other teachers' surveys or classes. Results of groups smaller than 5 are hidden. |
 | **Student** | Answer the surveys of their class once. **Exception:** while the survey is still open, replace their own answers with the private answer code (the server checks the code; the form opens empty). Send help requests (edit/delete only while New). Read their messages. Write to the School Administration. | See other students' data. Submit the same survey twice. See their old answers again. |
-| **Parent** | See their linked child's survey participation (completed or pending) and the school's messages. | See any other child, or any answers. |
+| **Parent** | See their linked child's survey participation (completed, pending or closed), grouped class results (5 or more answers), the support plans the school shares, and the school's messages. Write to the School Administration (one answer; edit/delete until read). | See any other child, or any questions or answers. |
 
 **How permissions are enforced.** Every rule is checked by the application's Python functions on the server, not only by hiding buttons:
 
@@ -109,6 +109,10 @@ student sends a new request. There is no "Waiting for response" status any more.
   each have Inbox and History, with the same Period and Sort by menus.
 - The **Teacher panel** too: Notifications, Messages (Inbox · History · Sent Messages) and Help Requests. A teacher can
   change or delete a message to students only until a student has read it.
+- The **Parent panel** too (13 Dec): Dashboard, Surveys, Class Overview, Support Plans, Notifications and Messages
+  (Inbox · History · Sent Messages), the same tables, windows and Dark mode. No email switch any more.
+- **Password requests:** the person gets a notification when the Admin approves, rejects or closes the request
+  (never with a password in it).
 
 **Teacher reports and password requests** change status by themselves:
 
@@ -123,7 +127,7 @@ student sends a new request. There is no "Waiting for response" status any more.
 - **There is no combined teacher score and no teacher ranking.**
 - **Teacher action plans** are written for an AI report the Admin sent to that teacher (Notifications → 🎯), for the teacher's own survey only, and go to the **School Administration** (Admin: Messages → Inbox, "ACTION PLAN"). Like a message, the teacher can edit or delete a plan only until the Admin has read it. Parents see a plan only if the Admin marks it **"Visible to parents"**, and only for their child's class.
 - **Teacher panel:** My Surveys shows only Active and Closed surveys (never Draft or Archived), sortable by every column. The Dashboard has an **AI summary** card: based only on numbers the app calculated for the same standard question, with the number of responses, no score or ranking; under 5 responses it says "not enough responses"; if the AI is off, the rest of the dashboard still works. A teacher can **Close** a help request that is In Progress or Resolved (the student is told; written to the log without text).
-- **Dark mode:** one Dark / Light mode button in every panel (Admin, Teacher, Student). Each person's choice is saved.
+- **Dark mode:** one Dark / Light mode button in every panel (Admin, Teacher, Student, Parent). Each person's choice is saved.
 
 ## 4. Automatic AI analysis
 
@@ -166,7 +170,7 @@ The Admin can filter these entries in **Access Logs**.
 - **Prototype scale.** It runs on one computer with SQLite. A school-wide version would move to a hosted database (for example Supabase) with real login sessions.
 - **Small classes.** The 5-response privacy rule means a small class may not get detailed results.
 - **AI quality.** The AI can make mistakes in wording. Because the numbers come from the app, a wrong AI sentence cannot change the statistics.
-- **No email.** The app sends no email: reports, messages and password answers are delivered inside the app. (The parent panel still shows an old "email notifications" switch that sends nothing; it will be removed with the parent panel redesign.)
+- **No email.** The app sends no email: reports, messages and password answers are delivered inside the app.
 - **No PDF reports.** Teacher reports are read in the app. Admin tables (lists of students, requests, etc.) can still be exported as CSV or PDF.
 - **No integrations.** Integration with My Educare or e-Dnevnik is a future idea and needs official API access.
 - **Anonymity depends on the student.** If a student writes personal information in a free-text answer, the app cannot fully prevent it. Students are warned not to.
