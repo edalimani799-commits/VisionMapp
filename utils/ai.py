@@ -193,6 +193,23 @@ def ask_assistant(question, facts, history=()):
     return _call(messages)
 
 
+QUOTE_NOTE = "[a student comment, not shown word for word]"
+
+
+def remove_quotes(text, stats, min_words=5):
+    """13 Dec QA: the app itself checks the AI text. If the AI copied 5 or more words in a row from a student's
+    written answer, those words are replaced. Short theme words (e.g. "fractions") stay, because they are topics."""
+    import re
+    comments = [c for texts in (stats.get("anonymous_written_answers") or {}).values() for c in texts]
+    for comment in comments:
+        words = re.findall(r"\w+", str(comment))[:40]
+        for size in range(len(words), min_words - 1, -1):  # longest copied part first
+            for start in range(0, len(words) - size + 1):
+                part = r"\W+".join(re.escape(w) for w in words[start:start + size])
+                text = re.sub(rf"\b{part}\b", QUOTE_NOTE, text, flags=re.IGNORECASE)
+    return text
+
+
 def generate_insight(data, title, subject, topic):
     """Returns (Markdown text, model name), or raises AIUnavailable."""
     if len(data) < MIN_RESPONSES:
@@ -203,14 +220,15 @@ def generate_insight(data, title, subject, topic):
     key = _secret("GROQ_API_KEY")
     if not key:
         raise AIUnavailable("AI is not set up yet (no GROQ_API_KEY in secrets.toml).")
+    stats = build_stats(data, title, subject, topic)
     messages = [
         {"role": "system", "content": SYSTEM_PROMPT},
-        {"role": "user", "content": "Survey data (JSON):\n" + json.dumps(build_stats(data, title, subject, topic))},
+        {"role": "user", "content": "Survey data (JSON):\n" + json.dumps(stats)},
     ]
     models = [model_name()] + [m for m in FALLBACK_MODELS if m != model_name()]
     for model in models:
         try:
-            return _ask(key, model, messages), model
+            return remove_quotes(_ask(key, model, messages), stats), model  # never a student's own words
         except urllib.error.HTTPError as e:
             if e.code == 404:
                 continue  # this model was shut down: try the next one
@@ -252,8 +270,9 @@ def generate_research(data, title, subject, topic, class_name):
         raise AIUnavailable("The AI is switched off by the Admin. The numbers and charts below still work.")
     stats = build_stats(data, title, subject, topic)
     stats["selection"] = {"survey": title, "lesson_topic": topic, "class": class_name, "responses": len(data)}
-    return _call([{"role": "system", "content": RESEARCH_PROMPT},
-                  {"role": "user", "content": "Selected survey data (JSON):\n" + json.dumps(stats)}])
+    text, model = _call([{"role": "system", "content": RESEARCH_PROMPT},
+                         {"role": "user", "content": "Selected survey data (JSON):\n" + json.dumps(stats)}])
+    return remove_quotes(text, stats), model  # never a student's own words
 
 
 CHAT_MODELS = ["openai/gpt-oss-20b", "openai/gpt-oss-120b"]  # the small model answers faster in the chat

@@ -175,6 +175,7 @@ The Admin can filter these entries in **Access Logs**.
 - **One action plan per report.** A teacher writes one plan per AI report. It can be changed in Action Plans until the Admin reads it.
 - **Difficult topics.** Teachers and the Admin see a difficult topic only when at least 2 students wrote it, so one student's own words are never shown.
 - **Phones.** On a phone the row tables scroll sideways instead of squeezing the columns.
+- **AI text check.** The app checks every AI analysis before saving it: if the AI copied 5 or more words in a row from a student's written answer, those words are replaced with "[a student comment, not shown word for word]".
 
 ## 7. Known limits (honest answers for the jury)
 

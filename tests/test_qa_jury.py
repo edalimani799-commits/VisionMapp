@@ -129,6 +129,20 @@ check("Teacher sees a difficult topic only when 2+ students wrote it", "['fracti
 check("One student's own words are never shown as a topic", "not shown",
       lambda: "not shown" if "my own secret sentence" not in common_topics(one).index else "shown")
 
+# AI text is checked by the app: no copied student sentences
+from utils.ai import QUOTE_NOTE, remove_quotes  # noqa: E402
+stats = {"anonymous_written_answers": {"Difficult parts": ["I did not understand how to divide two fractions at all",
+                                                           "fractions"]}}
+ai_text = "**Difficulties**\n- One student wrote: I did not understand how to divide two Fractions at all.\n- Fractions were hard."
+clean = remove_quotes(ai_text, stats)
+check("AI text: a copied student sentence (5+ words) is removed by the app", "removed",
+      lambda: "removed" if "divide two fractions" not in clean.lower() and QUOTE_NOTE in clean else clean)
+check("AI text: theme words and the AI's own words stay", "kept",
+      lambda: "kept" if "Fractions were hard." in clean and "**Difficulties**" in clean else clean)
+check("AI text without quotes is not changed", "same",
+      lambda: "same" if remove_quotes("- Many students found fractions hard.", stats) ==
+      "- Many students found fractions hard." else "changed")
+
 # ================= PHASE 3: flows =================
 host(True)
 tch = q("SELECT s.teacher_id FROM surveys s WHERE s.teacher_id IS NOT NULL AND (SELECT COUNT(*) FROM responses r "
