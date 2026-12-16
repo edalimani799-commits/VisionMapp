@@ -74,7 +74,7 @@ def class_breakdown(data):
     st.dataframe(table.astype(str), hide_index=True)
     st.caption("🔒 Classes with fewer than 5 responses are hidden to protect student privacy.")
 
-    chart = table[table["Understood %"].apply(lambda x: isinstance(x, (int, float)))]
+    chart = table[table["Understood %"].apply(lambda x: isinstance(x, (int, float))).astype(bool)]
     if chart.empty:
         st.info("Not enough responses yet to compare classes.")
         return

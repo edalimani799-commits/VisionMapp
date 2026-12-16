@@ -180,7 +180,7 @@ def teacher_page():
     my_surveys = surveys[(surveys["teacher"] == me) & surveys["status"].isin(["published", "closed"])].copy()
     # 9 Dec: a teacher sees only Active or Closed surveys (never Draft or Archived)
     my_surveys["state"] = ["closed" if r["status"] == "closed" else survey_state(r, now_s) for _, r in my_surveys.iterrows()]
-    my_surveys = my_surveys[my_surveys["classes"].apply(lambda c: any(x in my_classes for x in str(c).split(",")))]
+    my_surveys = my_surveys[my_surveys["classes"].apply(lambda c: any(x in my_classes for x in str(c).split(","))).astype(bool)]
     saved_ai = latest_shared_insights()  # only AI reports the Admin reviewed and sent
     done = completions_by_survey_class()
     sizes = class_sizes()

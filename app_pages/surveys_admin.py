@@ -562,7 +562,7 @@ def list_view():
     if grade != "All":
         view = view[view["grade"].str.contains(grade, regex=False)]
     if cls != "All":
-        view = view[view["classes"].apply(lambda c: cls in str(c).split(","))]
+        view = view[view["classes"].apply(lambda c: cls in str(c).split(",")).astype(bool)]
     if course != "All":
         view = view[view["subject"] == course]
     if teacher != "All":
@@ -1702,7 +1702,7 @@ def _research(usable, insights):
         classes = sorted({c for cl in pool["classes"] for c in str(cl).split(",") if c})
         cls = f3.selectbox("Class", ["All classes"] + classes, key="rs_class")
         if cls != "All classes":
-            pool = pool[pool["classes"].apply(lambda c: cls in str(c).split(","))]
+            pool = pool[pool["classes"].apply(lambda c: cls in str(c).split(",")).astype(bool)]
         if pool.empty:
             st.info("No survey matches this selection.")
             return
